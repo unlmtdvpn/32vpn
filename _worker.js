@@ -4,7 +4,8 @@
 
 // ВСТАВЛЯЙ ССЫЛКИ СЮДА:
 const VLESS_LINKS = [
-  
+  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@6b83b0x.fi8.h1clayd.click:443?encryption=none&pbk=X91DOditRACMv59RWubXujk3CgDjaoZ-XXIPWcBcA0w&sid=a343ae230b063834&security=reality&sni=6b83b0x.fi8.h1clayd.click&fp=firefox&type=xhttp&path=%2F6800998ad1f5&mode=auto#%F0%9F%87%AB%F0%9F%87%AE%20%D0%A4%D0%B8%D0%BD%D0%BB%D1%8F%D0%BD%D0%B4%D0%B8%D1%8F",
+
 "vless://b8a0974b-7d22-1b60-99c8-6d7b277ef2e2@191.217.243.101:8443?flow=xtls-rprx-vision&type=tcp&security=reality&fp=firefox&sni=www.farlinehub.com&pbk=QfEH-lQ71mDj47vu3axYma_GfoJjogiZ3EWzZu2U0V8&sid=d994c2f49fdd1168#%F0%9F%87%B0%F0%9F%87%BF+%D0%9A%D0%B0%D0%B7%D0%B0%D1%85%D1%81%D1%82%D0%B0%D0%BD",
 
 "vless://b8a0974b-7d22-1b5a-99c8-6d7b277ef2e2@191.217.243.101:8443?flow=xtls-rprx-vision&type=tcp&security=reality&fp=firefox&sni=www.farlinehub.com&pbk=QfEH-lQ71mDj47vu3axYma_GfoJjogiZ3EWzZu2U0V8&sid=d994c2f49fdd1168#%F0%9F%87%B8%F0%9F%87%AC+%D0%A1%D0%B8%D0%BD%D0%B3%D0%B0%D0%BF%D1%83%D1%80",
@@ -63,14 +64,33 @@ async function fetchWithTimeout(url, options, timeout = 5000) {
   }
 }
 
-async function fetchUserInfo() {
-  const headersList = [
-    { "User-Agent": "INCY/3.9.7/android", "Accept": "*/*", "X-Hwid": HWID },
-    { "User-Agent": "Happ/1.6.0", "Accept": "*/*", "X-Hwid": HWID }
-  ];
+// Клиенты, под которых маскируемся, чтобы источник отдал данные
+const USER_AGENTS = ["INCY/3.9.7/android", "Happ/1.6.0", "v2rayNG/1.9.16"];
 
-  for (const headers of headersList) {
-    const res = await fetchWithTimeout(SOURCE_URL, { headers, cf: { cacheTtl: 0 } });
+// Если задать токен, /get будет работать только с ?token=ТВОЙ_ТОКЕН
+const GET_TOKEN = "";
+
+function buildHeaders(ua) {
+  return { "User-Agent": ua, "Accept": "*/*", "X-Hwid": HWID };
+}
+
+// Перебирает клиентов, пока источник не отдаст подписку
+async function fetchSubscription(url) {
+  for (const ua of USER_AGENTS) {
+    const res = await fetchWithTimeout(url, { headers: buildHeaders(ua), cf: { cacheTtl: 0 } }, 8000);
+    if (res && res.ok) {
+      const body = await res.text();
+      if (body && body.trim()) {
+        return { body, ua, userinfo: res.headers.get("Subscription-Userinfo") || "" };
+      }
+    }
+  }
+  return null;
+}
+
+async function fetchUserInfo() {
+  for (const ua of USER_AGENTS) {
+    const res = await fetchWithTimeout(SOURCE_URL, { headers: buildHeaders(ua), cf: { cacheTtl: 0 } });
     if (res && res.ok) {
       const ui = res.headers.get("Subscription-Userinfo");
       if (ui) return ui;
@@ -78,6 +98,157 @@ async function fetchUserInfo() {
   }
   return "upload=0; download=0; total=0; expire=0";
 }
+
+const LINK_RE = /^(vless|vmess|trojan|ss|hysteria2?|hy2|tuic):\/\//i;
+
+function decodeBase64(str) {
+  const clean = str.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  const padded = clean + "=".repeat((4 - (clean.length % 4)) % 4);
+  const bin = atob(padded);
+  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+}
+
+// Достаёт конфиги из тела подписки: JSON, список ссылок или base64
+function extractConfigs(body) {
+  const text = body.trim();
+
+  if (text.startsWith("[") || text.startsWith("{")) {
+    try {
+      const json = JSON.parse(text);
+      return { type: "json", configs: Array.isArray(json) ? json : [json] };
+    } catch (_) {}
+  }
+
+  let plain = text;
+  if (!text.includes("://")) {
+    try { plain = decodeBase64(text); } catch (_) {}
+  }
+
+  const links = plain.split(/\r?\n/).map((l) => l.trim()).filter((l) => LINK_RE.test(l));
+  return { type: "links", configs: links };
+}
+
+// /get                          -> веб-панель (поле ссылки + вывод JSON)
+// /get?url=ССЫЛКА&format=json   -> JSON (для vless-ссылок добавляется разобранный конфиг)
+// /get?url=ССЫЛКА&format=text   -> список ссылок, по одной в строке
+// без url берётся SOURCE_URL
+async function handleGet(url) {
+  const jsonHeaders = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*" };
+
+  if (GET_TOKEN && url.searchParams.get("token") !== GET_TOKEN) {
+    return new Response(JSON.stringify({ error: "Forbidden" }), { status: 403, headers: jsonHeaders });
+  }
+
+  const custom = (url.searchParams.get("url") || "").trim();
+  if (custom && !/^https?:\/\//i.test(custom)) {
+    return new Response(JSON.stringify({ error: "Нужна ссылка http(s)://..." }), { status: 400, headers: jsonHeaders });
+  }
+
+  const sub = await fetchSubscription(custom || SOURCE_URL);
+  if (!sub) {
+    return new Response(JSON.stringify({ error: "Источник не отдал подписку" }), { status: 502, headers: jsonHeaders });
+  }
+
+  const { type, configs } = extractConfigs(sub.body);
+
+  if (url.searchParams.get("format") !== "text" || type === "json") {
+    const items = type === "links"
+      ? configs.map((link) => ({ link, config: link.startsWith("vless://") ? parseVlessToJson(link) : null }))
+      : configs;
+    return new Response(JSON.stringify({
+      userAgent: sub.ua,
+      userinfo: sub.userinfo,
+      type,
+      count: items.length,
+      configs: items
+    }, null, 2), { status: 200, headers: jsonHeaders });
+  }
+
+  return new Response(configs.join("\n"), {
+    status: 200,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Subscription-Userinfo": sub.userinfo,
+      "Cache-Control": "no-cache",
+      "Access-Control-Allow-Origin": "*"
+    }
+  });
+}
+
+
+const PANEL_HTML = `<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Доставатель конфигов</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#14171c;--mut:#6b7280;--bd:#dfe3e8;--ac:#2563eb;--ac2:#1d4ed8;--code:#0f172a;--codefg:#e2e8f0;--err:#dc2626}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1116;--card:#171b22;--fg:#e6e9ee;--mut:#8b94a3;--bd:#2a313c;--ac:#3b82f6;--ac2:#60a5fa;--code:#0a0d12;--codefg:#d6deeb;--err:#f87171}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:16px}
+main{max-width:860px;margin:0 auto}
+h1{font-size:22px;margin:8px 0 4px}
+p.sub{color:var(--mut);margin:0 0 16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px}
+label{display:block;font-weight:600;margin-bottom:6px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+input[type=url]{flex:1 1 320px;min-width:0;padding:11px 12px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
+input:focus{outline:2px solid var(--ac);outline-offset:1px}
+button{padding:11px 16px;border:0;border-radius:8px;background:var(--ac);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button:hover{background:var(--ac2)}
+button.sec{background:transparent;color:var(--fg);border:1px solid var(--bd)}
+button.sec:hover{background:var(--bg)}
+button:disabled{opacity:.6;cursor:wait}
+.hint{color:var(--mut);font-size:13px;margin-top:8px}
+#meta{margin:16px 0 8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;color:var(--mut);font-size:13px}
+#meta b{color:var(--fg)}
+.tools{margin-left:auto;display:flex;gap:8px}
+pre{margin:0;background:var(--code);color:var(--codefg);border-radius:10px;padding:14px;overflow:auto;max-height:65vh;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
+.err{color:var(--err);font-weight:600}
+[hidden]{display:none!important}
+</style></head><body><main>
+<h1>Доставатель конфигов</h1>
+<p class="sub">Вставь ссылку подписки — получишь конфиги в JSON.</p>
+<form class="card" id="f">
+<label for="u">Ссылка подписки</label>
+<div class="row">
+<input id="u" type="url" placeholder="https://example.com/sub/token" autocomplete="off" required>
+<button id="go" type="submit">Достать</button>
+</div>
+<div class="hint">Опрашивается как INCY, Happ и v2rayNG по очереди — берётся первый удачный ответ.</div>
+</form>
+<div id="meta" hidden>
+<span>Клиент: <b id="m-ua"></b></span><span>Конфигов: <b id="m-n"></b></span><span>Трафик: <b id="m-ui"></b></span>
+<span class="tools"><button class="sec" id="cp" type="button">Копировать</button><button class="sec" id="dl" type="button">Скачать</button></span>
+</div>
+<pre id="out" hidden></pre>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const token=new URLSearchParams(location.search).get("token");
+try{const s=localStorage.getItem("lastUrl");if(s)$("u").value=s}catch(_){}
+let last="";
+function fmt(b){if(!isFinite(b))return"?";const u=["Б","КБ","МБ","ГБ","ТБ"];let i=0;while(b>=1024&&i<4){b/=1024;i++}return b.toFixed(i?1:0)+" "+u[i]}
+function ui(s){if(!s)return"—";const o={};s.split(";").forEach(x=>{const[k,v]=x.trim().split("=");o[k]=+v});
+const used=(o.upload||0)+(o.download||0);return o.total?fmt(used)+" / "+fmt(o.total):fmt(used)}
+$("f").addEventListener("submit",async e=>{
+ e.preventDefault();
+ const u=$("u").value.trim();
+ try{localStorage.setItem("lastUrl",u)}catch(_){}
+ const q=new URLSearchParams({format:"json",url:u});if(token)q.set("token",token);
+ $("go").disabled=true;$("go").textContent="Загрузка…";
+ const out=$("out");out.hidden=false;out.className="";out.textContent="Запрашиваю…";$("meta").hidden=true;
+ try{
+  const r=await fetch("/get?"+q);const t=await r.text();
+  let j;try{j=JSON.parse(t)}catch(_){j=null}
+  if(!r.ok){out.className="err";out.textContent=(j&&j.error)||("Ошибка "+r.status);last="";return}
+  last=j?JSON.stringify(j,null,2):t;out.textContent=last;
+  if(j&&j.userAgent){$("m-ua").textContent=j.userAgent;$("m-n").textContent=j.count;$("m-ui").textContent=ui(j.userinfo);$("meta").hidden=false}
+ }catch(err){out.className="err";out.textContent="Сеть: "+err.message}
+ finally{$("go").disabled=false;$("go").textContent="Достать"}
+});
+$("cp").onclick=async()=>{if(!last)return;try{await navigator.clipboard.writeText(last);$("cp").textContent="Скопировано";setTimeout(()=>$("cp").textContent="Копировать",1200)}catch(_){}};
+$("dl").onclick=()=>{if(!last)return;const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([last],{type:"application/json"}));a.download="configs.json";a.click()};
+</script></body></html>`;
 
 function parseVlessToJson(urlStr) {
   try {
@@ -128,6 +299,14 @@ function parseVlessToJson(urlStr) {
 export default {
   async fetch(request) {
     const url = new URL(request.url);
+
+    if (url.pathname === "/get" || url.pathname === "/get/") {
+      const hasApi = url.searchParams.has("url") || url.searchParams.has("format");
+      if (!hasApi) {
+        return new Response(PANEL_HTML, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" } });
+      }
+      return handleGet(url);
+    }
 
     if (url.pathname !== "/sub" && url.pathname !== "/sub/") {
       return new Response("Not Found", { status: 404 });
