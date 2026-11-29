@@ -3,21 +3,18 @@
 // ============================================================
 
 // ВСТАВЛЯЙ ССЫЛКИ СЮДА:
+// Порядок = порядок в выдаче. Строка = vless-ссылка, объект = Hysteria2-сервер.
 const VLESS_LINKS = [
   "vless://4aada363-d023-4477-8639-6cdb77c0cad2@5249cex.fi22.h1clayd.shop:443?encryption=none&security=reality&type=xhttp&path=%2F7d8f175d0ff9&mode=auto&sni=5249cex.fi22.h1clayd.shop&fp=firefox&pbk=drdyiPYcwltpYvEKjh1MFoM4s2an0mF44ZMYa7j1RCU&sid=c17d0b74515aa2f0#%F0%9F%87%AB%F0%9F%87%AE%20%D0%A4%D0%B8%D0%BD%D0%BB%D1%8F%D0%BD%D0%B4%D0%B8%D1%8F%20%231",
-  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@b3a336x.nl4.h1clayd.click:443?encryption=none&security=reality&type=xhttp&path=%2F73a604831147&mode=auto&sni=b3a336x.nl4.h1clayd.click&fp=firefox&pbk=wrmXxOr9g-Mep88N8qGM-CbpGhMk8Q3sC5k4FfcaRgw&sid=812078ae7a98e6c3#%F0%9F%87%B3%F0%9F%87%B1%20%D0%9D%D0%B8%D0%B4%D0%B5%D1%80%D0%BB%D0%B0%D0%BD%D0%B4%D1%8B%20%231",
-  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@0a5f20x.msk4.h1clayd.shop:443?encryption=none&security=reality&type=xhttp&path=%2F991657c4a6c5&mode=auto&sni=0a5f20x.msk4.h1clayd.shop&fp=firefox&pbk=mQ2pTx_8V8PVbAuomSl5b8KpdWUv3l1qVDLZYvc6Vik&sid=046cd3192cdecee0#%F0%9F%87%B7%F0%9F%87%BA%20YouTube%20%D0%B1%D0%B5%D0%B7%20%D1%80%D0%B5%D0%BA%D0%BB%D0%B0%D0%BC%D1%8B%20%231",
-  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@e1efc1x.de21.h1clayd.click:443?encryption=none&security=reality&type=xhttp&path=%2F57a72367c7ef&mode=auto&sni=e1efc1x.de21.h1clayd.click&fp=firefox&pbk=7AXVB8IKiy258VkFOAGmFzN0cUQ69ndM4MRATrNcDSc&sid=8335dd4034be5e1b#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%231",
-  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@7cda73x.pl14.h1clayd.shop:443?encryption=none&security=reality&type=xhttp&path=%2Fa56a303affaf&mode=auto&sni=7cda73x.pl14.h1clayd.shop&fp=firefox&pbk=eh9acFkkfYy01WbQ9MS2ngudKJBFLUADJ9ROz8kqjTA&sid=f5be5d6f5080b2ac#%F0%9F%87%B5%F0%9F%87%B1%20%D0%9F%D0%BE%D0%BB%D1%8C%D1%88%D0%B0%20%231",
-  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@7c5fbcx.es4.h1clayd.click:443?encryption=none&security=reality&type=xhttp&path=%2F2c010424dfa0&mode=auto&sni=7c5fbcx.es4.h1clayd.click&fp=firefox&pbk=Z4Yl_Gg_2Zc_ekgb_FhBBil3v4u6lu8GkwcdMSBZe0w&sid=38c2f6bfa90702d5#%F0%9F%87%AA%F0%9F%87%B8%20%D0%98%D1%81%D0%BF%D0%B0%D0%BD%D0%B8%D1%8F%20%231"
-];
-
-// HYSTERIA2-СЕРВЕРЫ (из подписки)
-const HYSTERIA_SERVERS = [
   {"name": "🇫🇮 Финляндия #2", "address": "fi22.h1cloud.cfd", "port": 25275, "auth": "4aada363-d023-4477-8639-6cdb77c0cad2", "sni": "5249cex.fi22.h1clayd.shop", "fp": "firefox", "pin": "988c7c2a8274cb1c08acaf81b9944f71f03266c2f9ab4e6f5f8ad9c9cfe47a8b"},
+  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@b3a336x.nl4.h1clayd.click:443?encryption=none&security=reality&type=xhttp&path=%2F73a604831147&mode=auto&sni=b3a336x.nl4.h1clayd.click&fp=firefox&pbk=wrmXxOr9g-Mep88N8qGM-CbpGhMk8Q3sC5k4FfcaRgw&sid=812078ae7a98e6c3#%F0%9F%87%B3%F0%9F%87%B1%20%D0%9D%D0%B8%D0%B4%D0%B5%D1%80%D0%BB%D0%B0%D0%BD%D0%B4%D1%8B%20%231",
   {"name": "🇳🇱 Нидерланды #2", "address": "nl4.h1cloud.club", "port": 25094, "auth": "4aada363-d023-4477-8639-6cdb77c0cad2", "sni": "defc63t.nl4.h1clayd.click", "fp": "firefox", "pin": "06a87f2ddb2b3be0134c5ab95bdd5ce0215aa656a8fb4b37c0560e640941630f"},
+  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@0a5f20x.msk4.h1clayd.shop:443?encryption=none&security=reality&type=xhttp&path=%2F991657c4a6c5&mode=auto&sni=0a5f20x.msk4.h1clayd.shop&fp=firefox&pbk=mQ2pTx_8V8PVbAuomSl5b8KpdWUv3l1qVDLZYvc6Vik&sid=046cd3192cdecee0#%F0%9F%87%B7%F0%9F%87%BA%20YouTube%20%D0%B1%D0%B5%D0%B7%20%D1%80%D0%B5%D0%BA%D0%BB%D0%B0%D0%BC%D1%8B%20%231",
   {"name": "🇷🇺 YouTube без рекламы #2", "address": "msk4.h1cloud.asia", "port": 25316, "auth": "4aada363-d023-4477-8639-6cdb77c0cad2", "sni": "a4d17dt.msk4.h1clayd.shop", "fp": "firefox", "pin": "329b42575f1f3896396b1a2894bcbe775cee77caff55def479a513f4f2749c2c"},
+  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@e1efc1x.de21.h1clayd.click:443?encryption=none&security=reality&type=xhttp&path=%2F57a72367c7ef&mode=auto&sni=e1efc1x.de21.h1clayd.click&fp=firefox&pbk=7AXVB8IKiy258VkFOAGmFzN0cUQ69ndM4MRATrNcDSc&sid=8335dd4034be5e1b#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%231",
   {"name": "🇩🇪 Германия #2", "address": "de21.h1cloud.biz", "port": 25537, "auth": "4aada363-d023-4477-8639-6cdb77c0cad2", "sni": "5f9abbt.de21.h1clayd.click", "fp": "firefox", "pin": "7ee27cdc83641a10382f976566ac16f8fe6043343ce3d7cf4bb7648c8e7c634d"},
+  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@7cda73x.pl14.h1clayd.shop:443?encryption=none&security=reality&type=xhttp&path=%2Fa56a303affaf&mode=auto&sni=7cda73x.pl14.h1clayd.shop&fp=firefox&pbk=eh9acFkkfYy01WbQ9MS2ngudKJBFLUADJ9ROz8kqjTA&sid=f5be5d6f5080b2ac#%F0%9F%87%B5%F0%9F%87%B1%20%D0%9F%D0%BE%D0%BB%D1%8C%D1%88%D0%B0%20%231",
+  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@7c5fbcx.es4.h1clayd.click:443?encryption=none&security=reality&type=xhttp&path=%2F2c010424dfa0&mode=auto&sni=7c5fbcx.es4.h1clayd.click&fp=firefox&pbk=Z4Yl_Gg_2Zc_ekgb_FhBBil3v4u6lu8GkwcdMSBZe0w&sid=38c2f6bfa90702d5#%F0%9F%87%AA%F0%9F%87%B8%20%D0%98%D1%81%D0%BF%D0%B0%D0%BD%D0%B8%D1%8F%20%231",
   {"name": "🇪🇸 Испания #2", "address": "es4b.h1cloud.club", "port": 25639, "auth": "4aada363-d023-4477-8639-6cdb77c0cad2", "sni": "e900bbt.es4.h1clayd.click", "fp": "firefox", "pin": "3a7d165e7f34eb0eaeb97c2baeee2787f9f8f2e683f4987e30ba11b88c787c2e"}
 ];
 
@@ -356,12 +353,10 @@ export default {
     const userinfoPromise = fetchUserInfo();
     const finalServers = [];
 
-    VLESS_LINKS.forEach((link) => {
-      const srv = parseVlessToJson(link);
+    VLESS_LINKS.forEach((item) => {
+      const srv = typeof item === "string" ? parseVlessToJson(item) : buildHysteriaJson(item);
       if (srv) finalServers.push(srv);
     });
-
-    HYSTERIA_SERVERS.forEach((h) => finalServers.push(buildHysteriaJson(h)));
 
     if (CUSTOM_JSON_SERVER) {
       finalServers.push(CUSTOM_JSON_SERVER);
