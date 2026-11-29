@@ -334,6 +334,206 @@ function parseVlessToJson(urlStr) {
   }
 }
 
+
+// ============================================================
+// САЙТ И СТРАНИЦА ПОДПИСКИ
+// ============================================================
+const TG_URL = "https://t.me/snokyu";
+const TG_NAME = "@snokyu";
+const PRICE = "80 ₽";
+const ALLOWED_UA = /happ|incy/i; // серверы отдаются только этим клиентам
+
+const BASE_CSS = `
+:root{--bg:#07090f;--bg2:#0d1220;--card:rgba(255,255,255,.045);--bd:rgba(255,255,255,.09);--fg:#eef1f8;--mut:#9aa4b8;--ac:#4f8cff;--ac2:#8b5cf6;--ok:#34d399}
+@media(prefers-color-scheme:light){:root{--bg:#f4f6fb;--bg2:#e9edf7;--card:rgba(255,255,255,.75);--bd:rgba(15,23,42,.09);--fg:#0f172a;--mut:#56627a;--ac:#2563eb;--ac2:#7c3aed;--ok:#059669}}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;min-height:100vh;overflow-x:hidden}
+body:before{content:"";position:fixed;inset:0;z-index:-1;background:radial-gradient(60vw 50vh at 15% -5%,color-mix(in srgb,var(--ac) 32%,transparent),transparent 70%),radial-gradient(55vw 45vh at 95% 10%,color-mix(in srgb,var(--ac2) 28%,transparent),transparent 70%),linear-gradient(var(--bg),var(--bg2))}
+a{color:inherit;text-decoration:none}
+.wrap{max-width:1040px;margin:0 auto;padding:0 20px}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:14px 24px;border-radius:14px;font-weight:700;border:1px solid var(--bd);transition:transform .15s,box-shadow .15s}
+.btn:hover{transform:translateY(-2px)}
+.btn.pri{background:linear-gradient(135deg,var(--ac),var(--ac2));color:#fff;border:0;box-shadow:0 10px 30px -8px color-mix(in srgb,var(--ac) 70%,transparent)}
+.btn.sec{background:var(--card);backdrop-filter:blur(10px)}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:20px;padding:24px;backdrop-filter:blur(12px)}
+header.nav{display:flex;align-items:center;justify-content:space-between;padding:22px 0}
+.logo{font-weight:800;font-size:20px;letter-spacing:.3px;display:flex;align-items:center;gap:10px}
+.logo i{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--ac),var(--ac2));display:inline-grid;place-items:center;font-style:normal;font-size:16px}
+.grad{background:linear-gradient(135deg,var(--ac),var(--ac2));-webkit-background-clip:text;background-clip:text;color:transparent}
+footer{padding:40px 0 50px;color:var(--mut);font-size:14px;text-align:center}
+`;
+
+const LANDING_HTML = `<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WLVPN — быстрый VPN за 80 ₽ в месяц</title>
+<meta name="description" content="WLVPN — VPN с серверами в нескольких странах, автоматическим выбором самого быстрого сервера и обходом белых списков. 80 ₽ в месяц.">
+<style>${BASE_CSS}
+.hero{display:grid;grid-template-columns:1.15fr .85fr;gap:40px;align-items:center;padding:50px 0 70px}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:7px 14px;border:1px solid var(--bd);border-radius:99px;background:var(--card);font-size:13px;color:var(--mut)}
+.pill b{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 25%,transparent)}
+h1{font-size:clamp(34px,6vw,60px);line-height:1.08;margin:18px 0 16px;letter-spacing:-1px}
+.lead{font-size:18px;color:var(--mut);max-width:520px;margin:0 0 28px}
+.cta{display:flex;gap:12px;flex-wrap:wrap}
+.shield{position:relative;aspect-ratio:1;max-width:360px;margin:0 auto;width:100%}
+.shield .ring{position:absolute;inset:0;border-radius:50%;border:1px solid var(--bd);animation:spin 28s linear infinite}
+.shield .ring:nth-child(2){inset:12%;animation-duration:20s;animation-direction:reverse;border-style:dashed}
+.shield .ring:nth-child(3){inset:26%;animation-duration:14s}
+.shield .core{position:absolute;inset:36%;border-radius:28%;background:linear-gradient(135deg,var(--ac),var(--ac2));display:grid;place-items:center;font-size:clamp(28px,7vw,52px);box-shadow:0 0 80px -10px var(--ac2);animation:pulse 3s ease-in-out infinite}
+.dot{position:absolute;width:12px;height:12px;border-radius:50%;background:var(--ok);box-shadow:0 0 14px var(--ok)}
+.shield .ring:nth-child(1) .dot{top:-6px;left:50%}
+.shield .ring:nth-child(2) .dot{bottom:-6px;left:30%;background:var(--ac)}
+.shield .ring:nth-child(3) .dot{top:20%;right:-6px;background:var(--ac2)}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pulse{50%{transform:scale(1.06)}}
+section{padding:34px 0}
+h2{font-size:clamp(26px,4vw,38px);margin:0 0 8px;letter-spacing:-.5px}
+.sub{color:var(--mut);margin:0 0 28px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}
+.feat .ic{font-size:26px;margin-bottom:10px}
+.feat h3{margin:0 0 6px;font-size:18px}
+.feat p{margin:0;color:var(--mut);font-size:15px}
+.steps{counter-reset:s}
+.step{position:relative;padding-top:56px}
+.step:before{counter-increment:s;content:counter(s);position:absolute;top:20px;left:24px;width:30px;height:30px;border-radius:10px;background:linear-gradient(135deg,var(--ac),var(--ac2));color:#fff;display:grid;place-items:center;font-weight:800}
+.step h3{margin:0 0 6px}.step p{margin:0;color:var(--mut);font-size:15px}
+.price{max-width:460px;margin:0 auto;text-align:center;padding:36px 28px;border-color:color-mix(in srgb,var(--ac) 45%,var(--bd));box-shadow:0 30px 80px -30px var(--ac2)}
+.amount{font-size:64px;font-weight:800;letter-spacing:-2px;line-height:1}
+.amount small{font-size:18px;color:var(--mut);font-weight:500;letter-spacing:0}
+.price ul{list-style:none;padding:0;margin:22px 0 26px;text-align:left;display:grid;gap:10px}
+.price li:before{content:"✓";color:var(--ok);font-weight:800;margin-right:10px}
+.price .btn{width:100%;justify-content:center}
+.countries{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
+.countries span{padding:8px 14px;border:1px solid var(--bd);border-radius:12px;background:var(--card);font-size:15px}
+@media(max-width:820px){.hero{grid-template-columns:1fr;padding-top:20px}.shield{max-width:260px;order:-1}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<div class="wrap">
+<header class="nav"><div class="logo"><i>🛡</i>WLVPN</div><a class="btn sec" href="${TG_URL}" style="padding:10px 18px">Подключиться</a></header>
+
+<div class="hero">
+  <div>
+    <span class="pill"><b></b>Сервис работает</span>
+    <h1>VPN, который <span class="grad">просто работает</span></h1>
+    <p class="lead">Быстрое подключение, серверы в нескольких странах и автоматический выбор самого быстрого узла. Обход белых списков — в комплекте. Всего ${PRICE} в месяц.</p>
+    <div class="cta">
+      <a class="btn pri" href="${TG_URL}">Подключиться в Telegram →</a>
+      <a class="btn sec" href="#how">Как это работает</a>
+    </div>
+  </div>
+  <div class="shield" aria-hidden="true">
+    <div class="ring"><span class="dot"></span></div><div class="ring"><span class="dot"></span></div><div class="ring"><span class="dot"></span></div>
+    <div class="core">🔒</div>
+  </div>
+</div>
+
+<section>
+  <h2>Почему WLVPN</h2>
+  <p class="sub">Современные протоколы и ничего лишнего.</p>
+  <div class="grid">
+    <div class="card feat"><div class="ic">⚡</div><h3>Автовыбор сервера</h3><p>Балансировщик по пингу сам подключает к самому быстрому серверу из доступных.</p></div>
+    <div class="card feat"><div class="ic">🧱</div><h3>Белые списки</h3><p>Отдельный режим для работы, когда обычные VPN блокируются.</p></div>
+    <div class="card feat"><div class="ic">🛰</div><h3>VLESS, REALITY, Hysteria2</h3><p>Современные протоколы, которые трудно распознать и заблокировать.</p></div>
+    <div class="card feat"><div class="ic">📺</div><h3>YouTube без рекламы</h3><p>Отдельные серверы для комфортного просмотра видео.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Серверы</h2>
+  <p class="sub">Выбирай страну вручную или доверься автоподбору.</p>
+  <div class="countries"><span>🇫🇮 Финляндия</span><span>🇳🇱 Нидерланды</span><span>🇩🇪 Германия</span><span>🇵🇱 Польша</span><span>🇪🇸 Испания</span><span>🇷🇺 YouTube без рекламы</span><span>🇪🇺 Белый список</span></div>
+</section>
+
+<section id="how">
+  <h2>Подключение за 3 шага</h2>
+  <p class="sub">Займёт пару минут.</p>
+  <div class="grid steps">
+    <div class="card step"><h3>Напиши нам</h3><p>Открой Telegram и напиши ${TG_NAME} — оформим подписку.</p></div>
+    <div class="card step"><h3>Получи ссылку</h3><p>Пришлём персональную ссылку на подписку.</p></div>
+    <div class="card step"><h3>Добавь в приложение</h3><p>Вставь ссылку в Happ или INCY — серверы подтянутся сами.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Тариф</h2>
+  <p class="sub">Один понятный тариф без скрытых платежей.</p>
+  <div class="card price">
+    <div class="amount">${PRICE} <small>/ месяц</small></div>
+    <ul><li>Все серверы и страны</li><li>Автовыбор самого быстрого сервера</li><li>Режим белых списков</li><li>Работает в Happ и INCY</li></ul>
+    <a class="btn pri" href="${TG_URL}">Оформить в Telegram ${TG_NAME}</a>
+  </div>
+</section>
+
+<footer>© WLVPN · Поддержка и оплата: <a href="${TG_URL}" style="text-decoration:underline">${TG_NAME}</a></footer>
+</div></body></html>`;
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function formatBytes(b) {
+  if (!isFinite(b) || b < 0) return "—";
+  const u = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+  let i = 0;
+  while (b >= 1024 && i < 4) { b /= 1024; i++; }
+  return b.toFixed(i ? 1 : 0).replace(".", ",") + " " + u[i];
+}
+
+function parseUserinfo(str) {
+  const o = { upload: 0, download: 0, total: 0, expire: 0 };
+  String(str || "").split(";").forEach((part) => {
+    const [k, v] = part.split("=").map((x) => (x || "").trim());
+    if (k in o) o[k] = Number(v) || 0;
+  });
+  return o;
+}
+
+function subscriptionPage(userinfo) {
+  const ui = parseUserinfo(userinfo);
+  const used = ui.upload + ui.download;
+  const unlimited = !ui.total;
+  const pct = unlimited ? 0 : Math.min(100, Math.round((used / ui.total) * 100));
+  const expMs = ui.expire * 1000;
+  const expired = ui.expire > 0 && expMs < Date.now();
+  const expText = ui.expire
+    ? new Date(expMs).toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Moscow" })
+    : "Бессрочно";
+  const daysLeft = ui.expire ? Math.ceil((expMs - Date.now()) / 86400000) : null;
+  const status = expired ? "Подписка истекла" : "Подписка активна";
+  const statusColor = expired ? "#f87171" : "var(--ok)";
+
+  return `<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>WLVPN — данные подписки</title>
+<style>${BASE_CSS}
+.box{max-width:520px;margin:30px auto 0}
+.status{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;margin-bottom:22px}
+.status b{width:10px;height:10px;border-radius:50%;background:${statusColor};box-shadow:0 0 0 4px color-mix(in srgb,${statusColor} 25%,transparent)}
+.row{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--bd)}
+.row span{color:var(--mut)}.row strong{text-align:right}
+.bar{height:10px;border-radius:99px;background:var(--bd);overflow:hidden;margin:6px 0 14px}
+.bar i{display:block;height:100%;width:${pct}%;background:linear-gradient(90deg,var(--ac),var(--ac2));border-radius:99px}
+.note{color:var(--mut);font-size:14px;margin:18px 0 0}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
+</style></head><body><div class="wrap">
+<header class="nav"><a class="logo" href="/"><i>🛡</i>WLVPN</a></header>
+<div class="box card">
+  <div class="status"><b></b>${status}</div>
+  <div class="row"><span>Действует до</span><strong>${escapeHtml(expText)}</strong></div>
+  ${daysLeft !== null && !expired ? `<div class="row"><span>Осталось дней</span><strong>${daysLeft}</strong></div>` : ""}
+  <div class="row"><span>Использовано</span><strong>${formatBytes(used)}${unlimited ? "" : " из " + formatBytes(ui.total)}</strong></div>
+  ${unlimited ? `<div class="row"><span>Лимит трафика</span><strong>Безлимит</strong></div>` : `<div class="bar"><i></i></div>`}
+  <div class="row"><span>Загружено</span><strong>${formatBytes(ui.download)}</strong></div>
+  <div class="row"><span>Отправлено</span><strong>${formatBytes(ui.upload)}</strong></div>
+  <p class="note">Это ссылка подписки. Добавь её в приложение <b>Happ</b> или <b>INCY</b> — в браузере серверы не показываются.</p>
+  <div class="actions"><a class="btn pri" href="${TG_URL}">Продлить / поддержка</a><a class="btn sec" href="/">На сайт</a></div>
+</div>
+<footer>© WLVPN</footer>
+</div></body></html>`;
+}
+
 export default {
   async fetch(request) {
     const url = new URL(request.url);
@@ -346,8 +546,21 @@ export default {
       return handleGet(url);
     }
 
+    if (url.pathname === "/") {
+      return new Response(LANDING_HTML, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" } });
+    }
+
     if (url.pathname !== "/sub" && url.pathname !== "/sub/") {
       return new Response("Not Found", { status: 404 });
+    }
+
+    // Серверы — только для Happ и INCY, остальным показываем данные подписки
+    if (!ALLOWED_UA.test(request.headers.get("User-Agent") || "")) {
+      const info = await fetchUserInfo();
+      return new Response(subscriptionPage(info), {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "X-Robots-Tag": "noindex" }
+      });
     }
 
     const userinfoPromise = fetchUserInfo();
