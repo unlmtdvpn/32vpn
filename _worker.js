@@ -4,15 +4,21 @@
 
 // ВСТАВЛЯЙ ССЫЛКИ СЮДА:
 const VLESS_LINKS = [
-  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@6b83b0x.fi8.h1clayd.click:443?encryption=none&pbk=X91DOditRACMv59RWubXujk3CgDjaoZ-XXIPWcBcA0w&sid=a343ae230b063834&security=reality&sni=6b83b0x.fi8.h1clayd.click&fp=firefox&type=xhttp&path=%2F6800998ad1f5&mode=auto#%F0%9F%87%AB%F0%9F%87%AE%20%D0%A4%D0%B8%D0%BD%D0%BB%D1%8F%D0%BD%D0%B4%D0%B8%D1%8F",
+  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@5249cex.fi22.h1clayd.shop:443?encryption=none&security=reality&type=xhttp&path=%2F7d8f175d0ff9&mode=auto&sni=5249cex.fi22.h1clayd.shop&fp=firefox&pbk=drdyiPYcwltpYvEKjh1MFoM4s2an0mF44ZMYa7j1RCU&sid=c17d0b74515aa2f0#%F0%9F%87%AB%F0%9F%87%AE%20%D0%A4%D0%B8%D0%BD%D0%BB%D1%8F%D0%BD%D0%B4%D0%B8%D1%8F%20%231",
+  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@b3a336x.nl4.h1clayd.click:443?encryption=none&security=reality&type=xhttp&path=%2F73a604831147&mode=auto&sni=b3a336x.nl4.h1clayd.click&fp=firefox&pbk=wrmXxOr9g-Mep88N8qGM-CbpGhMk8Q3sC5k4FfcaRgw&sid=812078ae7a98e6c3#%F0%9F%87%B3%F0%9F%87%B1%20%D0%9D%D0%B8%D0%B4%D0%B5%D1%80%D0%BB%D0%B0%D0%BD%D0%B4%D1%8B%20%231",
+  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@0a5f20x.msk4.h1clayd.shop:443?encryption=none&security=reality&type=xhttp&path=%2F991657c4a6c5&mode=auto&sni=0a5f20x.msk4.h1clayd.shop&fp=firefox&pbk=mQ2pTx_8V8PVbAuomSl5b8KpdWUv3l1qVDLZYvc6Vik&sid=046cd3192cdecee0#%F0%9F%87%B7%F0%9F%87%BA%20YouTube%20%D0%B1%D0%B5%D0%B7%20%D1%80%D0%B5%D0%BA%D0%BB%D0%B0%D0%BC%D1%8B%20%231",
+  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@e1efc1x.de21.h1clayd.click:443?encryption=none&security=reality&type=xhttp&path=%2F57a72367c7ef&mode=auto&sni=e1efc1x.de21.h1clayd.click&fp=firefox&pbk=7AXVB8IKiy258VkFOAGmFzN0cUQ69ndM4MRATrNcDSc&sid=8335dd4034be5e1b#%F0%9F%87%A9%F0%9F%87%AA%20%D0%93%D0%B5%D1%80%D0%BC%D0%B0%D0%BD%D0%B8%D1%8F%20%231",
+  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@7cda73x.pl14.h1clayd.shop:443?encryption=none&security=reality&type=xhttp&path=%2Fa56a303affaf&mode=auto&sni=7cda73x.pl14.h1clayd.shop&fp=firefox&pbk=eh9acFkkfYy01WbQ9MS2ngudKJBFLUADJ9ROz8kqjTA&sid=f5be5d6f5080b2ac#%F0%9F%87%B5%F0%9F%87%B1%20%D0%9F%D0%BE%D0%BB%D1%8C%D1%88%D0%B0%20%231",
+  "vless://4aada363-d023-4477-8639-6cdb77c0cad2@7c5fbcx.es4.h1clayd.click:443?encryption=none&security=reality&type=xhttp&path=%2F2c010424dfa0&mode=auto&sni=7c5fbcx.es4.h1clayd.click&fp=firefox&pbk=Z4Yl_Gg_2Zc_ekgb_FhBBil3v4u6lu8GkwcdMSBZe0w&sid=38c2f6bfa90702d5#%F0%9F%87%AA%F0%9F%87%B8%20%D0%98%D1%81%D0%BF%D0%B0%D0%BD%D0%B8%D1%8F%20%231"
+];
 
-"vless://b8a0974b-7d22-1b60-99c8-6d7b277ef2e2@191.217.243.101:8443?flow=xtls-rprx-vision&type=tcp&security=reality&fp=firefox&sni=www.farlinehub.com&pbk=QfEH-lQ71mDj47vu3axYma_GfoJjogiZ3EWzZu2U0V8&sid=d994c2f49fdd1168#%F0%9F%87%B0%F0%9F%87%BF+%D0%9A%D0%B0%D0%B7%D0%B0%D1%85%D1%81%D1%82%D0%B0%D0%BD",
-
-"vless://b8a0974b-7d22-1b5a-99c8-6d7b277ef2e2@191.217.243.101:8443?flow=xtls-rprx-vision&type=tcp&security=reality&fp=firefox&sni=www.farlinehub.com&pbk=QfEH-lQ71mDj47vu3axYma_GfoJjogiZ3EWzZu2U0V8&sid=d994c2f49fdd1168#%F0%9F%87%B8%F0%9F%87%AC+%D0%A1%D0%B8%D0%BD%D0%B3%D0%B0%D0%BF%D1%83%D1%80",
-  "vless://b8a0974b-7d22-4636-99c8-6d7b277ef2e2@217.60.82.35:2083?flow=xtls-rprx-vision&type=tcp&security=reality&fp=firefox&sni=assets.grachtenhub.com&pbk=vLtYoU12dFEcX2XeufESX-a4dRIPDD8I9HKkd4FtC0s&sid=c83312388adc77b5#%F0%9F%87%B3%F0%9F%87%B1+%D0%9D%D0%B8%D0%B4%D0%B5%D1%80%D0%BB%D0%B0%D0%BD%D0%B4%D1%8B",
-  "vless://b8a0974b-7d22-1b59-99c8-6d7b277ef2e2@191.217.243.101:8443?flow=xtls-rprx-vision&type=tcp&security=reality&fp=firefox&sni=www.farlinehub.com&pbk=QfEH-lQ71mDj47vu3axYma_GfoJjogiZ3EWzZu2U0V8&sid=d994c2f49fdd1168#%F0%9F%87%BA%F0%9F%87%B8+%D0%A1%D0%A8%D0%90",
-  "vless://b8a0974b-7d22-1b5d-99c8-6d7b277ef2e2@191.217.243.101:8443?flow=xtls-rprx-vision&type=tcp&security=reality&fp=firefox&sni=www.farlinehub.com&pbk=QfEH-lQ71mDj47vu3axYma_GfoJjogiZ3EWzZu2U0V8&sid=d994c2f49fdd1168#%F0%9F%87%AC%F0%9F%87%A7+%D0%92%D0%B5%D0%BB%D0%B8%D0%BA%D0%BE%D0%B1%D1%80%D0%B8%D1%82%D0%B0%D0%BD%D0%B8%D1%8F",
-  "vless://b8a0974b-7d22-4636-99c8-6d7b277ef2e2@31.56.16.89:2083?flow=xtls-rprx-vision&type=tcp&security=reality&fp=firefox&sni=taunusfiles.com&pbk=rk4ArdGU9zYrwrJntFGoZptT0Rc333S5BRO2fDjremo&sid=92132169ef33d72c#%F0%9F%87%B8%F0%9F%87%AA+%D0%A8%D0%B2%D0%B5%D1%86%D0%B8%D1%8F"
+// HYSTERIA2-СЕРВЕРЫ (из подписки)
+const HYSTERIA_SERVERS = [
+  {"name": "🇫🇮 Финляндия #2", "address": "fi22.h1cloud.cfd", "port": 25275, "auth": "4aada363-d023-4477-8639-6cdb77c0cad2", "sni": "5249cex.fi22.h1clayd.shop", "fp": "firefox", "pin": "988c7c2a8274cb1c08acaf81b9944f71f03266c2f9ab4e6f5f8ad9c9cfe47a8b"},
+  {"name": "🇳🇱 Нидерланды #2", "address": "nl4.h1cloud.club", "port": 25094, "auth": "4aada363-d023-4477-8639-6cdb77c0cad2", "sni": "defc63t.nl4.h1clayd.click", "fp": "firefox", "pin": "06a87f2ddb2b3be0134c5ab95bdd5ce0215aa656a8fb4b37c0560e640941630f"},
+  {"name": "🇷🇺 YouTube без рекламы #2", "address": "msk4.h1cloud.asia", "port": 25316, "auth": "4aada363-d023-4477-8639-6cdb77c0cad2", "sni": "a4d17dt.msk4.h1clayd.shop", "fp": "firefox", "pin": "329b42575f1f3896396b1a2894bcbe775cee77caff55def479a513f4f2749c2c"},
+  {"name": "🇩🇪 Германия #2", "address": "de21.h1cloud.biz", "port": 25537, "auth": "4aada363-d023-4477-8639-6cdb77c0cad2", "sni": "5f9abbt.de21.h1clayd.click", "fp": "firefox", "pin": "7ee27cdc83641a10382f976566ac16f8fe6043343ce3d7cf4bb7648c8e7c634d"},
+  {"name": "🇪🇸 Испания #2", "address": "es4b.h1cloud.club", "port": 25639, "auth": "4aada363-d023-4477-8639-6cdb77c0cad2", "sni": "e900bbt.es4.h1clayd.click", "fp": "firefox", "pin": "3a7d165e7f34eb0eaeb97c2baeee2787f9f8f2e683f4987e30ba11b88c787c2e"}
 ];
 
 // ТВОЙ КАСТОМНЫЙ JSON-СЕРВЕР (балансировщик по пингу)
@@ -23,6 +29,16 @@ const CUSTOM_JSON_SERVER = {
     { "tag": "socks-in", "port": 10808, "listen": "127.0.0.1", "protocol": "socks", "settings": { "auth": "noauth", "udp": true }, "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"] } },
     { "tag": "http-in", "port": 10809, "listen": "127.0.0.1", "protocol": "http", "settings": {}, "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"] } }
   ],
+  "dns": {
+    "hosts": {
+      "ads.x5.ru": "91.206.100.25",
+      "ligastavok.ru": "178.248.232.191",
+      "sub-edge-05-1g.whitenw.net": "185.86.145.223",
+      "sub-edge-08-1g.xrent.cloud": "87.242.94.254"
+    },
+    "servers": ["1.1.1.1", "1.0.0.1"],
+    "queryStrategy": "UseIP"
+  },
   "observatory": { "subjectSelector": ["whitelist-"], "probeURL": "https://www.gstatic.com/generate_204", "probeInterval": "1m", "enableConcurrency": true },
   "routing": {
     "domainStrategy": "AsIs",
@@ -43,6 +59,11 @@ const CUSTOM_JSON_SERVER = {
     { "tag": "whitelist-8", "protocol": "vless", "settings": { "vnext": [{ "address": "188.225.37.72", "port": 443, "users": [{ "id": "b8a0974b-7d22-f242-99c8-6d7b277ef2e2", "encryption": "none", "flow": "xtls-rprx-vision" }] }] }, "streamSettings": { "network": "tcp", "security": "reality", "realitySettings": { "fingerprint": "firefox", "serverName": "wl27.4ch.pro", "publicKey": "p1uCYmIME2c3dseM4phm9a6aMwM02OxP-bWqBtj1YCk", "shortId": "a07f10de99560b75", "spiderX": "/" } } },
     { "tag": "whitelist-9", "protocol": "vless", "settings": { "vnext": [{ "address": "188.225.36.45", "port": 443, "users": [{ "id": "b8a0974b-7d22-f242-99c8-6d7b277ef2e2", "encryption": "none", "flow": "xtls-rprx-vision" }] }] }, "streamSettings": { "network": "tcp", "security": "reality", "realitySettings": { "fingerprint": "firefox", "serverName": "wl29.4ch.pro", "publicKey": "kScHLG2nX3pOANhS1gArGC2PMiZMch_ZTkg8dJyixho", "shortId": "b03f723a287d9339", "spiderX": "/" } } },
     { "tag": "whitelist-10", "protocol": "vless", "settings": { "vnext": [{ "address": "188.225.47.178", "port": 443, "users": [{ "id": "b8a0974b-7d22-4636-99c8-6d7b277ef2e2", "encryption": "none", "flow": "xtls-rprx-vision" }] }] }, "streamSettings": { "network": "tcp", "security": "reality", "realitySettings": { "fingerprint": "firefox", "serverName": "wl26.4ch.pro", "publicKey": "LpDKpTXSH5wZAfkSYoINlFAYzGI2AiEfdpFbiUAekQo", "shortId": "439a6bd97870c88a", "spiderX": "/" } } },
+    {"tag": "whitelist-11", "protocol": "vless", "settings": {"vnext": [{"address": "46.8.21.89", "port": 12443, "users": [{"id": "6c2f9546-1508-4d08-aa1d-c8871265899f", "encryption": "none", "flow": ""}]}]}, "streamSettings": {"network": "xhttp", "security": "reality", "realitySettings": {"serverName": "ligastavok.ru", "fingerprint": "chrome", "publicKey": "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10", "shortId": "f28145401b4f633a", "spiderX": "/"}, "xhttpSettings": {"host": "", "mode": "auto", "path": "/"}}},
+    {"tag": "whitelist-12", "protocol": "vless", "settings": {"vnext": [{"address": "sub-edge-05-1g.whitenw.net", "port": 20001, "users": [{"id": "6c2f9546-1508-4d08-aa1d-c8871265899f", "encryption": "none", "flow": ""}]}]}, "streamSettings": {"network": "xhttp", "security": "reality", "realitySettings": {"serverName": "ligastavok.ru", "fingerprint": "chrome", "publicKey": "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10", "shortId": "f28145401b4f633a", "spiderX": "/"}, "xhttpSettings": {"host": "", "mode": "auto", "path": "/"}, "sockopt": {"domainStrategy": "UseIP"}}},
+    {"tag": "whitelist-13", "protocol": "vless", "settings": {"vnext": [{"address": "sub-edge-08-1g.xrent.cloud", "port": 10488, "users": [{"id": "6c2f9546-1508-4d08-aa1d-c8871265899f", "encryption": "none", "flow": ""}]}]}, "streamSettings": {"network": "xhttp", "security": "reality", "realitySettings": {"serverName": "ligastavok.ru", "fingerprint": "chrome", "publicKey": "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10", "shortId": "f28145401b4f633a", "spiderX": "/"}, "xhttpSettings": {"host": "", "mode": "auto", "path": "/"}, "sockopt": {"domainStrategy": "UseIP"}}},
+    {"tag": "whitelist-14", "protocol": "vless", "settings": {"vnext": [{"address": "sub-edge-08-1g.xrent.cloud", "port": 10488, "users": [{"id": "6c2f9546-1508-4d08-aa1d-c8871265899f", "encryption": "none", "flow": ""}]}]}, "streamSettings": {"network": "xhttp", "security": "reality", "realitySettings": {"serverName": "ads.x5.ru", "fingerprint": "firefox", "publicKey": "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs", "shortId": "ab465f2860d26fa9", "spiderX": "/"}, "xhttpSettings": {"host": "", "mode": "auto", "path": "/"}, "sockopt": {"domainStrategy": "UseIP"}, "finalmask": {"tcp": [{"type": "fragment", "settings": {"packets": "tlshello", "length": "10-20", "delay": "0"}}]}}},
+    {"tag": "whitelist-15", "protocol": "vless", "settings": {"vnext": [{"address": "sub-edge-05-1g.whitenw.net", "port": 20001, "users": [{"id": "6c2f9546-1508-4d08-aa1d-c8871265899f", "encryption": "none", "flow": ""}]}]}, "streamSettings": {"network": "xhttp", "security": "reality", "realitySettings": {"serverName": "ads.x5.ru", "fingerprint": "firefox", "publicKey": "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs", "shortId": "ab465f2860d26fa9", "spiderX": "/"}, "xhttpSettings": {"host": "", "mode": "auto", "path": "/"}, "sockopt": {"domainStrategy": "UseIP"}, "finalmask": {"tcp": [{"type": "fragment", "settings": {"packets": "tlshello", "length": "10-20", "delay": "0"}}]}}},
     { "tag": "direct", "protocol": "freedom", "settings": {} },
     { "tag": "block", "protocol": "blackhole", "settings": {} }
   ]
@@ -250,6 +271,26 @@ $("cp").onclick=async()=>{if(!last)return;try{await navigator.clipboard.writeTex
 $("dl").onclick=()=>{if(!last)return;const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([last],{type:"application/json"}));a.download="configs.json";a.click()};
 </script></body></html>`;
 
+function buildHysteriaJson(h) {
+  return {
+    "dns": { "servers": ["1.1.1.1", "1.0.0.1"], "queryStrategy": "UseIP" },
+    "routing": { "domainStrategy": "AsIs" },
+    "inbounds": [{ "tag": "socks", "port": 10808, "listen": "127.0.0.1", "protocol": "socks", "settings": { "udp": true, "auth": "noauth" } }],
+    "outbounds": [{
+      "tag": "proxy",
+      "protocol": "hysteria",
+      "settings": { "address": h.address, "port": h.port, "version": 2 },
+      "streamSettings": {
+        "network": "hysteria",
+        "hysteriaSettings": { "version": 2, "auth": h.auth },
+        "security": "tls",
+        "tlsSettings": { "serverName": h.sni, "enableSessionResumption": false, "fingerprint": h.fp, "alpn": ["h3"], "pinnedPeerCertSha256": h.pin }
+      }
+    }],
+    "remarks": h.name
+  };
+}
+
 function parseVlessToJson(urlStr) {
   try {
     const url = new URL(urlStr);
@@ -319,6 +360,8 @@ export default {
       const srv = parseVlessToJson(link);
       if (srv) finalServers.push(srv);
     });
+
+    HYSTERIA_SERVERS.forEach((h) => finalServers.push(buildHysteriaJson(h)));
 
     if (CUSTOM_JSON_SERVER) {
       finalServers.push(CUSTOM_JSON_SERVER);
