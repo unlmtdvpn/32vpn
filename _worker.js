@@ -826,11 +826,14 @@ async function handleSub(request, url, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, rawEnv) {
+    // KV можно привязать под именем SUBS или KV
+    const env = { ...(rawEnv || {}) };
+    env.SUBS = env.SUBS || env.KV;
     const url = new URL(request.url);
 
     if (url.pathname === ADMIN_PATH || url.pathname.startsWith(ADMIN_PATH + "/")) {
-      return handleAdmin(request, url, env || {});
+      return handleAdmin(request, url, env);
     }
 
     if (url.pathname === "/get" || url.pathname === "/get/") {
@@ -846,7 +849,7 @@ export default {
     }
 
     if (url.pathname === "/sub" || url.pathname.startsWith("/sub/")) {
-      return handleSub(request, url, env || {});
+      return handleSub(request, url, env);
     }
 
     return new Response("Not Found", { status: 404 });
