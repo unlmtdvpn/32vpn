@@ -456,7 +456,47 @@ const WHITELIST_SERVER =
     ]
   };
 
-const SERVERS = [...LOCATIONS.map(buildLocation), WHITELIST_SERVER];
+// 🔁 Авто - выбор: сначала «Белый список» (по пингу), если ни один не отвечает —
+// остальные серверы (для Wi-Fi) тоже по пингу. Цепочка балансировщиков через loopback.
+function buildAuto() {
+  const wlNodes = WHITELIST_SERVER.outbounds.filter((o) => o.tag.startsWith("whitelist-"));
+  const wifiNodes = [];
+  LOCATIONS.forEach((l) => l.nodes.forEach((n, i) => wifiNodes.push({ ...n, "tag": l.prefix + "-" + (i + 1) })));
+  const wifiSelectors = LOCATIONS.map((l) => l.prefix + "-");
+
+  return {
+    "remarks": "🔁 Авто - выбор",
+    "log": { "loglevel": "warning" },
+    "dns": { "servers": ["1.1.1.1", "1.0.0.1"], "queryStrategy": "UseIP" },
+    "inbounds": [
+      { "tag": "socks-in", "port": 10808, "listen": "127.0.0.1", "protocol": "socks", "settings": { "auth": "noauth", "udp": true }, "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"] } },
+      { "tag": "http-in", "port": 10809, "listen": "127.0.0.1", "protocol": "http", "settings": {}, "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"] } },
+      { "tag": "in-wifi", "port": 10829, "listen": "127.0.0.1", "protocol": "dokodemo-door", "settings": { "followRedirect": true, "network": "tcp,udp" }, "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true } }
+    ],
+    "observatory": { "subjectSelector": ["whitelist-", ...wifiSelectors], "probeURL": "https://www.gstatic.com/generate_204", "probeInterval": "1m", "enableConcurrency": true },
+    "routing": {
+      "domainStrategy": "AsIs",
+      "balancers": [
+        { "tag": "balancer-wl", "selector": ["whitelist-"], "strategy": { "type": "leastPing" }, "fallbackTag": "to-wifi" },
+        { "tag": "balancer-wifi", "selector": wifiSelectors, "strategy": { "type": "leastPing" }, "fallbackTag": wifiNodes[0].tag }
+      ],
+      "rules": [
+        { "type": "field", "inboundTag": ["in-wifi"], "balancerTag": "balancer-wifi" },
+        { "type": "field", "ip": ["geoip:private"], "outboundTag": "direct" },
+        { "type": "field", "network": "tcp,udp", "balancerTag": "balancer-wl" }
+      ]
+    },
+    "outbounds": [
+      ...wlNodes,
+      ...wifiNodes,
+      { "tag": "to-wifi", "protocol": "loopback", "settings": { "inboundTag": "in-wifi" } },
+      { "tag": "direct", "protocol": "freedom", "settings": {} },
+      { "tag": "block", "protocol": "blackhole", "settings": {} }
+    ]
+  };
+}
+
+const SERVERS = [buildAuto(), ...LOCATIONS.map(buildLocation), WHITELIST_SERVER];
 
 const SOURCE_URL = "https://subs.tgflow.me/a21BGxU1fug3Bg4C";
 const HWID = "1BEF4F22-1340-8D05-2641-3CC6D7CC1B27";
