@@ -1,5 +1,5 @@
 import { LANDING_HTML, PANEL_HTML, subscriptionPage } from "./site.js";
-import { ADMIN_HTML } from "./admin.js";
+import { ADMIN_HTML, devicesSection } from "./admin.js";
 
 // ============================================================
 // ЯДРО ВОРКЕРА — КОНФИГИ, СЕРВЕРЫ И МАРШРУТЫ
@@ -656,6 +656,8 @@ async function handleGet(url) {
 // ============================================================
 const ADMIN_PATH = "/admin2026";
 const DEAD_NAME = "⛔ Подписка истекла/отключена";
+const LIMIT_NAME = "📵 Лимит устройств";
+const DEFAULT_DEVICE_LIMIT = 6; // 0 у подписки = без лимита
 
 function newToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -695,9 +697,25 @@ function subUserinfo(sub) {
 }
 
 // Единственный нерабочий сервер для отключённых, истёкших и неизвестных подписок
-function deadServer() {
+function deviceLimitOf(sub) {
+  return Number.isFinite(sub.deviceLimit) ? sub.deviceLimit : DEFAULT_DEVICE_LIMIT;
+}
+
+// Устройство определяется по заголовку X-Hwid, который отправляют Happ и INCY
+function readDevice(request) {
+  const h = request.headers;
+  const hwid = (h.get("x-hwid") || "").trim().slice(0, 128);
+  if (!hwid) return null;
+  const ua = (h.get("user-agent") || "").slice(0, 160);
+  const app = /incy/i.test(ua) ? "INCY" : /happ/i.test(ua) ? "Happ" : "Другое";
+  const rawOs = ((h.get("x-device-os") || "") + " " + ua).toLowerCase();
+  const os = rawOs.includes("android") ? "Android" : /ios|iphone|ipad|darwin/.test(rawOs) ? "iOS" : ((h.get("x-device-os") || "").trim().slice(0, 30));
+  return { hwid, ua, app, os, model: (h.get("x-device-model") || "").trim().slice(0, 60), osVer: (h.get("x-ver-os") || "").trim().slice(0, 30) };
+}
+
+function deadServer(name = DEAD_NAME) {
   return {
-    "remarks": DEAD_NAME,
+    "remarks": name,
     "log": { "loglevel": "none" },
     "inbounds": [{ "tag": "socks", "port": 10808, "listen": "127.0.0.1", "protocol": "socks", "settings": { "udp": true, "auth": "noauth" } }],
     "outbounds": [{
@@ -749,7 +767,7 @@ async function handleAdmin(request, url, env) {
   const route = path.slice((ADMIN_PATH + "/api/").length);
 
   if (request.method === "GET" && route === "list") {
-    const subs = (await listSubs(env)).map((s) => ({ ...s, status: subStatus(s) }));
+    const subs = (await listSubs(env)).map((s) => ({ ...s, status: subStatus(s), deviceLimit: deviceLimitOf(s), devices: s.devices || [] }));
     return jsonResponse({ subs });
   }
 
@@ -775,6 +793,7 @@ async function handleAdmin(request, url, env) {
     if ("total" in body) sub.total = Math.round(num(body.total));
     if ("used" in body) sub.used = Math.round(num(body.used));
     if ("expire" in body) sub.expire = Math.round(num(body.expire));
+    if ("deviceLimit" in body) sub.deviceLimit = Math.round(num(body.deviceLimit));
     if (!sub.name) return jsonResponse({ error: "Укажи название" }, 400);
 
     const key = isNew ? newToken() : token;
@@ -794,6 +813,14 @@ async function handleAdmin(request, url, env) {
     return jsonResponse({ ok: true, expire: sub.expire });
   }
 
+  if (route === "device-delete" || route === "devices-clear") {
+    const sub = await getSub(env, body.token);
+    if (!sub) return jsonResponse({ error: "Подписка не найдена" }, 404);
+    sub.devices = route === "devices-clear" ? [] : (sub.devices || []).filter((d) => d.hwid !== body.hwid);
+    await env.SUBS.put("sub:" + body.token, JSON.stringify(sub));
+    return jsonResponse({ ok: true });
+  }
+
   if (route === "delete") {
     if (!(await getSub(env, body.token))) return jsonResponse({ error: "Подписка не найдена" }, 404);
     await env.SUBS.delete("sub:" + body.token);
@@ -804,21 +831,54 @@ async function handleAdmin(request, url, env) {
 }
 
 async function handleSub(request, url, env) {
-  const parts = url.pathname.split("/").filter(Boolean); // ["sub", "<token>"]
+  const parts = url.pathname.split("/").filter(Boolean); // ["sub", "<token>", "device-delete"?]
   const token = parts[1] ? decodeURIComponent(parts[1]) : "";
   const sub = token ? await getSub(env, token) : null;
   const status = sub ? subStatus(sub) : "unknown";
+
+  // Удаление устройства владельцем со страницы подписки
+  if (parts[2] === "device-delete" && request.method === "POST") {
+    const origin = request.headers.get("Origin");
+    if (!sub || (origin && origin !== url.origin)) return jsonResponse({ error: "Forbidden" }, 403);
+    let body;
+    try { body = await request.json(); } catch (_) { return jsonResponse({ error: "Некорректный JSON" }, 400); }
+    sub.devices = (sub.devices || []).filter((d) => d.hwid !== body.hwid);
+    await env.SUBS.put("sub:" + token, JSON.stringify(sub));
+    return jsonResponse({ ok: true });
+  }
+
   const isClient = ALLOWED_UA.test(request.headers.get("User-Agent") || "");
 
   if (!isClient) {
-    // Браузер: сайт (с данными подписки, если ссылка настоящая)
+    // Браузер: сайт (с данными подписки и устройствами, если ссылка настоящая)
     if (sub && status !== "disabled") {
-      return new Response(subscriptionPage(subUserinfo(sub)), { status: 200, headers: { ...HTML_HEADERS, "X-Robots-Tag": "noindex" } });
+      const page = subscriptionPage(subUserinfo(sub)).replace("<footer>", devicesSection(sub.devices, deviceLimitOf(sub)) + "<footer>");
+      return new Response(page, { status: 200, headers: { ...HTML_HEADERS, "X-Robots-Tag": "noindex" } });
     }
     return new Response(LANDING_HTML, { status: 200, headers: { ...HTML_HEADERS, "X-Robots-Tag": "noindex" } });
   }
 
   if (sub && status === "active") {
+    const dev = readDevice(request);
+    if (dev) {
+      const limit = deviceLimitOf(sub);
+      const list = sub.devices || (sub.devices = []);
+      const now = Date.now();
+      const found = list.find((d) => d.hwid === dev.hwid);
+      if (found) {
+        const changed = found.ua !== dev.ua || found.os !== dev.os || found.model !== dev.model || now - (found.last || 0) > 6 * 3600 * 1000;
+        if (changed) {
+          Object.assign(found, dev, { last: now });
+          await env.SUBS.put("sub:" + token, JSON.stringify(sub));
+        }
+      } else if (limit && list.length >= limit) {
+        // лимит устройств достигнут — новое устройство получает один нерабочий сервер
+        return clientResponse([deadServer(LIMIT_NAME)], subUserinfo(sub), 1);
+      } else {
+        list.push({ ...dev, first: now, last: now });
+        await env.SUBS.put("sub:" + token, JSON.stringify(sub));
+      }
+    }
     return clientResponse(SERVERS, subUserinfo(sub), 6);
   }
   // отключена, истекла, лимит исчерпан или ссылка неизвестна — один нерабочий сервер
