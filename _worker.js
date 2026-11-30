@@ -1,4 +1,5 @@
 import { LANDING_HTML, PANEL_HTML, subscriptionPage } from "./site.js";
+import { ADMIN_HTML } from "./admin.js";
 
 // ============================================================
 // ЯДРО ВОРКЕРА — КОНФИГИ, СЕРВЕРЫ И МАРШРУТЫ
@@ -535,17 +536,6 @@ async function fetchSubscription(url) {
   return null;
 }
 
-async function fetchUserInfo() {
-  for (const ua of USER_AGENTS) {
-    const res = await fetchWithTimeout(SOURCE_URL, { headers: buildHeaders(ua), cf: { cacheTtl: 0 } });
-    if (res && res.ok) {
-      const ui = res.headers.get("Subscription-Userinfo");
-      if (ui) return ui;
-    }
-  }
-  return "upload=0; download=0; total=0; expire=0";
-}
-
 function decodeBase64(str) {
   const clean = str.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
   const padded = clean + "=".repeat((4 - (clean.length % 4)) % 4);
@@ -661,14 +651,192 @@ async function handleGet(url) {
   });
 }
 
+// ============================================================
+// ПОДПИСКИ (хранятся в Cloudflare KV, привязка с именем SUBS)
+// ============================================================
+const ADMIN_PATH = "/admin2026";
+const DEAD_NAME = "⛔ Подписка истекла/отключена";
+
+function newToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function getSub(env, token) {
+  if (!env.SUBS || !/^[A-Za-z0-9_-]{8,64}$/.test(token)) return null;
+  return env.SUBS.get("sub:" + token, "json");
+}
+
+async function listSubs(env) {
+  const keys = [];
+  let cursor;
+  do {
+    const res = await env.SUBS.list({ prefix: "sub:", cursor });
+    keys.push(...res.keys);
+    cursor = res.list_complete ? undefined : res.cursor;
+  } while (cursor);
+  const items = await Promise.all(keys.map(async (k) => {
+    const v = await env.SUBS.get(k.name, "json");
+    return v ? { token: k.name.slice(4), ...v } : null;
+  }));
+  return items.filter(Boolean).sort((a, b) => (b.created || 0) - (a.created || 0));
+}
+
+// active | disabled | expired | limit
+function subStatus(sub) {
+  if (!sub.enabled) return "disabled";
+  if (sub.expire && sub.expire * 1000 < Date.now()) return "expired";
+  if (sub.total && (sub.used || 0) >= sub.total) return "limit";
+  return "active";
+}
+
+function subUserinfo(sub) {
+  return "upload=0; download=" + Math.round(sub.used || 0) + "; total=" + Math.round(sub.total || 0) + "; expire=" + Math.round(sub.expire || 0);
+}
+
+// Единственный нерабочий сервер для отключённых, истёкших и неизвестных подписок
+function deadServer() {
+  return {
+    "remarks": DEAD_NAME,
+    "log": { "loglevel": "none" },
+    "inbounds": [{ "tag": "socks", "port": 10808, "listen": "127.0.0.1", "protocol": "socks", "settings": { "udp": true, "auth": "noauth" } }],
+    "outbounds": [{
+      "tag": "proxy",
+      "protocol": "vless",
+      "settings": { "vnext": [{ "address": "127.0.0.1", "port": 1, "users": [{ "id": "00000000-0000-0000-0000-000000000000", "encryption": "none", "flow": "" }] }] },
+      "streamSettings": { "network": "tcp", "security": "none" }
+    }],
+    "routing": { "domainStrategy": "AsIs", "rules": [{ "type": "field", "network": "tcp,udp", "outboundTag": "proxy" }] }
+  };
+}
+
+function jsonResponse(data, status = 200, extra = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...extra }
+  });
+}
+
+function clientResponse(servers, userinfo, updateHours) {
+  return new Response(JSON.stringify(servers, null, 2), {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Profile-Title": "wlvpn",
+      "Profile-Update-Interval": String(updateHours),
+      "Subscription-Userinfo": userinfo,
+      "announce": "wlvpn — бесплатный VPN сервис.",
+      "Cache-Control": "no-cache",
+      "Access-Control-Allow-Origin": "*"
+    }
+  });
+}
+
+const HTML_HEADERS = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" };
+
+async function handleAdmin(request, url, env) {
+  const path = url.pathname.replace(/\/+$/, "");
+
+  if (path === ADMIN_PATH) {
+    return new Response(ADMIN_HTML, { status: 200, headers: { ...HTML_HEADERS, "X-Robots-Tag": "noindex, nofollow" } });
+  }
+  if (!path.startsWith(ADMIN_PATH + "/api/")) return new Response("Not Found", { status: 404 });
+
+  if (!env.SUBS) {
+    return jsonResponse({ error: "Не подключено хранилище KV. Привяжи KV-namespace к воркеру с именем переменной SUBS." }, 500);
+  }
+
+  const route = path.slice((ADMIN_PATH + "/api/").length);
+
+  if (request.method === "GET" && route === "list") {
+    const subs = (await listSubs(env)).map((s) => ({ ...s, status: subStatus(s) }));
+    return jsonResponse({ subs });
+  }
+
+  if (request.method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405);
+
+  // Защита от запросов с чужих сайтов
+  const origin = request.headers.get("Origin");
+  if (origin && origin !== url.origin) return jsonResponse({ error: "Forbidden" }, 403);
+
+  let body;
+  try { body = await request.json(); } catch (_) { return jsonResponse({ error: "Некорректный JSON" }, 400); }
+  const num = (v, d = 0) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : d);
+
+  if (route === "save") {
+    const token = body.token || null;
+    let sub = token ? await getSub(env, token) : null;
+    if (token && !sub) return jsonResponse({ error: "Подписка не найдена" }, 404);
+
+    const isNew = !sub;
+    sub = sub || { name: "", enabled: true, total: 0, used: 0, expire: 0, created: Date.now() };
+    if (typeof body.name === "string") sub.name = body.name.trim().slice(0, 80);
+    if (typeof body.enabled === "boolean") sub.enabled = body.enabled;
+    if ("total" in body) sub.total = Math.round(num(body.total));
+    if ("used" in body) sub.used = Math.round(num(body.used));
+    if ("expire" in body) sub.expire = Math.round(num(body.expire));
+    if (!sub.name) return jsonResponse({ error: "Укажи название" }, 400);
+
+    const key = isNew ? newToken() : token;
+    await env.SUBS.put("sub:" + key, JSON.stringify(sub));
+    return jsonResponse({ ok: true, token: key });
+  }
+
+  if (route === "extend") {
+    const sub = await getSub(env, body.token);
+    if (!sub) return jsonResponse({ error: "Подписка не найдена" }, 404);
+    const days = num(body.days);
+    if (!days) return jsonResponse({ error: "Укажи число дней" }, 400);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const base = sub.expire && sub.expire > nowSec ? sub.expire : nowSec; // истёкшая считается от сегодняшнего дня
+    sub.expire = base + Math.round(days * 86400);
+    await env.SUBS.put("sub:" + body.token, JSON.stringify(sub));
+    return jsonResponse({ ok: true, expire: sub.expire });
+  }
+
+  if (route === "delete") {
+    if (!(await getSub(env, body.token))) return jsonResponse({ error: "Подписка не найдена" }, 404);
+    await env.SUBS.delete("sub:" + body.token);
+    return jsonResponse({ ok: true });
+  }
+
+  return jsonResponse({ error: "Not Found" }, 404);
+}
+
+async function handleSub(request, url, env) {
+  const parts = url.pathname.split("/").filter(Boolean); // ["sub", "<token>"]
+  const token = parts[1] ? decodeURIComponent(parts[1]) : "";
+  const sub = token ? await getSub(env, token) : null;
+  const status = sub ? subStatus(sub) : "unknown";
+  const isClient = ALLOWED_UA.test(request.headers.get("User-Agent") || "");
+
+  if (!isClient) {
+    // Браузер: сайт (с данными подписки, если ссылка настоящая)
+    if (sub && status !== "disabled") {
+      return new Response(subscriptionPage(subUserinfo(sub)), { status: 200, headers: { ...HTML_HEADERS, "X-Robots-Tag": "noindex" } });
+    }
+    return new Response(LANDING_HTML, { status: 200, headers: { ...HTML_HEADERS, "X-Robots-Tag": "noindex" } });
+  }
+
+  if (sub && status === "active") {
+    return clientResponse(SERVERS, subUserinfo(sub), 6);
+  }
+  // отключена, истекла, лимит исчерпан или ссылка неизвестна — один нерабочий сервер
+  return clientResponse([deadServer()], sub ? subUserinfo(sub) : "upload=0; download=0; total=0; expire=0", 1);
+}
+
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname === ADMIN_PATH || url.pathname.startsWith(ADMIN_PATH + "/")) {
+      return handleAdmin(request, url, env || {});
+    }
 
     if (url.pathname === "/get" || url.pathname === "/get/") {
       const hasApi = url.searchParams.has("url") || url.searchParams.has("format");
       if (!hasApi) {
-        return new Response(PANEL_HTML, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" } });
+        return new Response(PANEL_HTML, { status: 200, headers: HTML_HEADERS });
       }
       return handleGet(url);
     }
@@ -677,30 +845,10 @@ export default {
       return new Response(LANDING_HTML, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" } });
     }
 
-    if (url.pathname !== "/sub" && url.pathname !== "/sub/") {
-      return new Response("Not Found", { status: 404 });
+    if (url.pathname === "/sub" || url.pathname.startsWith("/sub/")) {
+      return handleSub(request, url, env || {});
     }
 
-    const userinfo = await fetchUserInfo();
-
-    if (!ALLOWED_UA.test(request.headers.get("User-Agent") || "")) {
-      return new Response(subscriptionPage(userinfo), {
-        status: 200,
-        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "X-Robots-Tag": "noindex" }
-      });
-    }
-
-    return new Response(JSON.stringify(SERVERS, null, 2), {
-      status: 200,
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        "Profile-Title": "wlvpn",
-        "Profile-Update-Interval": "6",
-        "Subscription-Userinfo": userinfo,
-        "announce": "wlvpn — бесплатный VPN сервис.",
-        "Cache-Control": "no-cache",
-        "Access-Control-Allow-Origin": "*"
-      }
-    });
+    return new Response("Not Found", { status: 404 });
   }
 };
