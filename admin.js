@@ -1,0 +1,168 @@
+// ============================================================
+// АДМИН-ПАНЕЛЬ ПОДПИСОК (/admin2026)
+// ============================================================
+import { BASE_CSS } from "./site.js";
+
+export const ADMIN_HTML = `<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>WLVPN — админ-панель</title>
+<style>${BASE_CSS}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:6px 0 18px}
+.top h1{margin:0;font-size:26px;letter-spacing:-.5px}
+.stats{display:flex;gap:10px;flex-wrap:wrap;color:var(--mut);font-size:14px;margin-bottom:16px}
+.stats b{color:var(--fg)}
+.list{display:grid;gap:14px}
+.item{padding:18px 20px}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.name{font-weight:700;font-size:18px;word-break:break-word}
+.badge{padding:4px 12px;border-radius:99px;font-size:13px;font-weight:700;border:1px solid var(--bd)}
+.b-active{color:#34d399;border-color:#34d39966;background:#34d3991a}
+.b-off,.b-expired,.b-limit{color:#f87171;border-color:#f8717166;background:#f871711a}
+.link{display:flex;gap:8px;margin:12px 0}
+.link input{flex:1;min-width:0;padding:9px 11px;border:1px solid var(--bd);border-radius:10px;background:var(--bg);color:var(--fg);font:13px ui-monospace,Menlo,Consolas,monospace}
+.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;font-size:14px}
+.meta span{display:block;color:var(--mut);font-size:12px}
+.bar{height:7px;border-radius:99px;background:var(--bd);overflow:hidden;margin:12px 0 4px}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--ac),var(--ac2))}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+button,.sbtn{font:inherit;cursor:pointer}
+.sbtn{padding:8px 13px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--fg);font-size:14px;font-weight:600}
+.sbtn:hover{border-color:var(--ac)}
+.sbtn.danger{color:#f87171}
+.btn{cursor:pointer;border:0}
+dialog{border:1px solid var(--bd);border-radius:20px;background:var(--bg2);color:var(--fg);padding:0;max-width:460px;width:calc(100% - 32px)}
+dialog::backdrop{background:rgba(0,0,0,.6);backdrop-filter:blur(4px)}
+form.dlg{padding:24px;display:grid;gap:14px}
+form.dlg h3{margin:0}
+form.dlg label{display:grid;gap:5px;font-size:14px;color:var(--mut)}
+form.dlg input[type=text],form.dlg input[type=number],form.dlg input[type=date]{padding:11px 12px;border:1px solid var(--bd);border-radius:10px;background:var(--bg);color:var(--fg);font:inherit}
+form.dlg .chk{display:flex;align-items:center;gap:10px;color:var(--fg)}
+.hint{font-size:12px;color:var(--mut)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.dact{display:flex;gap:10px;justify-content:flex-end;margin-top:4px}
+.empty{text-align:center;color:var(--mut);padding:40px 10px}
+#err{color:#f87171;font-weight:600;margin:0 0 12px;white-space:pre-wrap}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 18px;border-radius:12px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.on{opacity:1}
+</style></head><body><div class="wrap">
+<header class="nav"><a class="logo" href="/"><i>🛡</i>WLVPN · админка</a></header>
+<div class="top"><h1>Подписки</h1><button class="btn pri" id="new">＋ Новая подписка</button></div>
+<div id="err" hidden></div>
+<div class="stats" id="stats"></div>
+<div class="list" id="list"><div class="empty">Загрузка…</div></div>
+<footer>Трафик в панели вводится вручную: воркер не видит, сколько реально прошло через серверы.</footer>
+</div>
+
+<dialog id="dlg"><form class="dlg" id="form" method="dialog">
+<h3 id="dtitle">Подписка</h3>
+<label>Название (кто это)<input type="text" id="f-name" placeholder="Например: Вася" maxlength="80" required></label>
+<div class="row2">
+<label>Лимит трафика, ГБ<input type="number" id="f-limit" min="0" step="any" value="0"><span class="hint">0 — безлимит</span></label>
+<label>Использовано, ГБ<input type="number" id="f-used" min="0" step="any" value="0"></label>
+</div>
+<label>Действует до<input type="date" id="f-exp"><span class="hint">Пусто — бессрочно</span></label>
+<label class="chk"><input type="checkbox" id="f-on" checked> Подписка включена</label>
+<div class="dact"><button type="button" class="sbtn" id="cancel">Отмена</button><button class="btn pri" id="save" style="padding:10px 20px">Сохранить</button></div>
+</form></dialog>
+<div id="toast"></div>
+
+<script>
+const GB = 1073741824;
+const $ = (s) => document.querySelector(s);
+let subs = [], origin = location.origin, editing = null;
+
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function fmt(b){if(!isFinite(b)||b<0)return"—";var u=["Б","КБ","МБ","ГБ","ТБ"],i=0;while(b>=1024&&i<4){b/=1024;i++}return b.toFixed(i?1:0).replace(".",",")+" "+u[i]}
+function dateStr(sec){return new Date(sec*1000).toLocaleDateString("ru-RU",{day:"numeric",month:"short",year:"numeric",timeZone:"Europe/Moscow"})}
+function toInputDate(sec){if(!sec)return"";var d=new Date(sec*1000+3*3600*1000);return d.toISOString().slice(0,10)}
+function toast(t){var el=$("#toast");el.textContent=t;el.classList.add("on");setTimeout(function(){el.classList.remove("on")},1800)}
+function showErr(t){var e=$("#err");e.hidden=!t;e.textContent=t||""}
+
+async function api(path, body){
+  var r = await fetch("/admin2026/api/"+path, {method: body?"POST":"GET", headers: body?{"Content-Type":"application/json"}:{}, body: body?JSON.stringify(body):undefined});
+  var j = null; try { j = await r.json(); } catch(_) {}
+  if(!r.ok) throw new Error((j && j.error) || ("Ошибка "+r.status));
+  return j;
+}
+
+var STATUS = {active:["Активна","b-active"], disabled:["Отключена","b-off"], expired:["Истекла","b-expired"], limit:["Трафик исчерпан","b-limit"]};
+
+function render(){
+  var active = subs.filter(function(s){return s.status==="active"}).length;
+  $("#stats").innerHTML = "Всего: <b>"+subs.length+"</b> · Активных: <b>"+active+"</b> · Неактивных: <b>"+(subs.length-active)+"</b>";
+  if(!subs.length){ $("#list").innerHTML = '<div class="empty card">Подписок пока нет. Нажми «Новая подписка».</div>'; return; }
+  $("#list").innerHTML = subs.map(function(s){
+    var st = STATUS[s.status];
+    var link = origin + "/sub/" + s.token;
+    var pct = s.total ? Math.min(100, Math.round(s.used / s.total * 100)) : 0;
+    return '<div class="card item">'
+     + '<div class="head"><div class="name">'+esc(s.name)+'</div><span class="badge '+st[1]+'">'+st[0]+'</span></div>'
+     + '<div class="link"><input readonly value="'+esc(link)+'" onclick="this.select()"><button class="sbtn" data-a="copy" data-t="'+s.token+'">Копировать</button></div>'
+     + '<div class="meta">'
+     + '<div><span>Действует до</span>'+(s.expire?dateStr(s.expire):"Бессрочно")+'</div>'
+     + '<div><span>Трафик</span>'+fmt(s.used)+(s.total?" из "+fmt(s.total):" · безлимит")+'</div>'
+     + '</div>'
+     + (s.total ? '<div class="bar"><i style="width:'+pct+'%"></i></div>' : '')
+     + '<div class="acts">'
+     + '<button class="sbtn" data-a="toggle" data-t="'+s.token+'">'+(s.enabled?"Отключить":"Включить")+'</button>'
+     + '<button class="sbtn" data-a="ext" data-d="30" data-t="'+s.token+'">+30 дн.</button>'
+     + '<button class="sbtn" data-a="ext" data-d="90" data-t="'+s.token+'">+90 дн.</button>'
+     + '<button class="sbtn" data-a="reset" data-t="'+s.token+'">Сбросить трафик</button>'
+     + '<button class="sbtn" data-a="edit" data-t="'+s.token+'">Изменить</button>'
+     + '<button class="sbtn danger" data-a="del" data-t="'+s.token+'">Удалить</button>'
+     + '</div></div>';
+  }).join("");
+}
+
+async function load(){
+  try { var j = await api("list"); subs = j.subs; showErr(""); render(); }
+  catch(e){ $("#list").innerHTML = ""; showErr(e.message); }
+}
+
+function openDlg(s){
+  editing = s ? s.token : null;
+  $("#dtitle").textContent = s ? "Изменить подписку" : "Новая подписка";
+  $("#f-name").value = s ? s.name : "";
+  $("#f-limit").value = s ? +(s.total/GB).toFixed(3) : 0;
+  $("#f-used").value = s ? +(s.used/GB).toFixed(3) : 0;
+  var def = Math.floor(Date.now()/1000) + 30*86400;
+  $("#f-exp").value = toInputDate(s ? s.expire : def);
+  $("#f-on").checked = s ? s.enabled : true;
+  $("#dlg").showModal();
+}
+
+$("#new").onclick = function(){ openDlg(null); };
+$("#cancel").onclick = function(){ $("#dlg").close(); };
+$("#form").addEventListener("submit", async function(e){
+  e.preventDefault();
+  var d = $("#f-exp").value;
+  var body = {
+    token: editing,
+    name: $("#f-name").value.trim(),
+    enabled: $("#f-on").checked,
+    total: Math.round((+$("#f-limit").value||0) * GB),
+    used: Math.round((+$("#f-used").value||0) * GB),
+    expire: d ? Math.floor(new Date(d+"T23:59:59+03:00").getTime()/1000) : 0
+  };
+  try { await api("save", body); $("#dlg").close(); toast("Сохранено"); load(); }
+  catch(err){ showErr(err.message); $("#dlg").close(); }
+});
+
+$("#list").addEventListener("click", async function(e){
+  var b = e.target.closest("button[data-a]"); if(!b) return;
+  var t = b.dataset.t, a = b.dataset.a, s = subs.find(function(x){return x.token===t});
+  try {
+    if(a==="copy"){ await navigator.clipboard.writeText(origin+"/sub/"+t); toast("Ссылка скопирована"); return; }
+    if(a==="edit"){ openDlg(s); return; }
+    if(a==="del"){ if(!confirm("Удалить подписку «"+s.name+"»? Ссылка перестанет работать.")) return; await api("delete",{token:t}); toast("Удалено"); }
+    if(a==="toggle"){ await api("save",{token:t,enabled:!s.enabled}); toast(s.enabled?"Отключена":"Включена"); }
+    if(a==="ext"){ await api("extend",{token:t,days:+b.dataset.d}); toast("Продлено на "+b.dataset.d+" дн."); }
+    if(a==="reset"){ await api("save",{token:t,used:0}); toast("Трафик сброшен"); }
+    showErr(""); load();
+  } catch(err){ showErr(err.message); }
+});
+
+load();
+</script></body></html>`;
