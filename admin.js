@@ -42,6 +42,13 @@ form.dlg .chk{display:flex;align-items:center;gap:10px;color:var(--fg)}
 .hint{font-size:12px;color:var(--mut)}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .dact{display:flex;gap:10px;justify-content:flex-end;margin-top:4px}
+.devs{margin-top:12px;border-top:1px solid var(--bd);padding-top:10px}
+.devs summary{cursor:pointer;font-weight:600;font-size:14px}
+.dev{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--bd);font-size:13px}
+.dev:last-of-type{border-bottom:0}
+.dev b{font-size:14px}
+.dev .mono{font:12px ui-monospace,Menlo,Consolas,monospace;word-break:break-all;color:var(--mut)}
+.dev .ua{color:var(--mut);word-break:break-all}
 .empty{text-align:center;color:var(--mut);padding:40px 10px}
 #err{color:#f87171;font-weight:600;margin:0 0 12px;white-space:pre-wrap}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 18px;border-radius:12px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s}
@@ -62,6 +69,7 @@ form.dlg .chk{display:flex;align-items:center;gap:10px;color:var(--fg)}
 <label>Лимит трафика, ГБ<input type="number" id="f-limit" min="0" step="any" value="0"><span class="hint">0 — безлимит</span></label>
 <label>Использовано, ГБ<input type="number" id="f-used" min="0" step="any" value="0"></label>
 </div>
+<label>Лимит устройств<input type="number" id="f-dev" min="0" step="1" value="6"><span class="hint">0 — без лимита. По умолчанию 6</span></label>
 <label>Действует до<input type="date" id="f-exp"><span class="hint">Пусто — бессрочно</span></label>
 <label class="chk"><input type="checkbox" id="f-on" checked> Подписка включена</label>
 <div class="dact"><button type="button" class="sbtn" id="cancel">Отмена</button><button class="btn pri" id="save" style="padding:10px 20px">Сохранить</button></div>
@@ -87,6 +95,14 @@ async function api(path, body){
   return j;
 }
 
+function devIcon(os){os=(os||"").toLowerCase();return os.indexOf("android")>=0?"🤖":(os.indexOf("ios")>=0?"🍎":"💻")}
+function devHtml(d,t){
+  return '<div class="dev"><div><b>'+devIcon(d.os)+' '+esc(d.app||"?")+' · '+esc(d.os||"неизвестно")+(d.model?' · '+esc(d.model):'')+'</b>'
+   + '<div class="mono">HWID: '+esc(d.hwid)+'</div><div class="ua">Агент: '+esc(d.ua||"—")+'</div>'
+   + '<div class="hint">Последний запрос: '+(d.last?new Date(d.last).toLocaleString("ru-RU",{timeZone:"Europe/Moscow"}):"—")+'</div></div>'
+   + '<button class="sbtn danger" data-a="deldev" data-t="'+t+'" data-h="'+esc(d.hwid)+'">Удалить</button></div>';
+}
+var openSet = {};
 var STATUS = {active:["Активна","b-active"], disabled:["Отключена","b-off"], expired:["Истекла","b-expired"], limit:["Трафик исчерпан","b-limit"]};
 
 function render(){
@@ -103,8 +119,12 @@ function render(){
      + '<div class="meta">'
      + '<div><span>Действует до</span>'+(s.expire?dateStr(s.expire):"Бессрочно")+'</div>'
      + '<div><span>Трафик</span>'+fmt(s.used)+(s.total?" из "+fmt(s.total):" · безлимит")+'</div>'
+     + '<div><span>Устройства</span>'+(s.devices||[]).length+(s.deviceLimit?" из "+s.deviceLimit:" · без лимита")+'</div>'
      + '</div>'
      + (s.total ? '<div class="bar"><i style="width:'+pct+'%"></i></div>' : '')
+     + '<details class="devs" data-t="'+s.token+'"'+(openSet[s.token]?' open':'')+'><summary>Устройства ('+(s.devices||[]).length+')</summary>'
+     + ((s.devices||[]).length ? (s.devices||[]).map(function(d){return devHtml(d,s.token)}).join("") + '<div style="margin-top:10px"><button class="sbtn danger" data-a="clrdev" data-t="'+s.token+'">Удалить все устройства</button></div>' : '<div class="hint" style="margin-top:8px">Пока ни одного устройства</div>')
+     + '</details>'
      + '<div class="acts">'
      + '<button class="sbtn" data-a="toggle" data-t="'+s.token+'">'+(s.enabled?"Отключить":"Включить")+'</button>'
      + '<button class="sbtn" data-a="ext" data-d="30" data-t="'+s.token+'">+30 дн.</button>'
@@ -130,6 +150,7 @@ function openDlg(s){
   var def = Math.floor(Date.now()/1000) + 30*86400;
   $("#f-exp").value = toInputDate(s ? s.expire : def);
   $("#f-on").checked = s ? s.enabled : true;
+  $("#f-dev").value = s ? (s.deviceLimit||0) : 6;
   $("#dlg").showModal();
 }
 
@@ -144,6 +165,7 @@ $("#form").addEventListener("submit", async function(e){
     enabled: $("#f-on").checked,
     total: Math.round((+$("#f-limit").value||0) * GB),
     used: Math.round((+$("#f-used").value||0) * GB),
+    deviceLimit: Math.max(0, Math.round(+$("#f-dev").value||0)),
     expire: d ? Math.floor(new Date(d+"T23:59:59+03:00").getTime()/1000) : 0
   };
   try { await api("save", body); $("#dlg").close(); toast("Сохранено"); load(); }
@@ -151,6 +173,8 @@ $("#form").addEventListener("submit", async function(e){
 });
 
 $("#list").addEventListener("click", async function(e){
+  var sum = e.target.closest("summary");
+  if(sum){ var det = sum.parentElement; openSet[det.dataset.t] = !det.open; return; }
   var b = e.target.closest("button[data-a]"); if(!b) return;
   var t = b.dataset.t, a = b.dataset.a, s = subs.find(function(x){return x.token===t});
   try {
@@ -159,6 +183,8 @@ $("#list").addEventListener("click", async function(e){
     if(a==="del"){ if(!confirm("Удалить подписку «"+s.name+"»? Ссылка перестанет работать.")) return; await api("delete",{token:t}); toast("Удалено"); }
     if(a==="toggle"){ await api("save",{token:t,enabled:!s.enabled}); toast(s.enabled?"Отключена":"Включена"); }
     if(a==="ext"){ await api("extend",{token:t,days:+b.dataset.d}); toast("Продлено на "+b.dataset.d+" дн."); }
+    if(a==="deldev"){ if(!confirm("Удалить это устройство?")) return; await api("device-delete",{token:t,hwid:b.dataset.h}); toast("Устройство удалено"); }
+    if(a==="clrdev"){ if(!confirm("Удалить все устройства подписки?")) return; await api("devices-clear",{token:t}); toast("Устройства удалены"); }
     if(a==="reset"){ await api("save",{token:t,used:0}); toast("Трафик сброшен"); }
     showErr(""); load();
   } catch(err){ showErr(err.message); }
@@ -166,3 +192,51 @@ $("#list").addEventListener("click", async function(e){
 
 load();
 </script></body></html>`;
+
+
+// ============================================================
+// БЛОК «УСТРОЙСТВА» НА СТРАНИЦЕ ПОДПИСКИ (/sub/ТОКЕН в браузере)
+// ============================================================
+function escHtml(str) {
+  return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+export function devicesSection(devices, limit) {
+  const list = devices || [];
+  const icon = (os) => { const o = String(os || "").toLowerCase(); return o.includes("android") ? "🤖" : o.includes("ios") ? "🍎" : "💻"; };
+  const items = list.map((d) => {
+    const last = d.last ? new Date(d.last).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) : "—";
+    return `<div class="dv"><div class="dvi">
+      <b>${icon(d.os)} ${escHtml(d.app || "?")} · ${escHtml(d.os || "неизвестно")}${d.model ? " · " + escHtml(d.model) : ""}</b>
+      <div class="dvm">HWID: ${escHtml(d.hwid)}</div>
+      <div class="dvu">Агент: ${escHtml(d.ua || "—")}</div>
+      <div class="dvu">Последний запрос: ${escHtml(last)}</div>
+    </div><button class="btn sec dvb" data-hwid="${escHtml(d.hwid)}" type="button">Удалить</button></div>`;
+  }).join("");
+
+  return `<div class="box card" style="margin-top:16px">
+<style>
+.dvh{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:6px}
+.dvh h3{margin:0;font-size:18px}.dvh span{color:var(--mut);font-size:14px}
+.dv{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--bd)}
+.dvi{min-width:0}.dvi b{font-size:15px}
+.dvm{font:12px ui-monospace,Menlo,Consolas,monospace;word-break:break-all;margin-top:4px}
+.dvu{font-size:12px;color:var(--mut);word-break:break-all;margin-top:2px}
+.dvb{padding:8px 14px;font-size:14px;cursor:pointer;flex:none;color:var(--err)}
+.dve{color:var(--mut);font-size:14px;padding:10px 0}
+</style>
+<div class="dvh"><h3>Устройства</h3><span>${list.length}${limit ? " из " + limit : " · без лимита"}</span></div>
+${items || '<div class="dve">Пока ни одно устройство не подключалось.</div>'}
+<p style="color:var(--mut);font-size:13px;margin:12px 0 0">Когда лимит устройств достигнут, новое устройство получает сервер «Лимит устройств». Удали ненужное, и место освободится.</p>
+<script>
+document.addEventListener("click", async function (e) {
+  var b = e.target.closest(".dvb"); if (!b) return;
+  if (!confirm("Удалить это устройство?")) return;
+  try {
+    var r = await fetch(location.pathname.replace(/\\/+$/, "") + "/device-delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hwid: b.dataset.hwid }) });
+    if (r.ok) location.reload(); else alert("Не удалось удалить устройство");
+  } catch (_) { alert("Ошибка сети"); }
+});
+</script>
+</div>`;
+}
