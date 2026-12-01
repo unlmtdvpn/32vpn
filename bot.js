@@ -146,6 +146,19 @@ export async function issueSubscription(env, userId, days, origin, planType = "p
   };
 }
 
+function buildIncyAddUrl(subUrl) {
+  return `incy://add/${encodeURIComponent(subUrl)}`;
+}
+
+function buildHappAddUrl(subUrl) {
+  return `happ://add/${encodeURIComponent(subUrl)}`;
+}
+
+function buildConnectBrowserUrl(origin, token, app) {
+  if (!token) return `${origin}`;
+  return `${origin}/connect/${app}/${encodeURIComponent(token)}`;
+}
+
 async function resolveBannerPhoto(env, kind) {
   const cfg = BANNERS[kind] || BANNERS.menu;
   const cached = await store(env).get(cfg.kvKey);
@@ -194,16 +207,21 @@ async function sendBannerScreen(botToken, env, chatId, kind, caption, replyMarku
   return sendRes;
 }
 
-function mainMenuKeyboard(trialUsed) {
+function mainMenuKeyboard(trialUsed, origin, token, adminUsername) {
   const rows = [
-    [{ text: "💎 Купить подписку", callback_data: "tariffs" }],
+    [{ text: "🔥⚡ Купить подписку", callback_data: "tariffs" }],
+    [
+      { text: "⚡ Подключиться в INCY", url: buildConnectBrowserUrl(origin, token, "incy") },
+      { text: "🔥 Подключиться в Happ", url: buildConnectBrowserUrl(origin, token, "happ") }
+    ],
     [
       { text: "📄 Моя подписка", callback_data: "status" },
       { text: "📱 Устройства", callback_data: "devices" }
-    ]
+    ],
+    [{ text: `💬⚡ Поддержка (@${adminUsername})`, url: `https://t.me/${adminUsername}` }]
   ];
   if (!trialUsed) {
-    rows.splice(1, 0, [{ text: "🎁 Пробный период (7 дней)", callback_data: "trial" }]);
+    rows.splice(1, 0, [{ text: "🎁⚡ Пробный период (7 дней)", callback_data: "trial" }]);
   }
   return { inline_keyboard: rows };
 }
@@ -212,9 +230,9 @@ function tariffsKeyboard(adminUsername) {
   const rows = [];
   ["1m", "3m", "6m", "12m"].forEach((code) => {
     const t = TARIFFS[code];
-    rows.push([{ text: `${t.title} — ${t.totalRub} ₽`, callback_data: `buy:${t.code}` }]);
+    rows.push([{ text: `⚡ ${t.title} — ${t.totalRub} ₽ 🔥`, callback_data: `buy:${t.code}` }]);
   });
-  rows.push([{ text: `💬 Оплата картой РФ (@${adminUsername})`, url: `https://t.me/${adminUsername}` }]);
+  rows.push([{ text: `💬⚡ Поддержка / Оплата (@${adminUsername})`, url: `https://t.me/${adminUsername}` }]);
   rows.push([{ text: "⬅️ Главное меню", callback_data: "menu" }]);
   return { inline_keyboard: rows };
 }
@@ -227,18 +245,24 @@ function buildCardPayUrl(tariff, adminUsername) {
   return `https://t.me/${adminUsername}?text=${encodeURIComponent(text)}`;
 }
 
-async function showMainMenu(botToken, env, chatId, userId, messageId = null) {
+async function showMainMenu(botToken, env, chatId, userId, origin, messageId = null) {
   const kv = store(env);
+  const adminUsername = getAdminUsername(env);
   const trialUsed = Boolean(await kv.get(`trial_used:${userId}`));
   const sub = await getUserSubByUserId(env, userId);
   const nowSec = Math.floor(Date.now() / 1000);
   const active = sub.enabled && sub.expire > nowSec;
+  const subUrl = sub.token ? `${origin}/sub/${sub.token}` : null;
+
+  const linksBlock = subUrl
+    ? `\n• INCY: <code>${buildIncyAddUrl(subUrl)}</code>\n• Happ: <code>${buildHappAddUrl(subUrl)}</code>`
+    : "";
 
   const caption =
-    `<b>WLVPN</b> — быстрый доступ к сети\n\n` +
-    `• Трафик: <b>безлимитный</b>\n` +
-    `• Статус: <b>${active ? `активна до ${formatDateRu(sub.expire)}` : "не активна"}</b>\n` +
-    `• Устройств: <b>${sub.devices.length} / ${sub.deviceLimit}</b>`;
+    `<b>🔥⚡ WLVPN — МАКСИМАЛЬНАЯ СКОРОСТЬ ⚡🔥</b>\n\n` +
+    `• Трафик: <b>🔥 безлимитный</b>\n` +
+    `• Статус: <b>${active ? `⚡ активна до ${formatDateRu(sub.expire)}` : "не активна"}</b>\n` +
+    `• Устройств: <b>${sub.devices.length} / ${sub.deviceLimit}</b>${linksBlock}`;
 
   return sendBannerScreen(
     botToken,
@@ -246,7 +270,7 @@ async function showMainMenu(botToken, env, chatId, userId, messageId = null) {
     chatId,
     "menu",
     caption,
-    mainMenuKeyboard(trialUsed),
+    mainMenuKeyboard(trialUsed, origin, sub.token, adminUsername),
     messageId
   );
 }
@@ -254,12 +278,12 @@ async function showMainMenu(botToken, env, chatId, userId, messageId = null) {
 async function showTariffs(botToken, env, chatId, messageId = null) {
   const adminUsername = getAdminUsername(env);
   const caption =
-    `<b>Тарифы WLVPN</b>\n\n` +
-    `• 1 мес — <b>80 ₽</b>\n` +
-    `• 3 мес — <b>230 ₽</b>\n` +
-    `• 6 мес — <b>430 ₽</b>\n` +
-    `• 12 мес — <b>820 ₽</b>\n\n` +
-    `Безлимитный трафик. Оплата — только банковской картой РФ через <b>@${adminUsername}</b>.`;
+    `<b>🔥⚡ ТАРИФЫ WLVPN ⚡🔥</b>\n\n` +
+    `• 1 мес — <b>80 ₽</b> ⚡\n` +
+    `• 3 мес — <b>230 ₽</b> ⚡\n` +
+    `• 6 мес — <b>430 ₽</b> 🔥\n` +
+    `• 12 мес — <b>820 ₽</b> 🔥\n\n` +
+    `Безлимитный трафик. Оплата — банковской картой РФ через <b>@${adminUsername}</b>.`;
 
   return sendBannerScreen(
     botToken,
@@ -274,24 +298,36 @@ async function showTariffs(botToken, env, chatId, messageId = null) {
 
 async function showStatus(botToken, env, chatId, userId, origin, messageId = null) {
   const kv = store(env);
+  const adminUsername = getAdminUsername(env);
   const trialUsed = Boolean(await kv.get(`trial_used:${userId}`));
   const sub = await getUserSubByUserId(env, userId);
   const nowSec = Math.floor(Date.now() / 1000);
   const active = sub.enabled && sub.expire > nowSec;
   const subUrl = sub.token ? `${origin}/sub/${sub.token}` : "ещё не выдана";
 
+  const extraLinks = sub.token
+    ? `\n• INCY: <code>${buildIncyAddUrl(subUrl)}</code>\n• Happ: <code>${buildHappAddUrl(subUrl)}</code>`
+    : "";
+
   const text =
-    `<b>Моя подписка WLVPN</b>\n\n` +
-    `• Статус: <b>${active ? "активна" : "не активна"}</b>\n` +
+    `<b>🔥⚡ МОЯ ПОДПИСКА WLVPN ⚡🔥</b>\n\n` +
+    `• Статус: <b>${active ? "⚡ активна" : "не активна"}</b>\n` +
     `• Действует до: <b>${active ? formatDateRu(sub.expire) : "—"}</b>\n` +
     `• Пробный период (7 дней): <b>${trialUsed ? "использован" : "доступен"}</b>\n` +
     `• Устройства: <b>${sub.devices.length} / ${sub.deviceLimit}</b> (заблокировано: <b>${sub.blockedHwids.length}</b>)\n` +
-    `• Ссылка подписки: <code>${subUrl}</code>`;
+    `• Ссылка подписки: <code>${subUrl}</code>${extraLinks}`;
+
+  const connectRow = [
+    { text: "⚡ Подключиться в INCY", url: buildConnectBrowserUrl(origin, sub.token, "incy") },
+    { text: "🔥 Подключиться в Happ", url: buildConnectBrowserUrl(origin, sub.token, "happ") }
+  ];
 
   const markup = {
     inline_keyboard: [
-      [{ text: "💎 Продлить / купить", callback_data: "tariffs" }],
+      connectRow,
+      [{ text: "🔥⚡ Продлить / купить", callback_data: "tariffs" }],
       [{ text: "📱 Устройства", callback_data: "devices" }],
+      [{ text: `💬⚡ Поддержка (@${adminUsername})`, url: `https://t.me/${adminUsername}` }],
       [{ text: "⬅️ Главное меню", callback_data: "menu" }]
     ]
   };
@@ -316,11 +352,12 @@ async function showStatus(botToken, env, chatId, userId, origin, messageId = nul
 }
 
 async function showDevices(botToken, env, chatId, userId) {
+  const adminUsername = getAdminUsername(env);
   const sub = await getUserSubByUserId(env, userId);
   const activeHwids = sub.devices.map((d) => (typeof d === "string" ? d : d.hwid)).filter(Boolean);
   const allHwids = Array.from(new Set([...activeHwids, ...sub.blockedHwids]));
 
-  let body = `<b>Устройства (${activeHwids.length} / ${sub.deviceLimit})</b>\n\n`;
+  let body = `<b>⚡ Устройства (${activeHwids.length} / ${sub.deviceLimit}) ⚡</b>\n\n`;
   const rows = [];
 
   if (allHwids.length === 0) {
@@ -328,7 +365,7 @@ async function showDevices(botToken, env, chatId, userId) {
   } else {
     allHwids.forEach((hwid, idx) => {
       const isBlocked = sub.blockedHwids.includes(hwid);
-      body += `${idx + 1}. <code>${hwid}</code> — <b>${isBlocked ? "🔒 заблокировано" : "✅ активно"}</b>\n`;
+      body += `${idx + 1}. <code>${hwid}</code> — <b>${isBlocked ? "🔒 заблокировано" : "⚡ активно"}</b>\n`;
       rows.push([
         {
           text: isBlocked ? `🔓 Разблокировать #${idx + 1}` : `🔒 Заблокировать #${idx + 1}`,
@@ -338,6 +375,7 @@ async function showDevices(botToken, env, chatId, userId) {
     });
   }
 
+  rows.push([{ text: `💬⚡ Поддержка (@${adminUsername})`, url: `https://t.me/${adminUsername}` }]);
   rows.push([{ text: "⬅️ Главное меню", callback_data: "menu" }]);
 
   return tgApi(botToken, "sendMessage", {
@@ -350,6 +388,7 @@ async function showDevices(botToken, env, chatId, userId) {
 
 async function activateTrial(botToken, env, chatId, userId, origin) {
   const kv = store(env);
+  const adminUsername = getAdminUsername(env);
   const trialKey = `trial_used:${userId}`;
   const alreadyUsed = await kv.get(trialKey);
   if (alreadyUsed) {
@@ -357,7 +396,7 @@ async function activateTrial(botToken, env, chatId, userId, origin) {
       chat_id: chatId,
       text: "Пробный период на 7 дней уже был использован для этого аккаунта.",
       reply_markup: {
-        inline_keyboard: [[{ text: "💎 Выбрать тариф", callback_data: "tariffs" }]]
+        inline_keyboard: [[{ text: "🔥⚡ Выбрать тариф", callback_data: "tariffs" }]]
       }
     });
     return;
@@ -370,13 +409,20 @@ async function activateTrial(botToken, env, chatId, userId, origin) {
     chat_id: chatId,
     parse_mode: "HTML",
     text:
-      `<b>Пробный период на 7 дней активирован</b>\n\n` +
+      `<b>🔥⚡ ПРОБНЫЙ ПЕРИОД (7 ДНЕЙ) АКТИВИРОВАН ⚡🔥</b>\n\n` +
       `• Действует до: <b>${formatDateRu(sub.expire)}</b>\n` +
-      `• Трафик: <b>безлимитный</b>\n` +
-      `• Ссылка подписки:\n<code>${subUrl}</code>`,
+      `• Трафик: <b>🔥 безлимитный</b>\n` +
+      `• Ссылка подписки:\n<code>${subUrl}</code>\n` +
+      `• INCY: <code>${buildIncyAddUrl(subUrl)}</code>\n` +
+      `• Happ: <code>${buildHappAddUrl(subUrl)}</code>`,
     reply_markup: {
       inline_keyboard: [
+        [
+          { text: "⚡ Подключиться в INCY", url: buildConnectBrowserUrl(origin, sub.token, "incy") },
+          { text: "🔥 Подключиться в Happ", url: buildConnectBrowserUrl(origin, sub.token, "happ") }
+        ],
         [{ text: "📄 Моя подписка", callback_data: "status" }],
+        [{ text: `💬⚡ Поддержка (@${adminUsername})`, url: `https://t.me/${adminUsername}` }],
         [{ text: "⬅️ Главное меню", callback_data: "menu" }]
       ]
     }
@@ -392,12 +438,13 @@ async function sendCardPaymentOption(botToken, env, chatId, tariffCode) {
     chat_id: chatId,
     parse_mode: "HTML",
     text:
-      `<b>Оплата тарифа «${tariff.title}» — ${tariff.totalRub} ₽</b>\n\n` +
+      `<b>🔥⚡ ОПЛАТА ТАРИФА «${tariff.title}» — ${tariff.totalRub} ₽ ⚡🔥</b>\n\n` +
       `Способ оплаты: <b>Банковская карта (только РФ)</b>\n` +
       `Нажмите кнопку ниже, чтобы открыть чат с <b>@${adminUsername}</b> с готовым сообщением:`,
     reply_markup: {
       inline_keyboard: [
-        [{ text: `💳 Оплатить картой (РФ) · ${tariff.totalRub} ₽`, url: payUrl }],
+        [{ text: `💳⚡ Оплатить картой (РФ) · ${tariff.totalRub} ₽ 🔥`, url: payUrl }],
+        [{ text: `💬 Поддержка (@${adminUsername})`, url: `https://t.me/${adminUsername}` }],
         [{ text: "⬅️ Другой тариф", callback_data: "tariffs" }],
         [{ text: "❌ Отмена", callback_data: "cancel_pay" }]
       ]
@@ -417,7 +464,7 @@ export async function handleTelegramUpdate(env, update, origin) {
     if (!userId) return;
 
     if (text === "/start" || text === "/menu") {
-      await showMainMenu(botToken, env, chatId, userId);
+      await showMainMenu(botToken, env, chatId, userId, origin);
       return;
     }
     if (text === "/status") {
@@ -445,7 +492,7 @@ export async function handleTelegramUpdate(env, update, origin) {
     if (!chatId || !userId) return;
 
     if (data === "menu") {
-      await showMainMenu(botToken, env, chatId, userId, messageId);
+      await showMainMenu(botToken, env, chatId, userId, origin, messageId);
       return;
     }
     if (data === "tariffs") {
