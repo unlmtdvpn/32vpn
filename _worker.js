@@ -250,7 +250,7 @@ function clientResponse(servers, userinfo, updateHours) {
       "Profile-Title": "wlvpn",
       "Profile-Update-Interval": String(updateHours),
       "Subscription-Userinfo": userinfo,
-      "announce": "wlvpn — бесплатный VPN сервис.",
+      "announce": "wlvpn — быстрый и стабильнвй VPN сервис.",
       "Cache-Control": "no-cache",
       "Access-Control-Allow-Origin": "*"
     }
@@ -258,6 +258,145 @@ function clientResponse(servers, userinfo, updateHours) {
 }
 
 const HTML_HEADERS = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" };
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function cleanUsername(raw) {
+  if (!raw) return null;
+  const s = String(raw).trim().replace(/^@+/, "").toLowerCase();
+  return /^[a-z0-9_]{3,32}$/.test(s) ? s : null;
+}
+
+async function lookupUsernameById(env, rawId) {
+  const id = String(rawId || "").trim();
+  if (!/^-?\d{4,20}$/.test(id)) {
+    return { ok: false, id, error: "Укажите корректный числовой Telegram ID" };
+  }
+  const kv = env.SUBS;
+  if (!kv) {
+    return { ok: false, id, error: "Не подключено хранилище KV (SUBS)" };
+  }
+
+  const profile = await kv.get(`tg_user:${id}`, "json");
+  let username = cleanUsername(profile?.username);
+  let firstName = profile?.first_name || "";
+
+  if (!username) {
+    const token = await kv.get(`tg:${id}`);
+    if (token) {
+      const sub = await kv.get(`sub:${token}`, "json");
+      username = cleanUsername(sub?.username);
+      if (!firstName && sub?.name && !sub.name.startsWith("@") && !sub.name.startsWith("ID ")) {
+        firstName = sub.name;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    id,
+    username: username || null,
+    mention: username ? `@${username}` : null,
+    firstName
+  };
+}
+
+function idLookupHtml(initialId, result) {
+  const safeId = escapeHtml(initialId || "");
+  let resultBlock = "";
+
+  if (result && !result.ok) {
+    resultBlock = `<div class="err">${escapeHtml(result.error)}</div>`;
+  } else if (result && result.ok) {
+    if (result.username) {
+      const u = escapeHtml(result.username);
+      resultBlock = `
+        <div class="card ok">
+          <div class="row"><span>ID:</span><strong>${escapeHtml(result.id)}</strong></div>
+          <div class="row"><span>Юзернейм:</span><strong class="accent">@${u}</strong></div>
+          ${result.firstName ? `<div class="row"><span>Имя:</span><span>${escapeHtml(result.firstName)}</span></div>` : ""}
+          <div class="actions">
+            <a class="btn" href="https://t.me/${u}" target="_blank" rel="noopener">Открыть в Telegram</a>
+            <button class="btn ghost" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText('@${u}');this.textContent='Скопировано'">Копировать @${u}</button>
+          </div>
+        </div>`;
+    } else {
+      resultBlock = `
+        <div class="card warn">
+          <div class="row"><span>ID:</span><strong>${escapeHtml(result.id)}</strong></div>
+          <p class="muted">Юзернейм для этого ID в базе бота не найден (возможно, пользователь не заходил в бота или не задавал @username).</p>
+        </div>`;
+    }
+  }
+
+  return `<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ID в юзернейм — WLVPN</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px; font-family: system-ui, -apple-system, sans-serif; background: #0b0f17; color: #f3f4f6; }
+    .box { width: 100%; max-width: 460px; background: #111827; border: 1px solid #1f2937; border-radius: 16px; padding: 24px; }
+    h1 { margin: 0 0 6px; font-size: 20px; }
+    p.sub { margin: 0 0 18px; color: #9ca3af; font-size: 13px; }
+    form { display: flex; gap: 8px; }
+    input { flex: 1; padding: 11px 13px; border-radius: 10px; border: 1px solid #374151; background: #0b0f17; color: #fff; font-size: 15px; outline: none; }
+    input:focus { border-color: #3b82f6; }
+    button.main { padding: 11px 16px; border-radius: 10px; border: 0; background: #2563eb; color: #fff; font-weight: 600; font-size: 14px; cursor: pointer; }
+    button.main:hover { background: #1d4ed8; }
+    .card { margin-top: 18px; padding: 16px; border-radius: 12px; border: 1px solid #1f2937; background: #0b0f17; }
+    .card.ok { border-color: rgba(34, 197, 94, .4); }
+    .card.warn { border-color: rgba(245, 158, 11, .4); }
+    .err { margin-top: 16px; padding: 12px 14px; border-radius: 10px; background: rgba(239, 68, 68, .15); border: 1px solid rgba(239, 68, 68, .4); color: #fca5a5; font-size: 13px; }
+    .row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 14px; }
+    .row span { color: #9ca3af; }
+    .accent { color: #60a5fa; font-size: 16px; }
+    .muted { margin: 8px 0 0; color: #9ca3af; font-size: 13px; line-height: 1.45; }
+    .actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+    .btn { padding: 9px 12px; border-radius: 9px; border: 1px solid #2563eb; background: #2563eb; color: #fff; text-decoration: none; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .btn.ghost { background: transparent; border-color: #374151; color: #e5e7eb; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>🔎 ID в юзернейм</h1>
+    <p class="sub">Поиск сохранённого @username по Telegram ID в базе бота</p>
+    <form method="GET" action="/id">
+      <input type="text" name="id" value="${safeId}" placeholder="Например: 8580212778" autofocus />
+      <button class="main" type="submit">Найти</button>
+    </form>
+    ${resultBlock}
+  </div>
+</body>
+</html>`;
+}
+
+async function handleIdLookup(request, url, env) {
+  const parts = url.pathname.split("/").filter(Boolean);
+  const rawId = url.searchParams.get("id") || url.searchParams.get("user_id") || parts[1] || "";
+  const isJson = url.searchParams.get("format") === "json" || (request.headers.get("Accept") || "").includes("application/json");
+
+  if (!rawId) {
+    if (isJson) {
+      return jsonResponse({ error: "Укажите параметр ?id=..." }, 400);
+    }
+    return new Response(idLookupHtml("", null), { status: 200, headers: HTML_HEADERS });
+  }
+
+  const info = await lookupUsernameById(env, rawId);
+  if (isJson) {
+    return jsonResponse(info, info.ok ? 200 : 400, { "Access-Control-Allow-Origin": "*" });
+  }
+  return new Response(idLookupHtml(rawId, info), { status: 200, headers: HTML_HEADERS });
+}
 
 function connectAppsSection(subUrl) {
   const encoded = encodeURIComponent(subUrl);
@@ -430,6 +569,10 @@ export default {
         ctx.waitUntil(handleTelegramUpdate(env, update, url.origin));
       }
       return new Response("OK", { status: 200 });
+    }
+
+    if (url.pathname === "/id" || url.pathname.startsWith("/id/")) {
+      return handleIdLookup(request, url, env);
     }
 
     if (url.pathname === ADMIN_PATH || url.pathname.startsWith(ADMIN_PATH + "/")) {
