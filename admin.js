@@ -11,12 +11,28 @@ export const ADMIN_HTML = `<!doctype html>
 <style>${BASE_CSS}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:6px 0 18px}
 .top h1{margin:0;font-size:26px;letter-spacing:-.5px}
-.stats{display:flex;gap:10px;flex-wrap:wrap;color:var(--mut);font-size:14px;margin-bottom:16px}
+.stats{display:flex;gap:10px;flex-wrap:wrap;color:var(--mut);font-size:14px;margin-bottom:14px}
 .stats b{color:var(--fg)}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.tab{padding:8px 14px;border-radius:12px;border:1px solid var(--bd);background:var(--card);color:var(--mut);font-size:14px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.tab:hover{border-color:var(--ac);color:var(--fg)}
+.tab.active{background:var(--ac);border-color:var(--ac);color:#fff}
+.tab .cnt{padding:1px 7px;border-radius:99px;font-size:12px;background:rgba(255,255,255,.12)}
+.tab.active .cnt{background:rgba(0,0,0,.22);color:#fff}
+.sec-title{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:20px 0 10px;font-size:16px;font-weight:700;color:var(--fg)}
+.sec-title:first-child{margin-top:0}
+.sec-title span{color:var(--mut);font-size:13px;font-weight:600}
 .list{display:grid;gap:14px}
 .item{padding:18px 20px}
 .head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.title-wrap{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .name{font-weight:700;font-size:18px;word-break:break-word}
+.src-badge{padding:3px 9px;border-radius:99px;font-size:12px;font-weight:600;border:1px solid var(--bd)}
+.src-tg{color:#60a5fa;border-color:#60a5fa55;background:#60a5fa1a}
+.src-man{color:#c084fc;border-color:#c084fc55;background:#c084fc1a}
+.tg-sub{font-size:13px;color:var(--mut);margin-top:4px}
+.tg-sub a{color:#60a5fa;text-decoration:none}
+.tg-sub a:hover{text-decoration:underline}
 .badge{padding:4px 12px;border-radius:99px;font-size:13px;font-weight:700;border:1px solid var(--bd)}
 .b-active{color:#34d399;border-color:#34d39966;background:#34d3991a}
 .b-off,.b-expired,.b-limit{color:#f87171;border-color:#f8717166;background:#f871711a}
@@ -49,7 +65,7 @@ form.dlg .chk{display:flex;align-items:center;gap:10px;color:var(--fg)}
 .dev b{font-size:14px}
 .dev .mono{font:12px ui-monospace,Menlo,Consolas,monospace;word-break:break-all;color:var(--mut)}
 .dev .ua{color:var(--mut);word-break:break-all}
-.empty{text-align:center;color:var(--mut);padding:40px 10px}
+.empty{text-align:center;color:var(--mut);padding:32px 10px}
 #err{color:#f87171;font-weight:600;margin:0 0 12px;white-space:pre-wrap}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 18px;border-radius:12px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.on{opacity:1}
@@ -58,6 +74,7 @@ form.dlg .chk{display:flex;align-items:center;gap:10px;color:var(--fg)}
 <div class="top"><h1>Подписки</h1><button class="btn pri" id="new">＋ Новая подписка</button></div>
 <div id="err" hidden></div>
 <div class="stats" id="stats"></div>
+<div class="tabs" id="tabs"></div>
 <div class="list" id="list"><div class="empty">Загрузка…</div></div>
 <footer>Трафик в панели вводится вручную: воркер не видит, сколько реально прошло через серверы.</footer>
 </div>
@@ -79,7 +96,7 @@ form.dlg .chk{display:flex;align-items:center;gap:10px;color:var(--fg)}
 <script>
 const GB = 1073741824;
 const $ = (s) => document.querySelector(s);
-let subs = [], origin = location.origin, editing = null;
+let subs = [], origin = location.origin, editing = null, currentTab = "all";
 
 function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function fmt(b){if(!isFinite(b)||b<0)return"—";var u=["Б","КБ","МБ","ГБ","ТБ"],i=0;while(b>=1024&&i<4){b/=1024;i++}return b.toFixed(i?1:0).replace(".",",")+" "+u[i]}
@@ -87,6 +104,10 @@ function dateStr(sec){return new Date(sec*1000).toLocaleDateString("ru-RU",{day:
 function toInputDate(sec){if(!sec)return"";var d=new Date(sec*1000+3*3600*1000);return d.toISOString().slice(0,10)}
 function toast(t){var el=$("#toast");el.textContent=t;el.classList.add("on");setTimeout(function(){el.classList.remove("on")},1800)}
 function showErr(t){var e=$("#err");e.hidden=!t;e.textContent=t||""}
+
+function isTelegramSub(s){
+  return Boolean(s && (s.tgUserId || s.username || s.planType));
+}
 
 async function api(path, body){
   var r = await fetch("/admin2026/api/"+path, {method: body?"POST":"GET", headers: body?{"Content-Type":"application/json"}:{}, body: body?JSON.stringify(body):undefined});
@@ -105,35 +126,88 @@ function devHtml(d,t){
 var openSet = {};
 var STATUS = {active:["Активна","b-active"], disabled:["Отключена","b-off"], expired:["Истекла","b-expired"], limit:["Трафик исчерпан","b-limit"]};
 
+function renderItem(s){
+  var st = STATUS[s.status];
+  var link = origin + "/sub/" + s.token;
+  var pct = s.total ? Math.min(100, Math.round(s.used / s.total * 100)) : 0;
+  var fromTg = isTelegramSub(s);
+  var srcBadge = fromTg
+    ? '<span class="src-badge src-tg">✈️ Telegram' + (s.planType === "trial" ? " · триал" : "") + '</span>'
+    : '<span class="src-badge src-man">✍️ Вручную</span>';
+
+  var tgDetails = "";
+  if(fromTg){
+    var parts = [];
+    if(s.username) parts.push('<a href="https://t.me/'+esc(s.username)+'" target="_blank" rel="noopener">@'+esc(s.username)+'</a>');
+    if(s.tgUserId) parts.push('ID: <code>'+esc(s.tgUserId)+'</code>');
+    if(parts.length) tgDetails = '<div class="tg-sub">'+parts.join(" · ")+'</div>';
+  }
+
+  return '<div class="card item">'
+   + '<div class="head"><div><div class="title-wrap"><div class="name">'+esc(s.name)+'</div>'+srcBadge+'</div>'+tgDetails+'</div><span class="badge '+st[1]+'">'+st[0]+'</span></div>'
+   + '<div class="link"><input readonly value="'+esc(link)+'" onclick="this.select()"><button class="sbtn" data-a="copy" data-t="'+s.token+'">Копировать</button></div>'
+   + '<div class="meta">'
+   + '<div><span>Действует до</span>'+(s.expire?dateStr(s.expire):"Бессрочно")+'</div>'
+   + '<div><span>Трафик</span>'+fmt(s.used)+(s.total?" из "+fmt(s.total):" · безлимит")+'</div>'
+   + '<div><span>Устройства</span>'+(s.devices||[]).length+(s.deviceLimit?" из "+s.deviceLimit:" · без лимита")+'</div>'
+   + '</div>'
+   + (s.total ? '<div class="bar"><i style="width:'+pct+'%"></i></div>' : '')
+   + '<details class="devs" data-t="'+s.token+'"'+(openSet[s.token]?' open':'')+'><summary>Устройства ('+(s.devices||[]).length+')</summary>'
+   + ((s.devices||[]).length ? (s.devices||[]).map(function(d){return devHtml(d,s.token)}).join("") + '<div style="margin-top:10px"><button class="sbtn danger" data-a="clrdev" data-t="'+s.token+'">Удалить все устройства</button></div>' : '<div class="hint" style="margin-top:8px">Пока ни одного устройства</div>')
+   + '</details>'
+   + '<div class="acts">'
+   + '<button class="sbtn" data-a="toggle" data-t="'+s.token+'">'+(s.enabled?"Отключить":"Включить")+'</button>'
+   + '<button class="sbtn" data-a="ext" data-d="30" data-t="'+s.token+'">+30 дн.</button>'
+   + '<button class="sbtn" data-a="ext" data-d="90" data-t="'+s.token+'">+90 дн.</button>'
+   + '<button class="sbtn" data-a="reset" data-t="'+s.token+'">Сбросить трафик</button>'
+   + '<button class="sbtn" data-a="edit" data-t="'+s.token+'">Изменить</button>'
+   + '<button class="sbtn danger" data-a="del" data-t="'+s.token+'">Удалить</button>'
+   + '</div></div>';
+}
+
 function render(){
+  var tgSubs = subs.filter(isTelegramSub);
+  var manSubs = subs.filter(function(s){return !isTelegramSub(s)});
   var active = subs.filter(function(s){return s.status==="active"}).length;
-  $("#stats").innerHTML = "Всего: <b>"+subs.length+"</b> · Активных: <b>"+active+"</b> · Неактивных: <b>"+(subs.length-active)+"</b>";
-  if(!subs.length){ $("#list").innerHTML = '<div class="empty card">Подписок пока нет. Нажми «Новая подписка».</div>'; return; }
-  $("#list").innerHTML = subs.map(function(s){
-    var st = STATUS[s.status];
-    var link = origin + "/sub/" + s.token;
-    var pct = s.total ? Math.min(100, Math.round(s.used / s.total * 100)) : 0;
-    return '<div class="card item">'
-     + '<div class="head"><div class="name">'+esc(s.name)+'</div><span class="badge '+st[1]+'">'+st[0]+'</span></div>'
-     + '<div class="link"><input readonly value="'+esc(link)+'" onclick="this.select()"><button class="sbtn" data-a="copy" data-t="'+s.token+'">Копировать</button></div>'
-     + '<div class="meta">'
-     + '<div><span>Действует до</span>'+(s.expire?dateStr(s.expire):"Бессрочно")+'</div>'
-     + '<div><span>Трафик</span>'+fmt(s.used)+(s.total?" из "+fmt(s.total):" · безлимит")+'</div>'
-     + '<div><span>Устройства</span>'+(s.devices||[]).length+(s.deviceLimit?" из "+s.deviceLimit:" · без лимита")+'</div>'
-     + '</div>'
-     + (s.total ? '<div class="bar"><i style="width:'+pct+'%"></i></div>' : '')
-     + '<details class="devs" data-t="'+s.token+'"'+(openSet[s.token]?' open':'')+'><summary>Устройства ('+(s.devices||[]).length+')</summary>'
-     + ((s.devices||[]).length ? (s.devices||[]).map(function(d){return devHtml(d,s.token)}).join("") + '<div style="margin-top:10px"><button class="sbtn danger" data-a="clrdev" data-t="'+s.token+'">Удалить все устройства</button></div>' : '<div class="hint" style="margin-top:8px">Пока ни одного устройства</div>')
-     + '</details>'
-     + '<div class="acts">'
-     + '<button class="sbtn" data-a="toggle" data-t="'+s.token+'">'+(s.enabled?"Отключить":"Включить")+'</button>'
-     + '<button class="sbtn" data-a="ext" data-d="30" data-t="'+s.token+'">+30 дн.</button>'
-     + '<button class="sbtn" data-a="ext" data-d="90" data-t="'+s.token+'">+90 дн.</button>'
-     + '<button class="sbtn" data-a="reset" data-t="'+s.token+'">Сбросить трафик</button>'
-     + '<button class="sbtn" data-a="edit" data-t="'+s.token+'">Изменить</button>'
-     + '<button class="sbtn danger" data-a="del" data-t="'+s.token+'">Удалить</button>'
-     + '</div></div>';
+
+  $("#stats").innerHTML = "Всего: <b>"+subs.length+"</b> · Из Telegram: <b>"+tgSubs.length+"</b> · Вручную: <b>"+manSubs.length+"</b> · Активных: <b>"+active+"</b>";
+
+  var tabDefs = [
+    ["all", "Все", subs.length],
+    ["tg", "✈️ Из Telegram", tgSubs.length],
+    ["manual", "✍️ Добавленные вручную", manSubs.length]
+  ];
+  $("#tabs").innerHTML = tabDefs.map(function(t){
+    return '<button type="button" class="tab'+(currentTab===t[0]?' active':'')+'" data-tab="'+t[0]+'">'+t[1]+'<span class="cnt">'+t[2]+'</span></button>';
   }).join("");
+
+  if(!subs.length){
+    $("#list").innerHTML = '<div class="empty card">Подписок пока нет. Нажми «Новая подписка».</div>';
+    return;
+  }
+
+  if(currentTab === "tg"){
+    $("#list").innerHTML = tgSubs.length
+      ? tgSubs.map(renderItem).join("")
+      : '<div class="empty card">Подписок из Telegram пока нет.</div>';
+    return;
+  }
+
+  if(currentTab === "manual"){
+    $("#list").innerHTML = manSubs.length
+      ? manSubs.map(renderItem).join("")
+      : '<div class="empty card">Подписок, добавленных вручную, пока нет.</div>';
+    return;
+  }
+
+  var html = "";
+  if(tgSubs.length){
+    html += '<div class="sec-title">✈️ Из Telegram <span>'+tgSubs.length+'</span></div>' + tgSubs.map(renderItem).join("");
+  }
+  if(manSubs.length){
+    html += '<div class="sec-title">✍️ Добавленные вручную <span>'+manSubs.length+'</span></div>' + manSubs.map(renderItem).join("");
+  }
+  $("#list").innerHTML = html;
 }
 
 async function load(){
@@ -153,6 +227,12 @@ function openDlg(s){
   $("#f-dev").value = s ? (s.deviceLimit||0) : 6;
   $("#dlg").showModal();
 }
+
+$("#tabs").addEventListener("click", function(e){
+  var b = e.target.closest("button[data-tab]"); if(!b) return;
+  currentTab = b.dataset.tab;
+  render();
+});
 
 $("#new").onclick = function(){ openDlg(null); };
 $("#cancel").onclick = function(){ $("#dlg").close(); };
