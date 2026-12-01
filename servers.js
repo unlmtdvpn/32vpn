@@ -347,6 +347,7 @@ export const LOCATIONS = [
 function buildLocation(loc) {
   const base = {
     remarks: loc.remarks,
+    serverDescription: "wlvpn",
     log: { loglevel: "warning" },
     dns: { servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP" },
     inbounds: [
@@ -392,10 +393,79 @@ function buildLocation(loc) {
 
 export const WHITELIST_SERVER = {
   remarks: "🇷🇺 Белый список #1",
-  log: { loglevel: "warning" },
+  serverDescription: "wlvpn",
+  log: {
+    loglevel: "warning"
+  },
+  burstObservatory: {
+    pingConfig: {
+      connectivity: "",
+      destination: "https://www.gstatic.com/generate_204",
+      interval: "5m",
+      sampling: 1,
+      timeout: "5s"
+    },
+    subjectSelector: [
+      "whitelist-"
+    ]
+  },
   inbounds: [
-    { tag: "socks-in", port: 10808, listen: "127.0.0.1", protocol: "socks", settings: { auth: "noauth", udp: true }, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] } },
-    { tag: "http-in", port: 10809, listen: "127.0.0.1", protocol: "http", settings: {}, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] } }
+    {
+      tag: "socks-in",
+      port: 10808,
+      listen: "127.0.0.1",
+      protocol: "socks",
+      settings: {
+        auth: "noauth",
+        udp: true
+      },
+      sniffing: {
+        enabled: true,
+        destOverride: [
+          "http",
+          "tls",
+          "quic"
+        ],
+        routeOnly: false
+      }
+    },
+    {
+      tag: "http-in",
+      port: 10809,
+      listen: "127.0.0.1",
+      protocol: "http",
+      settings: {
+        allowTransparent: false
+      },
+      sniffing: {
+        enabled: true,
+        destOverride: [
+          "http",
+          "tls",
+          "quic"
+        ],
+        routeOnly: false
+      }
+    },
+    {
+      tag: "in-t5res",
+      port: 10829,
+      listen: "127.0.0.1",
+      protocol: "dokodemo-door",
+      settings: {
+        followRedirect: true,
+        network: "tcp,udp"
+      },
+      sniffing: {
+        enabled: true,
+        destOverride: [
+          "http",
+          "tls",
+          "quic"
+        ],
+        routeOnly: true
+      }
+    }
   ],
   dns: {
     hosts: {
@@ -404,16 +474,63 @@ export const WHITELIST_SERVER = {
       "sub-edge-05-1g.whitenw.net": "185.86.145.223",
       "sub-edge-08-1g.xrent.cloud": "87.242.94.254"
     },
-    servers: ["1.1.1.1", "1.0.0.1"],
+    servers: [
+      "1.1.1.1",
+      "1.0.0.1"
+    ],
     queryStrategy: "UseIP"
   },
-  observatory: { subjectSelector: ["whitelist-"], probeURL: "https://www.gstatic.com/generate_204", probeInterval: "1m", enableConcurrency: true },
   routing: {
-    domainStrategy: "AsIs",
-    balancers: [{ tag: "balancer-whitelist", selector: ["whitelist-"], strategy: { type: "leastPing" } }],
+    domainMatcher: "hybrid",
+    domainStrategy: "IPIfNonMatch",
+    balancers: [
+      {
+        tag: "balancer-whitelist",
+        selector: [
+          "whitelist-"
+        ],
+        fallbackTag: "to-t5res",
+        strategy: {
+          type: "leastLoad",
+          settings: {
+            baselines: [
+              "400ms",
+              "1s"
+            ],
+            expected: 3,
+            maxRTT: "2s",
+            tolerance: 0.3
+          }
+        }
+      }
+    ],
     rules: [
-      { type: "field", ip: ["geoip:private"], outboundTag: "direct" },
-      { type: "field", network: "tcp,udp", balancerTag: "balancer-whitelist" }
+      {
+        type: "field",
+        network: "udp",
+        port: "443",
+        outboundTag: "block"
+      },
+      {
+        type: "field",
+        domain: [
+          "geosite:private",
+          "geosite:category-ru"
+        ],
+        outboundTag: "direct"
+      },
+      {
+        type: "field",
+        ip: [
+          "geoip:private"
+        ],
+        outboundTag: "direct"
+      },
+      {
+        type: "field",
+        network: "tcp,udp",
+        balancerTag: "balancer-whitelist"
+      }
     ]
   },
   outbounds: [
@@ -663,15 +780,43 @@ export const WHITELIST_SERVER = {
         }
       }
     },
-    { tag: "direct", protocol: "freedom", settings: {} },
-    { tag: "block", protocol: "blackhole", settings: {} }
+    {
+      tag: "direct",
+      protocol: "freedom",
+      settings: {}
+    },
+    {
+      tag: "block",
+      protocol: "blackhole",
+      settings: {}
+    },
+    {
+      tag: "to-t5res",
+      protocol: "loopback",
+      settings: {
+        inboundTag: "in-t5res"
+      }
+    }
   ]
 };
 
 export const RESERVE_WHITELIST_SERVER = {
   remarks: "🇫🇮 Белый список #2",
+  serverDescription: "wlvpn",
   log: {
     loglevel: "error"
+  },
+  burstObservatory: {
+    pingConfig: {
+      connectivity: "",
+      destination: "https://www.gstatic.com/generate_204",
+      interval: "5m",
+      sampling: 1,
+      timeout: "5s"
+    },
+    subjectSelector: [
+      "wl-res-1"
+    ]
   },
   inbounds: [
     {
@@ -781,6 +926,20 @@ export const RESERVE_WHITELIST_SERVER = {
   routing: {
     domainStrategy: "AsIs",
     rules: [
+      {
+        type: "field",
+        network: "udp",
+        port: "443",
+        outboundTag: "block"
+      },
+      {
+        type: "field",
+        domain: [
+          "geosite:private",
+          "geosite:category-ru"
+        ],
+        outboundTag: "direct"
+      },
       {
         type: "field",
         inboundTag: [
@@ -1100,6 +1259,7 @@ export function buildAuto() {
 
   return {
     remarks: "🔁 Авто - самый быстрый",
+    serverDescription: "wlvpn",
     log: {
       loglevel: "none"
     },
