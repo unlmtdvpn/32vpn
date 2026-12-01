@@ -146,17 +146,9 @@ export async function issueSubscription(env, userId, days, origin, planType = "p
   };
 }
 
-function buildIncyAddUrl(subUrl) {
-  return `incy://add/${encodeURIComponent(subUrl)}`;
-}
-
-function buildHappAddUrl(subUrl) {
-  return `happ://add/${encodeURIComponent(subUrl)}`;
-}
-
-function buildConnectBrowserUrl(origin, token, app) {
+function buildSubscriptionPageUrl(origin, token) {
   if (!token) return `${origin}`;
-  return `${origin}/connect/${app}/${encodeURIComponent(token)}`;
+  return `${origin}/sub/${encodeURIComponent(token)}`;
 }
 
 async function resolveBannerPhoto(env, kind) {
@@ -210,10 +202,7 @@ async function sendBannerScreen(botToken, env, chatId, kind, caption, replyMarku
 function mainMenuKeyboard(trialUsed, origin, token, adminUsername) {
   const rows = [
     [{ text: "🔥⚡ Купить подписку", callback_data: "tariffs" }],
-    [
-      { text: "⚡ Подключиться в INCY", url: buildConnectBrowserUrl(origin, token, "incy") },
-      { text: "🔥 Подключиться в Happ", url: buildConnectBrowserUrl(origin, token, "happ") }
-    ],
+    [{ text: "⚡🔥 Подключиться", url: buildSubscriptionPageUrl(origin, token) }],
     [
       { text: "📄 Моя подписка", callback_data: "status" },
       { text: "📱 Устройства", callback_data: "devices" }
@@ -252,17 +241,12 @@ async function showMainMenu(botToken, env, chatId, userId, origin, messageId = n
   const sub = await getUserSubByUserId(env, userId);
   const nowSec = Math.floor(Date.now() / 1000);
   const active = sub.enabled && sub.expire > nowSec;
-  const subUrl = sub.token ? `${origin}/sub/${sub.token}` : null;
-
-  const linksBlock = subUrl
-    ? `\n• INCY: <code>${buildIncyAddUrl(subUrl)}</code>\n• Happ: <code>${buildHappAddUrl(subUrl)}</code>`
-    : "";
 
   const caption =
     `<b>🔥⚡ WLVPN — МАКСИМАЛЬНАЯ СКОРОСТЬ ⚡🔥</b>\n\n` +
     `• Трафик: <b>🔥 безлимитный</b>\n` +
     `• Статус: <b>${active ? `⚡ активна до ${formatDateRu(sub.expire)}` : "не активна"}</b>\n` +
-    `• Устройств: <b>${sub.devices.length} / ${sub.deviceLimit}</b>${linksBlock}`;
+    `• Устройств: <b>${sub.devices.length} / ${sub.deviceLimit}</b>`;
 
   return sendBannerScreen(
     botToken,
@@ -305,26 +289,17 @@ async function showStatus(botToken, env, chatId, userId, origin, messageId = nul
   const active = sub.enabled && sub.expire > nowSec;
   const subUrl = sub.token ? `${origin}/sub/${sub.token}` : "ещё не выдана";
 
-  const extraLinks = sub.token
-    ? `\n• INCY: <code>${buildIncyAddUrl(subUrl)}</code>\n• Happ: <code>${buildHappAddUrl(subUrl)}</code>`
-    : "";
-
   const text =
     `<b>🔥⚡ МОЯ ПОДПИСКА WLVPN ⚡🔥</b>\n\n` +
     `• Статус: <b>${active ? "⚡ активна" : "не активна"}</b>\n` +
     `• Действует до: <b>${active ? formatDateRu(sub.expire) : "—"}</b>\n` +
     `• Пробный период (7 дней): <b>${trialUsed ? "использован" : "доступен"}</b>\n` +
     `• Устройства: <b>${sub.devices.length} / ${sub.deviceLimit}</b> (заблокировано: <b>${sub.blockedHwids.length}</b>)\n` +
-    `• Ссылка подписки: <code>${subUrl}</code>${extraLinks}`;
-
-  const connectRow = [
-    { text: "⚡ Подключиться в INCY", url: buildConnectBrowserUrl(origin, sub.token, "incy") },
-    { text: "🔥 Подключиться в Happ", url: buildConnectBrowserUrl(origin, sub.token, "happ") }
-  ];
+    `• Ссылка подписки: <code>${subUrl}</code>`;
 
   const markup = {
     inline_keyboard: [
-      connectRow,
+      [{ text: "⚡🔥 Подключиться", url: buildSubscriptionPageUrl(origin, sub.token) }],
       [{ text: "🔥⚡ Продлить / купить", callback_data: "tariffs" }],
       [{ text: "📱 Устройства", callback_data: "devices" }],
       [{ text: `💬⚡ Поддержка (@${adminUsername})`, url: `https://t.me/${adminUsername}` }],
@@ -412,15 +387,10 @@ async function activateTrial(botToken, env, chatId, userId, origin) {
       `<b>🔥⚡ ПРОБНЫЙ ПЕРИОД (7 ДНЕЙ) АКТИВИРОВАН ⚡🔥</b>\n\n` +
       `• Действует до: <b>${formatDateRu(sub.expire)}</b>\n` +
       `• Трафик: <b>🔥 безлимитный</b>\n` +
-      `• Ссылка подписки:\n<code>${subUrl}</code>\n` +
-      `• INCY: <code>${buildIncyAddUrl(subUrl)}</code>\n` +
-      `• Happ: <code>${buildHappAddUrl(subUrl)}</code>`,
+      `• Ссылка подписки:\n<code>${subUrl}</code>`,
     reply_markup: {
       inline_keyboard: [
-        [
-          { text: "⚡ Подключиться в INCY", url: buildConnectBrowserUrl(origin, sub.token, "incy") },
-          { text: "🔥 Подключиться в Happ", url: buildConnectBrowserUrl(origin, sub.token, "happ") }
-        ],
+        [{ text: "⚡🔥 Подключиться", url: buildSubscriptionPageUrl(origin, sub.token) }],
         [{ text: "📄 Моя подписка", callback_data: "status" }],
         [{ text: `💬⚡ Поддержка (@${adminUsername})`, url: `https://t.me/${adminUsername}` }],
         [{ text: "⬅️ Главное меню", callback_data: "menu" }]
