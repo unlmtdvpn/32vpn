@@ -8,6 +8,11 @@ const TARIFFS = {
   "12m": { code: "12m", title: "12 мес", days: 365, totalRub: 820 }
 };
 
+const LEGAL_URLS = {
+  terms: "https://telegra.ph/Polzovatelskoe-soglashenie-08-01-39",
+  privacy: "https://telegra.ph/Politika-konfidencialnosti-08-01-83"
+};
+
 const BANNERS = {
   menu: {
     url: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/file_00000000ab1082438e63e0c87cdbb97f.png",
@@ -408,7 +413,11 @@ function mainMenuKeyboard(trialUsed, adminUsername) {
       { text: "📄 Моя подписка", callback_data: "status" },
       { text: "📱 Устройства", callback_data: "devices" }
     ],
-    [{ text: `💬 Поддержка (@${adminUsername})`, url: `https://t.me/${adminUsername}` }]
+    [{ text: `💬 Поддержка (@${adminUsername})`, url: `https://t.me/${adminUsername}` }],
+    [
+      { text: "📜 Соглашение", url: LEGAL_URLS.terms },
+      { text: "🔒 Конфиденциальность", url: LEGAL_URLS.privacy }
+    ]
   ];
   if (!trialUsed) {
     rows.splice(1, 0, [{ text: "🎁 Пробный период (7 дней)", callback_data: "trial" }]);
@@ -433,6 +442,35 @@ function buildCardPayUrl(tariff, adminUsername) {
   const sumStr = `${tariff.totalRub} ₽`;
   const text = `Хочу оплатить подписку WLVPN "${dateStr}" "${sumStr}"`;
   return `https://t.me/${adminUsername}?text=${encodeURIComponent(text)}`;
+}
+
+async function showLegalConsent(botToken, env, chatId, messageId = null) {
+  const caption =
+    `<b>⚡ Добро пожаловать в WLVPN!</b>\n\n` +
+    `Перед началом работы ознакомьтесь с правовыми документами нашего сервиса:\n\n` +
+    `• <a href="${LEGAL_URLS.terms}">Пользовательское соглашение</a>\n` +
+    `• <a href="${LEGAL_URLS.privacy}">Политика конфиденциальности</a>\n\n` +
+    `Нажимая кнопку <b>«Продолжить»</b>, вы подтверждаете своё согласие с условиями использования сервиса.`;
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [
+        { text: "📜 Соглашение", url: LEGAL_URLS.terms },
+        { text: "🔒 Конфиденциальность", url: LEGAL_URLS.privacy }
+      ],
+      [{ text: "✅ Продолжить", callback_data: "accept_terms" }]
+    ]
+  };
+
+  return sendBannerScreen(
+    botToken,
+    env,
+    chatId,
+    "menu",
+    caption,
+    replyMarkup,
+    messageId
+  );
 }
 
 async function showMainMenu(botToken, env, chatId, userId, messageId = null) {
@@ -633,7 +671,11 @@ export async function handleTelegramUpdate(env, update, origin) {
     if (!userId) return;
     await syncTelegramUser(env, msg.from);
 
-    if (text === "/start" || text === "/menu") {
+    if (text === "/start") {
+      await showLegalConsent(botToken, env, chatId);
+      return;
+    }
+    if (text === "/menu") {
       await showMainMenu(botToken, env, chatId, userId);
       return;
     }
@@ -724,6 +766,11 @@ export async function handleTelegramUpdate(env, update, origin) {
     if (!chatId || !userId) return;
     await syncTelegramUser(env, cq.from);
 
+    if (data === "accept_terms") {
+      await store(env).put(`terms_accepted:${userId}`, "1");
+      await showMainMenu(botToken, env, chatId, userId, messageId);
+      return;
+    }
     if (data === "menu") {
       await showMainMenu(botToken, env, chatId, userId, messageId);
       return;
