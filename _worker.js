@@ -1,5 +1,6 @@
 import { LANDING_HTML, PANEL_HTML, subscriptionPage } from "./site.js";
 import { ADMIN_HTML, devicesSection } from "./admin.js";
+import { handleTelegramUpdate } from "./bot.js";
 
 // ============================================================
 // ЯДРО ВОРКЕРА — КОНФИГИ, СЕРВЕРЫ И МАРШРУТЫ
@@ -361,8 +362,6 @@ const LOCATIONS = [
   }
 ];
 
-// Одна локация = один сервер. Если в локации несколько узлов, внутри них
-// балансировщик по пингу (как в «Белом списке»); если узел один — обычное подключение.
 function buildLocation(loc) {
   const base = {
     "remarks": loc.remarks,
@@ -457,8 +456,6 @@ const WHITELIST_SERVER =
     ]
   };
 
-// 🔁 Авто - выбор: сначала «Белый список» (по пингу), если ни один не отвечает —
-// остальные серверы (для Wi-Fi) тоже по пингу. Цепочка балансировщиков через loopback.
 function buildAuto() {
   const wlNodes = WHITELIST_SERVER.outbounds.filter((o) => o.tag.startsWith("whitelist-"));
   const wifiNodes = [];
@@ -657,7 +654,8 @@ async function handleGet(url) {
 const ADMIN_PATH = "/admin2026";
 const DEAD_NAME = "⛔ Подписка истекла/отключена";
 const LIMIT_NAME = "📵 Лимит устройств";
-const DEFAULT_DEVICE_LIMIT = 6; // 0 у подписки = без лимита
+const BLOCKED_DEVICE_NAME = "🔒 Устройство заблокировано";
+const DEFAULT_DEVICE_LIMIT = 6;
 
 function newToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -684,7 +682,6 @@ async function listSubs(env) {
   return items.filter(Boolean).sort((a, b) => (b.created || 0) - (a.created || 0));
 }
 
-// active | disabled | expired | limit
 function subStatus(sub) {
   if (!sub.enabled) return "disabled";
   if (sub.expire && sub.expire * 1000 < Date.now()) return "expired";
@@ -696,12 +693,10 @@ function subUserinfo(sub) {
   return "upload=0; download=" + Math.round(sub.used || 0) + "; total=" + Math.round(sub.total || 0) + "; expire=" + Math.round(sub.expire || 0);
 }
 
-// Единственный нерабочий сервер для отключённых, истёкших и неизвестных подписок
 function deviceLimitOf(sub) {
   return Number.isFinite(sub.deviceLimit) ? sub.deviceLimit : DEFAULT_DEVICE_LIMIT;
 }
 
-// Устройство определяется по заголовку X-Hwid, который отправляют Happ и INCY
 function readDevice(request) {
   const h = request.headers;
   const hwid = (h.get("x-hwid") || "").trim().slice(0, 128);
@@ -773,7 +768,6 @@ async function handleAdmin(request, url, env) {
 
   if (request.method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405);
 
-  // Защита от запросов с чужих сайтов
   const origin = request.headers.get("Origin");
   if (origin && origin !== url.origin) return jsonResponse({ error: "Forbidden" }, 403);
 
@@ -807,7 +801,7 @@ async function handleAdmin(request, url, env) {
     const days = num(body.days);
     if (!days) return jsonResponse({ error: "Укажи число дней" }, 400);
     const nowSec = Math.floor(Date.now() / 1000);
-    const base = sub.expire && sub.expire > nowSec ? sub.expire : nowSec; // истёкшая считается от сегодняшнего дня
+    const base = sub.expire && sub.expire > nowSec ? sub.expire : nowSec;
     sub.expire = base + Math.round(days * 86400);
     await env.SUBS.put("sub:" + body.token, JSON.stringify(sub));
     return jsonResponse({ ok: true, expire: sub.expire });
@@ -831,12 +825,11 @@ async function handleAdmin(request, url, env) {
 }
 
 async function handleSub(request, url, env) {
-  const parts = url.pathname.split("/").filter(Boolean); // ["sub", "<token>", "device-delete"?]
+  const parts = url.pathname.split("/").filter(Boolean);
   const token = parts[1] ? decodeURIComponent(parts[1]) : "";
   const sub = token ? await getSub(env, token) : null;
   const status = sub ? subStatus(sub) : "unknown";
 
-  // Удаление устройства владельцем со страницы подписки
   if (parts[2] === "device-delete" && request.method === "POST") {
     const origin = request.headers.get("Origin");
     if (!sub || (origin && origin !== url.origin)) return jsonResponse({ error: "Forbidden" }, 403);
@@ -850,7 +843,6 @@ async function handleSub(request, url, env) {
   const isClient = ALLOWED_UA.test(request.headers.get("User-Agent") || "");
 
   if (!isClient) {
-    // Браузер: сайт (с данными подписки и устройствами, если ссылка настоящая)
     if (sub && status !== "disabled") {
       const page = subscriptionPage(subUserinfo(sub)).replace("<footer>", devicesSection(sub.devices, deviceLimitOf(sub)) + "<footer>");
       return new Response(page, { status: 200, headers: { ...HTML_HEADERS, "X-Robots-Tag": "noindex" } });
@@ -860,6 +852,10 @@ async function handleSub(request, url, env) {
 
   if (sub && status === "active") {
     const dev = readDevice(request);
+    const blockedHwids = Array.isArray(sub.blockedHwids) ? sub.blockedHwids : [];
+    if (dev && blockedHwids.includes(dev.hwid)) {
+      return clientResponse([deadServer(BLOCKED_DEVICE_NAME)], subUserinfo(sub), 1);
+    }
     if (dev) {
       const limit = deviceLimitOf(sub);
       const list = sub.devices || (sub.devices = []);
@@ -872,7 +868,6 @@ async function handleSub(request, url, env) {
           await env.SUBS.put("sub:" + token, JSON.stringify(sub));
         }
       } else if (limit && list.length >= limit) {
-        // лимит устройств достигнут — новое устройство получает один нерабочий сервер
         return clientResponse([deadServer(LIMIT_NAME)], subUserinfo(sub), 1);
       } else {
         list.push({ ...dev, first: now, last: now });
@@ -881,16 +876,24 @@ async function handleSub(request, url, env) {
     }
     return clientResponse(SERVERS, subUserinfo(sub), 6);
   }
-  // отключена, истекла, лимит исчерпан или ссылка неизвестна — один нерабочий сервер
+
   return clientResponse([deadServer()], sub ? subUserinfo(sub) : "upload=0; download=0; total=0; expire=0", 1);
 }
 
 export default {
-  async fetch(request, rawEnv) {
-    // KV можно привязать под именем SUBS или KV
+  async fetch(request, rawEnv, ctx) {
     const env = { ...(rawEnv || {}) };
     env.SUBS = env.SUBS || env.KV;
+    env.KV = env.KV || env.SUBS;
     const url = new URL(request.url);
+
+    if (request.method === "POST" && (url.pathname === "/webhook" || url.pathname === "/webhook/")) {
+      const update = await request.json().catch(() => null);
+      if (update) {
+        ctx.waitUntil(handleTelegramUpdate(env, update, url.origin));
+      }
+      return new Response("OK", { status: 200 });
+    }
 
     if (url.pathname === ADMIN_PATH || url.pathname.startsWith(ADMIN_PATH + "/")) {
       return handleAdmin(request, url, env);
