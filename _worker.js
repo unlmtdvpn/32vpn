@@ -747,6 +747,26 @@ function clientResponse(servers, userinfo, updateHours) {
 
 const HTML_HEADERS = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" };
 
+function connectAppsSection(subUrl) {
+  const encoded = encodeURIComponent(subUrl);
+  const incyUrl = `incy://add/${encoded}`;
+  const happUrl = `happ://add/${encoded}`;
+
+  return `
+<section style="max-width:560px;margin:20px auto;padding:18px;border-radius:16px;background:rgba(17,24,39,.92);border:1px solid rgba(59,130,246,.35);color:#f3f4f6;">
+  <div style="font-size:16px;font-weight:700;margin-bottom:6px;">🔥⚡ Быстрое подключение</div>
+  <div style="font-size:13px;color:#9ca3af;margin-bottom:14px;">Нажмите на ваше приложение, чтобы импортировать подписку автоматически:</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+    <a href="${incyUrl}" style="display:block;text-align:center;padding:12px 14px;border-radius:12px;background:#2563eb;color:#fff;font-weight:600;text-decoration:none;">⚡ Открыть в INCY</a>
+    <a href="${happUrl}" style="display:block;text-align:center;padding:12px 14px;border-radius:12px;background:#16a34a;color:#fff;font-weight:600;text-decoration:none;">🔥 Открыть в Happ</a>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center;">
+    <input id="wl-sub-url" type="text" readonly value="${subUrl}" style="flex:1;padding:9px 10px;border-radius:10px;border:1px solid #374151;background:#0b0f17;color:#93c5fd;font-size:12px;" />
+    <button type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('wl-sub-url').value);this.textContent='Скопировано';" style="padding:9px 12px;border-radius:10px;border:1px solid #4b5563;background:#1f2937;color:#fff;font-size:12px;cursor:pointer;">Копировать</button>
+  </div>
+</section>`;
+}
+
 async function handleAdmin(request, url, env) {
   const path = url.pathname.replace(/\/+$/, "");
 
@@ -844,7 +864,12 @@ async function handleSub(request, url, env) {
 
   if (!isClient) {
     if (sub && status !== "disabled") {
-      const page = subscriptionPage(subUserinfo(sub)).replace("<footer>", devicesSection(sub.devices, deviceLimitOf(sub)) + "<footer>");
+      const subUrl = `${url.origin}/sub/${encodeURIComponent(token)}`;
+      const extraBlocks = connectAppsSection(subUrl) + devicesSection(sub.devices, deviceLimitOf(sub));
+      const baseHtml = subscriptionPage(subUserinfo(sub));
+      const page = baseHtml.includes("<footer>")
+        ? baseHtml.replace("<footer>", extraBlocks + "<footer>")
+        : baseHtml + extraBlocks;
       return new Response(page, { status: 200, headers: { ...HTML_HEADERS, "X-Robots-Tag": "noindex" } });
     }
     return new Response(LANDING_HTML, { status: 200, headers: { ...HTML_HEADERS, "X-Robots-Tag": "noindex" } });
@@ -880,78 +905,6 @@ async function handleSub(request, url, env) {
   return clientResponse([deadServer()], sub ? subUserinfo(sub) : "upload=0; download=0; total=0; expire=0", 1);
 }
 
-function buildAppSchemeUrl(app, subUrl) {
-  const encoded = encodeURIComponent(subUrl);
-  if (app === "happ") return `happ://add/${encoded}`;
-  return `incy://add/${encoded}`;
-}
-
-async function handleConnectRedirect(url, env) {
-  const parts = url.pathname.split("/").filter(Boolean); // ["connect", "incy"|"happ", "<token>"]
-  const app = (parts[1] || "incy").toLowerCase();
-  const token = parts[2] ? decodeURIComponent(parts[2]) : "";
-
-  const sub = token ? await getSub(env, token) : null;
-  if (!sub) {
-    return new Response("Subscription not found", { status: 404 });
-  }
-
-  const subUrl = `${url.origin}/sub/${encodeURIComponent(token)}`;
-  const schemeUrl = buildAppSchemeUrl(app, subUrl);
-  const appTitle = app === "happ" ? "Happ" : "INCY";
-
-  if (url.searchParams.get("direct") === "1") {
-    return new Response(null, {
-      status: 302,
-      headers: {
-        Location: schemeUrl,
-        "Cache-Control": "no-store"
-      }
-    });
-  }
-
-  const html = `<!doctype html>
-<html lang="ru">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>WLVPN — Открытие в ${appTitle}</title>
-  <style>
-    body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0f17;color:#e6edf3;font-family:system-ui,-apple-system,sans-serif;padding:20px}
-    .card{max-width:420px;width:100%;background:#111827;border:1px solid #1f2937;border-radius:16px;padding:24px;text-align:center}
-    h1{margin:0 0 10px;font-size:20px}
-    p{margin:0 0 18px;color:#9ca3af;font-size:14px;line-height:1.45}
-    .btn{display:block;width:100%;box-sizing:border-box;padding:12px 16px;border-radius:12px;text-decoration:none;font-weight:600;margin-bottom:10px}
-    .primary{background:#2563eb;color:#fff}
-    .secondary{background:#1f2937;color:#e5e7eb}
-    code{display:block;word-break:break-all;background:#0b0f17;padding:10px;border-radius:10px;font-size:12px;color:#93c5fd;margin-top:12px}
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>🔥⚡ Открытие в ${appTitle}</h1>
-    <p>Если приложение не открылось автоматически, нажмите кнопку ниже.</p>
-    <a class="btn primary" href="${schemeUrl}">⚡ Открыть в ${appTitle}</a>
-    <a class="btn secondary" href="${subUrl}">📄 Открыть страницу подписки</a>
-    <code>${subUrl}</code>
-  </div>
-  <script>
-    setTimeout(function () {
-      window.location.href = ${JSON.stringify(schemeUrl)};
-    }, 120);
-  </script>
-</body>
-</html>`;
-
-  return new Response(html, {
-    status: 200,
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "no-store"
-    }
-  });
-}
-
 export default {
   async fetch(request, rawEnv, ctx) {
     const env = { ...(rawEnv || {}) };
@@ -965,10 +918,6 @@ export default {
         ctx.waitUntil(handleTelegramUpdate(env, update, url.origin));
       }
       return new Response("OK", { status: 200 });
-    }
-
-    if (url.pathname.startsWith("/connect/")) {
-      return handleConnectRedirect(url, env);
     }
 
     if (url.pathname === ADMIN_PATH || url.pathname.startsWith(ADMIN_PATH + "/")) {
