@@ -347,7 +347,7 @@ export const LOCATIONS = [
 function buildLocation(loc) {
   const base = {
     remarks: loc.remarks,
-    serverDescription: "wlvpn",
+    meta: { serverDescription: "wlvpn" },
     log: { loglevel: "warning" },
     dns: { servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP" },
     inbounds: [
@@ -393,7 +393,9 @@ function buildLocation(loc) {
 
 export const WHITELIST_SERVER = {
   remarks: "🇷🇺 Белый список #1",
-  serverDescription: "wlvpn",
+  meta: {
+    serverDescription: "wlvpn"
+  },
   log: {
     loglevel: "warning"
   },
@@ -802,7 +804,9 @@ export const WHITELIST_SERVER = {
 
 export const RESERVE_WHITELIST_SERVER = {
   remarks: "🇫🇮 Белый список #2",
-  serverDescription: "wlvpn",
+  meta: {
+    serverDescription: "wlvpn"
+  },
   log: {
     loglevel: "error"
   },
@@ -1259,7 +1263,9 @@ export function buildAuto() {
 
   return {
     remarks: "🔁 Авто - самый быстрый",
-    serverDescription: "wlvpn",
+    meta: {
+      serverDescription: "wlvpn"
+    },
     log: {
       loglevel: "none"
     },
