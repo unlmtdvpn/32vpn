@@ -9,8 +9,8 @@ const TARIFFS = {
 };
 
 const LEGAL_URLS = {
-  terms: "https://telegra.ph/Polzovatelskoe-soglashenie-08-01-39",
-  privacy: "https://telegra.ph/Politika-konfidencialnosti-08-01-83"
+  terms: "https://telegra.ph/Polzovatelskoe-soglashenie-12-01-44",
+  privacy: "https://telegra.ph/Politika-konfidencialnosti-12-01-75"
 };
 
 const BANNERS = {
