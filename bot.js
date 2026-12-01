@@ -28,12 +28,29 @@ function getBotToken(env) {
 }
 
 function getAdminUsername(env) {
-  return env?.CARD_ADMIN_USERNAME || "snokyu";
+  return (env?.CARD_ADMIN_USERNAME || "snokyu").replace(/^@/, "");
 }
 
 function getDeviceLimit(env) {
   const n = Number(env?.DEFAULT_DEVICE_LIMIT);
   return Number.isFinite(n) && n >= 0 ? n : DEFAULT_DEVICE_LIMIT;
+}
+
+function isBotAdmin(env, from) {
+  if (!from) return false;
+  const adminIdsRaw = String(env?.ADMIN_IDS || "");
+  const adminIds = adminIdsRaw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (adminIds.length > 0 && adminIds.includes(String(from.id))) {
+    return true;
+  }
+  const adminUser = getAdminUsername(env).toLowerCase();
+  if (from.username && from.username.toLowerCase() === adminUser) {
+    return true;
+  }
+  return false;
 }
 
 export async function tgApi(botToken, method, payload = {}) {
@@ -56,13 +73,117 @@ function randomToken(len = 24) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").slice(0, len);
 }
 
-export async function getUserSubByUserId(env, userId) {
+function normalizeUsername(raw) {
+  if (!raw) return null;
+  const cleaned = String(raw).trim().replace(/^@+/, "").toLowerCase();
+  return /^[a-z0-9_]{3,32}$/.test(cleaned) ? cleaned : null;
+}
+
+function parseTargetInput(raw) {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  if (/^-?\d{4,20}$/.test(s)) {
+    return { kind: "id", value: s, label: `ID ${s}` };
+  }
+  const uname = normalizeUsername(s);
+  if (uname) {
+    return { kind: "username", value: uname, label: `@${uname}` };
+  }
+  return null;
+}
+
+export async function syncTelegramUser(env, from) {
+  if (!from?.id) return null;
   const kv = store(env);
-  const token = await kv.get(`tg:${userId}`);
+  const uid = String(from.id);
+  const uname = normalizeUsername(from.username);
+
+  const prevProfile = (await kv.get(`tg_user:${uid}`, "json")) || {};
+  const oldUname = normalizeUsername(prevProfile.username);
+
+  if (oldUname && oldUname !== uname) {
+    const mappedId = await kv.get(`tg_username:${oldUname}`);
+    if (mappedId === uid) {
+      await kv.delete(`tg_username:${oldUname}`);
+    }
+  }
+
+  const profile = {
+    id: uid,
+    username: uname || null,
+    first_name: from.first_name || "",
+    updatedAt: Date.now()
+  };
+  await kv.put(`tg_user:${uid}`, JSON.stringify(profile));
+
+  if (uname) {
+    await kv.put(`tg_username:${uname}`, uid);
+
+    const pendingToken = await kv.get(`tg:user:${uname}`);
+    const currentIdToken = await kv.get(`tg:${uid}`);
+    if (pendingToken) {
+      if (!currentIdToken) {
+        await kv.put(`tg:${uid}`, pendingToken);
+        const sub = await kv.get(`sub:${pendingToken}`, "json");
+        if (sub) {
+          sub.tgUserId = uid;
+          sub.username = uname;
+          await kv.put(`sub:${pendingToken}`, JSON.stringify(sub));
+        }
+      }
+      await kv.delete(`tg:user:${uname}`);
+    }
+  }
+
+  return profile;
+}
+
+async function resolveStorageKey(env, targetStr) {
+  const parsed = parseTargetInput(targetStr);
+  if (!parsed) return null;
+
+  const kv = store(env);
+  if (parsed.kind === "id") {
+    const profile = await kv.get(`tg_user:${parsed.value}`, "json");
+    return {
+      key: parsed.value,
+      tgUserId: parsed.value,
+      username: profile?.username || null,
+      displayLabel: profile?.username ? `@${profile.username} (ID ${parsed.value})` : `ID ${parsed.value}`
+    };
+  }
+
+  const mappedId = await kv.get(`tg_username:${parsed.value}`);
+  if (mappedId) {
+    return {
+      key: mappedId,
+      tgUserId: mappedId,
+      username: parsed.value,
+      displayLabel: `@${parsed.value} (ID ${mappedId})`
+    };
+  }
+
+  await kv.get(`tg:user:${parsed.value}`);
+  return {
+    key: `user:${parsed.value}`,
+    tgUserId: null,
+    username: parsed.value,
+    displayLabel: `@${parsed.value}`
+  };
+}
+
+export async function getUserSubByKey(env, accountKey, meta = {}) {
+  const kv = store(env);
+  let token = await kv.get(`tg:${accountKey}`);
+  if (!token && !String(accountKey).startsWith("user:") && meta.username) {
+    token = await kv.get(`tg:user:${meta.username}`);
+  }
+
+  const fallbackName = meta.username ? `@${meta.username}` : `ID ${accountKey}`;
   if (!token) {
     return {
       token: null,
-      name: `TG #${userId}`,
+      name: fallbackName,
       enabled: false,
       total: 0,
       used: 0,
@@ -70,7 +191,8 @@ export async function getUserSubByUserId(env, userId) {
       deviceLimit: getDeviceLimit(env),
       devices: [],
       blockedHwids: [],
-      planType: null
+      planType: null,
+      username: meta.username || null
     };
   }
 
@@ -78,7 +200,7 @@ export async function getUserSubByUserId(env, userId) {
   if (!sub) {
     return {
       token: null,
-      name: `TG #${userId}`,
+      name: fallbackName,
       enabled: false,
       total: 0,
       used: 0,
@@ -86,13 +208,14 @@ export async function getUserSubByUserId(env, userId) {
       deviceLimit: getDeviceLimit(env),
       devices: [],
       blockedHwids: [],
-      planType: null
+      planType: null,
+      username: meta.username || null
     };
   }
 
   return {
     token,
-    name: sub.name || `TG #${userId}`,
+    name: sub.name || fallbackName,
     enabled: Boolean(sub.enabled),
     total: Number(sub.total || 0),
     used: Number(sub.used || 0),
@@ -101,14 +224,23 @@ export async function getUserSubByUserId(env, userId) {
     devices: Array.isArray(sub.devices) ? sub.devices : [],
     blockedHwids: Array.isArray(sub.blockedHwids) ? sub.blockedHwids : [],
     planType: sub.planType || null,
+    username: sub.username || meta.username || null,
     created: sub.created || Date.now()
   };
 }
 
-export async function saveSubRecord(env, token, userId, sub) {
+export async function getUserSubByUserId(env, userId) {
+  return getUserSubByKey(env, String(userId));
+}
+
+export async function saveSubRecord(env, token, accountKey, sub, meta = {}) {
   const kv = store(env);
+  const isUserOnly = String(accountKey).startsWith("user:");
+  const tgUserId = !isUserOnly ? String(accountKey) : (meta.tgUserId || sub.tgUserId || null);
+  const username = meta.username || sub.username || (isUserOnly ? String(accountKey).slice(5) : null);
+
   const payload = {
-    name: sub.name || `TG #${userId}`,
+    name: sub.name || (username ? `@${username}` : `ID ${accountKey}`),
     enabled: Boolean(sub.enabled),
     total: Number(sub.total || 0),
     used: Number(sub.used || 0),
@@ -117,28 +249,42 @@ export async function saveSubRecord(env, token, userId, sub) {
     devices: Array.isArray(sub.devices) ? sub.devices : [],
     blockedHwids: Array.isArray(sub.blockedHwids) ? sub.blockedHwids : [],
     planType: sub.planType || null,
-    tgUserId: String(userId),
+    tgUserId,
+    username,
     created: sub.created || Date.now()
   };
+
   await kv.put(`sub:${token}`, JSON.stringify(payload));
-  await kv.put(`tg:${userId}`, token);
+  await kv.put(`tg:${accountKey}`, token);
+  if (tgUserId) {
+    await kv.put(`tg:${tgUserId}`, token);
+  }
+  if (username && !tgUserId) {
+    await kv.put(`tg:user:${username}`, token);
+  }
   return payload;
 }
 
-export async function issueSubscription(env, userId, days, origin, planType = "paid") {
+export async function issueSubscriptionToKey(env, accountKey, days, origin, planType = "paid", meta = {}) {
   const nowSec = Math.floor(Date.now() / 1000);
-  const current = await getUserSubByUserId(env, userId);
+  const current = await getUserSubByKey(env, accountKey, meta);
   const token = current.token || randomToken(24);
   const baseTs = current.expire > nowSec ? current.expire : nowSec;
 
-  const updated = await saveSubRecord(env, token, userId, {
-    ...current,
-    enabled: true,
-    total: 0,
-    used: 0,
-    expire: baseTs + Number(days) * 86400,
-    planType
-  });
+  const updated = await saveSubRecord(
+    env,
+    token,
+    accountKey,
+    {
+      ...current,
+      enabled: true,
+      total: 0,
+      used: 0,
+      expire: baseTs + Number(days) * 86400,
+      planType
+    },
+    meta
+  );
 
   return {
     sub: { ...updated, token },
@@ -146,9 +292,20 @@ export async function issueSubscription(env, userId, days, origin, planType = "p
   };
 }
 
-function buildSubscriptionPageUrl(origin, token) {
-  if (!token) return `${origin}`;
-  return `${origin}/sub/${encodeURIComponent(token)}`;
+export async function issueSubscription(env, userId, days, origin, planType = "paid") {
+  return issueSubscriptionToKey(env, String(userId), days, origin, planType);
+}
+
+export async function issueSubscriptionByTarget(env, targetStr, days, origin, planType = "paid") {
+  const resolved = await resolveStorageKey(env, targetStr);
+  if (!resolved) {
+    return { error: "Укажите корректный @username или числовой ID." };
+  }
+  const result = await issueSubscriptionToKey(env, resolved.key, days, origin, planType, {
+    tgUserId: resolved.tgUserId,
+    username: resolved.username
+  });
+  return { ...result, target: resolved };
 }
 
 async function resolveBannerPhoto(env, kind) {
@@ -199,10 +356,9 @@ async function sendBannerScreen(botToken, env, chatId, kind, caption, replyMarku
   return sendRes;
 }
 
-function mainMenuKeyboard(trialUsed, origin, token, adminUsername) {
+function mainMenuKeyboard(trialUsed, adminUsername) {
   const rows = [
     [{ text: "⚡ Купить подписку", callback_data: "tariffs" }],
-    [{ text: "⚡ Подключиться", url: buildSubscriptionPageUrl(origin, token) }],
     [
       { text: "📄 Моя подписка", callback_data: "status" },
       { text: "📱 Устройства", callback_data: "devices" }
@@ -234,7 +390,7 @@ function buildCardPayUrl(tariff, adminUsername) {
   return `https://t.me/${adminUsername}?text=${encodeURIComponent(text)}`;
 }
 
-async function showMainMenu(botToken, env, chatId, userId, origin, messageId = null) {
+async function showMainMenu(botToken, env, chatId, userId, messageId = null) {
   const kv = store(env);
   const adminUsername = getAdminUsername(env);
   const trialUsed = Boolean(await kv.get(`trial_used:${userId}`));
@@ -254,7 +410,7 @@ async function showMainMenu(botToken, env, chatId, userId, origin, messageId = n
     chatId,
     "menu",
     caption,
-    mainMenuKeyboard(trialUsed, origin, sub.token, adminUsername),
+    mainMenuKeyboard(trialUsed, adminUsername),
     messageId
   );
 }
@@ -299,8 +455,7 @@ async function showStatus(botToken, env, chatId, userId, origin, messageId = nul
 
   const markup = {
     inline_keyboard: [
-      [{ text: "⚡ Подключиться", url: buildSubscriptionPageUrl(origin, sub.token) }],
-      [{ text: "💎 Продлить / купить", callback_data: "tariffs" }],
+      [{ text: "⚡ Купить подписку", callback_data: "tariffs" }],
       [{ text: "📱 Устройства", callback_data: "devices" }],
       [{ text: `💬 Поддержка (@${adminUsername})`, url: `https://t.me/${adminUsername}` }],
       [{ text: "⬅️ Главное меню", callback_data: "menu" }]
@@ -371,7 +526,7 @@ async function activateTrial(botToken, env, chatId, userId, origin) {
       chat_id: chatId,
       text: "Пробный период на 7 дней уже был использован для этого аккаунта.",
       reply_markup: {
-        inline_keyboard: [[{ text: "💎 Выбрать тариф", callback_data: "tariffs" }]]
+        inline_keyboard: [[{ text: "⚡ Купить подписку", callback_data: "tariffs" }]]
       }
     });
     return;
@@ -390,7 +545,7 @@ async function activateTrial(botToken, env, chatId, userId, origin) {
       `• Ссылка подписки:\n<code>${subUrl}</code>`,
     reply_markup: {
       inline_keyboard: [
-        [{ text: "⚡ Подключиться", url: buildSubscriptionPageUrl(origin, sub.token) }],
+        [{ text: "⚡ Купить подписку", callback_data: "tariffs" }],
         [{ text: "📄 Моя подписка", callback_data: "status" }],
         [{ text: `💬 Поддержка (@${adminUsername})`, url: `https://t.me/${adminUsername}` }],
         [{ text: "⬅️ Главное меню", callback_data: "menu" }]
@@ -432,9 +587,10 @@ export async function handleTelegramUpdate(env, update, origin) {
     const text = (msg.text || "").trim();
 
     if (!userId) return;
+    await syncTelegramUser(env, msg.from);
 
     if (text === "/start" || text === "/menu") {
-      await showMainMenu(botToken, env, chatId, userId, origin);
+      await showMainMenu(botToken, env, chatId, userId);
       return;
     }
     if (text === "/status") {
@@ -449,6 +605,68 @@ export async function handleTelegramUpdate(env, update, origin) {
       await showTariffs(botToken, env, chatId);
       return;
     }
+
+    if (isBotAdmin(env, msg.from)) {
+      if (text.startsWith("/addsub")) {
+        const parts = text.split(/\s+/);
+        const targetRaw = parts[1];
+        const days = Number(parts[2] || 30);
+        if (!targetRaw || !Number.isFinite(days) || days <= 0) {
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: "Формат: <code>/addsub @username 30</code> или <code>/addsub 123456789 30</code>"
+          });
+          return;
+        }
+        const res = await issueSubscriptionByTarget(env, targetRaw, days, origin, "paid");
+        if (res.error) {
+          await tgApi(botToken, "sendMessage", { chat_id: chatId, text: res.error });
+          return;
+        }
+        await tgApi(botToken, "sendMessage", {
+          chat_id: chatId,
+          parse_mode: "HTML",
+          text:
+            `<b>⚡ Подписка выдана / продлена</b>\n\n` +
+            `• Получатель: <b>${res.target.displayLabel}</b>\n` +
+            `• Действует до: <b>${formatDateRu(res.sub.expire)}</b>\n` +
+            `• Ссылка: <code>${res.subUrl}</code>`
+        });
+        return;
+      }
+
+      if (text.startsWith("/subinfo")) {
+        const parts = text.split(/\s+/);
+        const targetRaw = parts[1];
+        const resolved = targetRaw ? await resolveStorageKey(env, targetRaw) : null;
+        if (!resolved) {
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: "Формат: <code>/subinfo @username</code> или <code>/subinfo 123456789</code>"
+          });
+          return;
+        }
+        const sub = await getUserSubByKey(env, resolved.key, {
+          tgUserId: resolved.tgUserId,
+          username: resolved.username
+        });
+        const nowSec = Math.floor(Date.now() / 1000);
+        const active = sub.enabled && sub.expire > nowSec;
+        await tgApi(botToken, "sendMessage", {
+          chat_id: chatId,
+          parse_mode: "HTML",
+          text:
+            `<b>Информация о подписке</b>\n\n` +
+            `• Пользователь: <b>${resolved.displayLabel}</b>\n` +
+            `• Статус: <b>${active ? "активна" : "не активна"}</b>\n` +
+            `• Действует до: <b>${sub.expire ? formatDateRu(sub.expire) : "—"}</b>\n` +
+            `• Ссылка: <code>${sub.token ? `${origin}/sub/${sub.token}` : "нет"}</code>`
+        });
+        return;
+      }
+    }
   }
 
   if (update.callback_query) {
@@ -460,9 +678,10 @@ export async function handleTelegramUpdate(env, update, origin) {
 
     await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
     if (!chatId || !userId) return;
+    await syncTelegramUser(env, cq.from);
 
     if (data === "menu") {
-      await showMainMenu(botToken, env, chatId, userId, origin, messageId);
+      await showMainMenu(botToken, env, chatId, userId, messageId);
       return;
     }
     if (data === "tariffs") {
