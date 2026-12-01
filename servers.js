@@ -857,39 +857,432 @@ export const RESERVE_WHITELIST_SERVER = {
 
 export function buildAuto() {
   const wlNodes = WHITELIST_SERVER.outbounds.filter((o) => o.tag.startsWith("whitelist-"));
+  const resNode = RESERVE_WHITELIST_SERVER.outbounds.find((o) => o.tag === "wl-res-1");
   const wifiNodes = [];
   LOCATIONS.forEach((l) => l.nodes.forEach((n, i) => wifiNodes.push({ ...n, tag: l.prefix + "-" + (i + 1) })));
   const wifiSelectors = LOCATIONS.map((l) => l.prefix + "-");
 
-  return {
-    remarks: "🇪🇺 🔁 Авто - выбор",
-    log: { loglevel: "warning" },
-    dns: { servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP" },
-    inbounds: [
-      { tag: "socks-in", port: 10808, listen: "127.0.0.1", protocol: "socks", settings: { auth: "noauth", udp: true }, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] } },
-      { tag: "http-in", port: 10809, listen: "127.0.0.1", protocol: "http", settings: {}, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] } },
-      { tag: "in-wifi", port: 10829, listen: "127.0.0.1", protocol: "dokodemo-door", settings: { followRedirect: true, network: "tcp,udp" }, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"], routeOnly: true } }
-    ],
-    observatory: { subjectSelector: ["whitelist-", ...wifiSelectors], probeURL: "https://www.gstatic.com/generate_204", probeInterval: "1m", enableConcurrency: true },
-    routing: {
-      domainStrategy: "AsIs",
-      balancers: [
-        { tag: "balancer-wl", selector: ["whitelist-"], strategy: { type: "leastPing" }, fallbackTag: "to-wifi" },
-        { tag: "balancer-wifi", selector: wifiSelectors, strategy: { type: "leastPing" }, fallbackTag: wifiNodes[0].tag }
-      ],
-      rules: [
-        { type: "field", inboundTag: ["in-wifi"], balancerTag: "balancer-wifi" },
-        { type: "field", ip: ["geoip:private"], outboundTag: "direct" },
-        { type: "field", network: "tcp,udp", balancerTag: "balancer-wl" }
+  const t1lte1 = {
+    tag: "t1lte",
+    protocol: "vless",
+    settings: {
+      vnext: [
+        {
+          address: "sub-edge-05-1g.whitenw.net",
+          port: 20001,
+          users: [
+            {
+              encryption: "none",
+              flow: "",
+              id: "6c2f9546-1508-4d08-aa1d-c8871265899f"
+            }
+          ]
+        }
       ]
     },
+    streamSettings: {
+      network: "xhttp",
+      security: "reality",
+      realitySettings: {
+        fingerprint: "chrome",
+        publicKey: "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10",
+        serverName: "ligastavok.ru",
+        shortId: "f28145401b4f633a",
+        spiderX: "/"
+      },
+      sockopt: {
+        domainStrategy: "UseIP"
+      },
+      xhttpSettings: {
+        host: "",
+        mode: "auto",
+        path: "/"
+      }
+    }
+  };
+
+  const t1lte2 = {
+    tag: "t1lte-2",
+    protocol: "vless",
+    settings: {
+      vnext: [
+        {
+          address: "sub-edge-08-1g.xrent.cloud",
+          port: 10488,
+          users: [
+            {
+              encryption: "none",
+              flow: "",
+              id: "6c2f9546-1508-4d08-aa1d-c8871265899f"
+            }
+          ]
+        }
+      ]
+    },
+    streamSettings: {
+      network: "xhttp",
+      security: "reality",
+      realitySettings: {
+        fingerprint: "chrome",
+        publicKey: "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10",
+        serverName: "ligastavok.ru",
+        shortId: "f28145401b4f633a",
+        spiderX: "/"
+      },
+      sockopt: {
+        domainStrategy: "UseIP"
+      },
+      xhttpSettings: {
+        host: "",
+        mode: "auto",
+        path: "/"
+      }
+    }
+  };
+
+  const t1lte3 = {
+    tag: "t1lte-3",
+    protocol: "vless",
+    settings: {
+      vnext: [
+        {
+          address: "sub-edge-08-1g.xrent.cloud",
+          port: 10488,
+          users: [
+            {
+              encryption: "none",
+              flow: "",
+              id: "6c2f9546-1508-4d08-aa1d-c8871265899f"
+            }
+          ]
+        }
+      ]
+    },
+    streamSettings: {
+      finalmask: {
+        tcp: [
+          {
+            settings: {
+              delay: "0",
+              length: "10-20",
+              packets: "tlshello"
+            },
+            type: "fragment"
+          }
+        ]
+      },
+      network: "xhttp",
+      security: "reality",
+      realitySettings: {
+        fingerprint: "firefox",
+        publicKey: "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs",
+        serverName: "ads.x5.ru",
+        shortId: "ab465f2860d26fa9",
+        spiderX: "/"
+      },
+      sockopt: {
+        domainStrategy: "UseIP"
+      },
+      xhttpSettings: {
+        host: "",
+        mode: "auto",
+        path: "/"
+      }
+    }
+  };
+
+  const t1lte4 = {
+    tag: "t1lte-4",
+    protocol: "vless",
+    settings: {
+      vnext: [
+        {
+          address: "sub-edge-05-1g.whitenw.net",
+          port: 20001,
+          users: [
+            {
+              encryption: "none",
+              flow: "",
+              id: "6c2f9546-1508-4d08-aa1d-c8871265899f"
+            }
+          ]
+        }
+      ]
+    },
+    streamSettings: {
+      finalmask: {
+        tcp: [
+          {
+            settings: {
+              delay: "0",
+              length: "10-20",
+              packets: "tlshello"
+            },
+            type: "fragment"
+          }
+        ]
+      },
+      network: "xhttp",
+      security: "reality",
+      realitySettings: {
+        fingerprint: "firefox",
+        publicKey: "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs",
+        serverName: "ads.x5.ru",
+        shortId: "ab465f2860d26fa9",
+        spiderX: "/"
+      },
+      sockopt: {
+        domainStrategy: "UseIP"
+      },
+      xhttpSettings: {
+        host: "",
+        mode: "auto",
+        path: "/"
+      }
+    }
+  };
+
+  const t5res = {
+    tag: "t5res",
+    protocol: "vless",
+    settings: {
+      vnext: [
+        {
+          address: "46.8.21.89",
+          port: 12443,
+          users: [
+            {
+              encryption: "none",
+              flow: "",
+              id: "6c2f9546-1508-4d08-aa1d-c8871265899f"
+            }
+          ]
+        }
+      ]
+    },
+    streamSettings: {
+      network: "xhttp",
+      security: "reality",
+      realitySettings: {
+        fingerprint: "chrome",
+        publicKey: "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10",
+        serverName: "ligastavok.ru",
+        shortId: "f28145401b4f633a",
+        spiderX: "/"
+      },
+      xhttpSettings: {
+        host: "",
+        mode: "auto",
+        path: "/"
+      }
+    }
+  };
+
+  const pingbr = {
+    ...t5res,
+    tag: "pingbr"
+  };
+
+  const priorityOutbounds = [
+    ...wlNodes,
+    ...(resNode ? [resNode] : [])
+  ];
+
+  const secondaryOutbounds = [
+    t1lte1,
+    t1lte2,
+    t1lte3,
+    t1lte4,
+    t5res,
+    pingbr,
+    ...wifiNodes
+  ];
+
+  return {
+    remarks: "🔁 Авто - самый быстрый",
+    log: {
+      loglevel: "none"
+    },
+    burstObservatory: {
+      pingConfig: {
+        connectivity: "",
+        destination: "https://www.gstatic.com/generate_204",
+        interval: "5m",
+        sampling: 1,
+        timeout: "5s"
+      },
+      subjectSelector: [
+        "whitelist-",
+        "wl-res-1",
+        "t1lte",
+        "t5res",
+        ...wifiSelectors
+      ]
+    },
+    dns: {
+      hosts: {
+        "ads.x5.ru": "91.206.100.25",
+        "ligastavok.ru": "178.248.232.191",
+        "sub-edge-05-1g.whitenw.net": "185.86.145.223",
+        "sub-edge-08-1g.xrent.cloud": "87.242.94.254"
+      },
+      queryStrategy: "UseIP",
+      servers: [
+        "1.1.1.1",
+        "1.0.0.1"
+      ]
+    },
+    inbounds: [
+      {
+        listen: "127.0.0.1",
+        port: 10808,
+        protocol: "socks",
+        settings: {
+          auth: "noauth",
+          udp: true
+        },
+        sniffing: {
+          destOverride: [
+            "http",
+            "tls",
+            "quic"
+          ],
+          enabled: true,
+          routeOnly: false
+        },
+        tag: "socks"
+      },
+      {
+        listen: "127.0.0.1",
+        port: 10809,
+        protocol: "http",
+        settings: {
+          allowTransparent: false
+        },
+        sniffing: {
+          destOverride: [
+            "http",
+            "tls",
+            "quic"
+          ],
+          enabled: true,
+          routeOnly: false
+        },
+        tag: "http"
+      },
+      {
+        listen: "127.0.0.1",
+        port: 10829,
+        protocol: "dokodemo-door",
+        settings: {
+          followRedirect: true,
+          network: "tcp,udp"
+        },
+        sniffing: {
+          destOverride: [
+            "http",
+            "tls",
+            "quic"
+          ],
+          enabled: true,
+          routeOnly: true
+        },
+        tag: "in-t5res"
+      }
+    ],
     outbounds: [
-      ...wlNodes,
-      ...wifiNodes,
-      { tag: "to-wifi", protocol: "loopback", settings: { inboundTag: "in-wifi" } },
-      { tag: "direct", protocol: "freedom", settings: {} },
-      { tag: "block", protocol: "blackhole", settings: {} }
-    ]
+      ...secondaryOutbounds,
+      ...priorityOutbounds,
+      {
+        tag: "direct",
+        protocol: "freedom",
+        streamSettings: {
+          sockopt: {
+            domainStrategy: "ForceIPv4",
+            happyEyeballs: {
+              tryDelayMs: 250
+            }
+          }
+        }
+      },
+      {
+        tag: "block",
+        protocol: "blackhole"
+      },
+      {
+        tag: "to-t5res",
+        protocol: "loopback",
+        settings: {
+          inboundTag: "in-t5res"
+        }
+      }
+    ],
+    routing: {
+      balancers: [
+        {
+          fallbackTag: "b-fallback",
+          selector: [
+            "whitelist-",
+            "wl-res-1"
+          ],
+          strategy: {
+            type: "leastPing"
+          },
+          tag: "b-wl"
+        },
+        {
+          fallbackTag: "pingbr",
+          selector: [
+            "t1lte",
+            "t5res",
+            ...wifiSelectors
+          ],
+          strategy: {
+            settings: {
+              baselines: [
+                "400ms",
+                "1s"
+              ],
+              expected: 3,
+              maxRTT: "2s",
+              tolerance: 0.3
+            },
+            type: "leastLoad"
+          },
+          tag: "b-fallback"
+        }
+      ],
+      domainMatcher: "hybrid",
+      domainStrategy: "IPIfNonMatch",
+      rules: [
+        {
+          balancerTag: "b-fallback",
+          inboundTag: [
+            "in-t5res"
+          ],
+          type: "field"
+        },
+        {
+          network: "udp",
+          outboundTag: "block",
+          port: "443",
+          type: "field"
+        },
+        {
+          domain: [
+            "geosite:private",
+            "geosite:category-ru"
+          ],
+          outboundTag: "direct",
+          type: "field"
+        },
+        {
+          balancerTag: "b-wl",
+          network: "tcp,udp",
+          type: "field"
+        }
+      ]
+    }
   };
 }
 
