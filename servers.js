@@ -631,7 +631,7 @@ export function buildAuto() {
   const wifiSelectors = LOCATIONS.map((l) => l.prefix + "-");
 
   return {
-    remarks: "🔁 Авто - выбор",
+    remarks: "🇪🇺 🔁 Авто - выбор",
     log: { loglevel: "warning" },
     dns: { servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP" },
     inbounds: [
