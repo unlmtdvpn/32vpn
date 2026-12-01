@@ -1,4 +1,4 @@
-const DEFAULT_DEVICE_LIMIT = 3;
+const DEFAULT_DEVICE_LIMIT = 6;
 const TRIAL_DAYS = 7;
 
 const TARIFFS = {
@@ -19,6 +19,10 @@ const BANNERS = {
   }
 };
 
+function store(env) {
+  return env?.SUBS || env?.KV;
+}
+
 function getBotToken(env) {
   return env?.BOT_TOKEN || "9015410034:AAFrVSNV2Mi_RDhEq-FXDRPFk0g7dLjDuUE";
 }
@@ -29,7 +33,7 @@ function getAdminUsername(env) {
 
 function getDeviceLimit(env) {
   const n = Number(env?.DEFAULT_DEVICE_LIMIT);
-  return Number.isFinite(n) && n > 0 ? n : DEFAULT_DEVICE_LIMIT;
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_DEVICE_LIMIT;
 }
 
 export async function tgApi(botToken, method, payload = {}) {
@@ -48,70 +52,104 @@ function formatDateRu(tsSec) {
 }
 
 function randomToken(len = 24) {
-  const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-  const bytes = new Uint8Array(len);
-  crypto.getRandomValues(bytes);
-  let out = "";
-  for (let i = 0; i < len; i++) {
-    out += chars[bytes[i] % chars.length];
-  }
-  return out;
+  const bytes = crypto.getRandomValues(new Uint8Array(len));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").slice(0, len);
 }
 
-export async function getUserSub(env, userId) {
-  const raw = await env.KV.get(`sub:${userId}`);
-  if (!raw) {
+export async function getUserSubByUserId(env, userId) {
+  const kv = store(env);
+  const token = await kv.get(`tg:${userId}`);
+  if (!token) {
     return {
-      userId: String(userId),
       token: null,
+      name: `TG #${userId}`,
+      enabled: false,
+      total: 0,
+      used: 0,
       expire: 0,
       deviceLimit: getDeviceLimit(env),
-      planType: null,
       devices: [],
-      blockedDevices: []
+      blockedHwids: [],
+      planType: null
     };
   }
-  const parsed = JSON.parse(raw);
+
+  const sub = await kv.get(`sub:${token}`, "json");
+  if (!sub) {
+    return {
+      token: null,
+      name: `TG #${userId}`,
+      enabled: false,
+      total: 0,
+      used: 0,
+      expire: 0,
+      deviceLimit: getDeviceLimit(env),
+      devices: [],
+      blockedHwids: [],
+      planType: null
+    };
+  }
+
   return {
-    userId: String(userId),
-    token: parsed.token || null,
-    expire: Number(parsed.expire || 0),
-    deviceLimit: Number(parsed.deviceLimit || getDeviceLimit(env)),
-    planType: parsed.planType || null,
-    devices: Array.isArray(parsed.devices) ? parsed.devices : [],
-    blockedDevices: Array.isArray(parsed.blockedDevices) ? parsed.blockedDevices : []
+    token,
+    name: sub.name || `TG #${userId}`,
+    enabled: Boolean(sub.enabled),
+    total: Number(sub.total || 0),
+    used: Number(sub.used || 0),
+    expire: Number(sub.expire || 0),
+    deviceLimit: Number.isFinite(Number(sub.deviceLimit)) ? Number(sub.deviceLimit) : getDeviceLimit(env),
+    devices: Array.isArray(sub.devices) ? sub.devices : [],
+    blockedHwids: Array.isArray(sub.blockedHwids) ? sub.blockedHwids : [],
+    planType: sub.planType || null,
+    created: sub.created || Date.now()
   };
 }
 
-export async function saveUserSub(env, sub) {
-  await env.KV.put(`sub:${sub.userId}`, JSON.stringify(sub));
-  if (sub.token) {
-    await env.KV.put(`token:${sub.token}`, String(sub.userId));
-  }
+export async function saveSubRecord(env, token, userId, sub) {
+  const kv = store(env);
+  const payload = {
+    name: sub.name || `TG #${userId}`,
+    enabled: Boolean(sub.enabled),
+    total: Number(sub.total || 0),
+    used: Number(sub.used || 0),
+    expire: Number(sub.expire || 0),
+    deviceLimit: Number.isFinite(Number(sub.deviceLimit)) ? Number(sub.deviceLimit) : getDeviceLimit(env),
+    devices: Array.isArray(sub.devices) ? sub.devices : [],
+    blockedHwids: Array.isArray(sub.blockedHwids) ? sub.blockedHwids : [],
+    planType: sub.planType || null,
+    tgUserId: String(userId),
+    created: sub.created || Date.now()
+  };
+  await kv.put(`sub:${token}`, JSON.stringify(payload));
+  await kv.put(`tg:${userId}`, token);
+  return payload;
 }
 
 export async function issueSubscription(env, userId, days, origin, planType = "paid") {
   const nowSec = Math.floor(Date.now() / 1000);
-  const sub = await getUserSub(env, userId);
-  const baseTs = sub.expire > nowSec ? sub.expire : nowSec;
-  sub.expire = baseTs + Number(days) * 86400;
-  sub.planType = planType;
-  sub.deviceLimit = sub.deviceLimit || getDeviceLimit(env);
-  if (!sub.token) {
-    sub.token = randomToken(24);
-  }
-  await saveUserSub(env, sub);
+  const current = await getUserSubByUserId(env, userId);
+  const token = current.token || randomToken(24);
+  const baseTs = current.expire > nowSec ? current.expire : nowSec;
+
+  const updated = await saveSubRecord(env, token, userId, {
+    ...current,
+    enabled: true,
+    total: 0,
+    used: 0,
+    expire: baseTs + Number(days) * 86400,
+    planType
+  });
+
   return {
-    sub,
-    subUrl: `${origin}/sub/${sub.token}`
+    sub: { ...updated, token },
+    subUrl: `${origin}/sub/${token}`
   };
 }
 
 async function resolveBannerPhoto(env, kind) {
   const cfg = BANNERS[kind] || BANNERS.menu;
-  const cached = await env.KV.get(cfg.kvKey);
-  if (cached) return cached;
-  return cfg.url;
+  const cached = await store(env).get(cfg.kvKey);
+  return cached || cfg.url;
 }
 
 async function cacheBannerFileId(env, kind, tgResponse) {
@@ -120,7 +158,7 @@ async function cacheBannerFileId(env, kind, tgResponse) {
   if (!Array.isArray(photos) || photos.length === 0) return;
   const bestPhoto = photos[photos.length - 1];
   if (bestPhoto?.file_id) {
-    await env.KV.put(cfg.kvKey, bestPhoto.file_id);
+    await store(env).put(cfg.kvKey, bestPhoto.file_id);
   }
 }
 
@@ -190,10 +228,11 @@ function buildCardPayUrl(tariff, adminUsername) {
 }
 
 async function showMainMenu(botToken, env, chatId, userId, messageId = null) {
-  const trialUsed = Boolean(await env.KV.get(`trial_used:${userId}`));
-  const sub = await getUserSub(env, userId);
+  const kv = store(env);
+  const trialUsed = Boolean(await kv.get(`trial_used:${userId}`));
+  const sub = await getUserSubByUserId(env, userId);
   const nowSec = Math.floor(Date.now() / 1000);
-  const active = sub.expire > nowSec;
+  const active = sub.enabled && sub.expire > nowSec;
 
   const caption =
     `<b>WLVPN</b> — быстрый доступ к сети\n\n` +
@@ -234,10 +273,11 @@ async function showTariffs(botToken, env, chatId, messageId = null) {
 }
 
 async function showStatus(botToken, env, chatId, userId, origin, messageId = null) {
-  const trialUsed = Boolean(await env.KV.get(`trial_used:${userId}`));
-  const sub = await getUserSub(env, userId);
+  const kv = store(env);
+  const trialUsed = Boolean(await kv.get(`trial_used:${userId}`));
+  const sub = await getUserSubByUserId(env, userId);
   const nowSec = Math.floor(Date.now() / 1000);
-  const active = sub.expire > nowSec;
+  const active = sub.enabled && sub.expire > nowSec;
   const subUrl = sub.token ? `${origin}/sub/${sub.token}` : "ещё не выдана";
 
   const text =
@@ -245,7 +285,7 @@ async function showStatus(botToken, env, chatId, userId, origin, messageId = nul
     `• Статус: <b>${active ? "активна" : "не активна"}</b>\n` +
     `• Действует до: <b>${active ? formatDateRu(sub.expire) : "—"}</b>\n` +
     `• Пробный период (7 дней): <b>${trialUsed ? "использован" : "доступен"}</b>\n` +
-    `• Устройства: <b>${sub.devices.length} / ${sub.deviceLimit}</b> (заблокировано: <b>${sub.blockedDevices.length}</b>)\n` +
+    `• Устройства: <b>${sub.devices.length} / ${sub.deviceLimit}</b> (заблокировано: <b>${sub.blockedHwids.length}</b>)\n` +
     `• Ссылка подписки: <code>${subUrl}</code>`;
 
   const markup = {
@@ -276,17 +316,18 @@ async function showStatus(botToken, env, chatId, userId, origin, messageId = nul
 }
 
 async function showDevices(botToken, env, chatId, userId) {
-  const sub = await getUserSub(env, userId);
-  const allHwids = Array.from(new Set([...sub.devices, ...sub.blockedDevices]));
+  const sub = await getUserSubByUserId(env, userId);
+  const activeHwids = sub.devices.map((d) => (typeof d === "string" ? d : d.hwid)).filter(Boolean);
+  const allHwids = Array.from(new Set([...activeHwids, ...sub.blockedHwids]));
 
-  let body = `<b>Устройства (${sub.devices.length} / ${sub.deviceLimit})</b>\n\n`;
+  let body = `<b>Устройства (${activeHwids.length} / ${sub.deviceLimit})</b>\n\n`;
   const rows = [];
 
   if (allHwids.length === 0) {
-    body += `Подключённых устройств пока нет. Они появятся при обращении клиента по ссылке подписки.`;
+    body += `Подключённых устройств пока нет. Они появятся после первого обращения клиента по ссылке подписки.`;
   } else {
     allHwids.forEach((hwid, idx) => {
-      const isBlocked = sub.blockedDevices.includes(hwid);
+      const isBlocked = sub.blockedHwids.includes(hwid);
       body += `${idx + 1}. <code>${hwid}</code> — <b>${isBlocked ? "🔒 заблокировано" : "✅ активно"}</b>\n`;
       rows.push([
         {
@@ -308,8 +349,9 @@ async function showDevices(botToken, env, chatId, userId) {
 }
 
 async function activateTrial(botToken, env, chatId, userId, origin) {
+  const kv = store(env);
   const trialKey = `trial_used:${userId}`;
-  const alreadyUsed = await env.KV.get(trialKey);
+  const alreadyUsed = await kv.get(trialKey);
   if (alreadyUsed) {
     await tgApi(botToken, "sendMessage", {
       chat_id: chatId,
@@ -321,7 +363,7 @@ async function activateTrial(botToken, env, chatId, userId, origin) {
     return;
   }
 
-  await env.KV.put(trialKey, "1");
+  await kv.put(trialKey, "1");
   const { sub, subUrl } = await issueSubscription(env, userId, TRIAL_DAYS, origin, "trial");
 
   await tgApi(botToken, "sendMessage", {
@@ -436,19 +478,20 @@ export async function handleTelegramUpdate(env, update, origin) {
     if (data.startsWith("block:") || data.startsWith("unblock:")) {
       const isBlock = data.startsWith("block:");
       const hwid = decodeURIComponent(data.slice(isBlock ? 6 : 8));
-      const sub = await getUserSub(env, userId);
-
-      if (isBlock) {
-        if (!sub.blockedDevices.includes(hwid)) sub.blockedDevices.push(hwid);
-        sub.devices = sub.devices.filter((d) => d !== hwid);
-      } else {
-        sub.blockedDevices = sub.blockedDevices.filter((d) => d !== hwid);
-        if (!sub.devices.includes(hwid) && sub.devices.length < sub.deviceLimit) {
-          sub.devices.push(hwid);
+      const sub = await getUserSubByUserId(env, userId);
+      if (sub.token) {
+        if (isBlock) {
+          if (!sub.blockedHwids.includes(hwid)) sub.blockedHwids.push(hwid);
+          sub.devices = sub.devices.filter((d) => (typeof d === "string" ? d : d.hwid) !== hwid);
+        } else {
+          sub.blockedHwids = sub.blockedHwids.filter((d) => d !== hwid);
+          const exists = sub.devices.some((d) => (typeof d === "string" ? d : d.hwid) === hwid);
+          if (!exists && (!sub.deviceLimit || sub.devices.length < sub.deviceLimit)) {
+            sub.devices.push({ hwid, app: "Bot", os: "", model: "", osVer: "", ua: "", first: Date.now(), last: Date.now() });
+          }
         }
+        await saveSubRecord(env, sub.token, userId, sub);
       }
-
-      await saveUserSub(env, sub);
       await showDevices(botToken, env, chatId, userId);
       return;
     }
