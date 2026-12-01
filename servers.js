@@ -391,7 +391,7 @@ function buildLocation(loc) {
 }
 
 export const WHITELIST_SERVER = {
-  remarks: "🇵🇱 Белый список",
+  remarks: "🇷🇺⚡ Белый список #1",
   log: { loglevel: "warning" },
   inbounds: [
     { tag: "socks-in", port: 10808, listen: "127.0.0.1", protocol: "socks", settings: { auth: "noauth", udp: true }, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] } },
@@ -669,7 +669,7 @@ export const WHITELIST_SERVER = {
 };
 
 export const RESERVE_WHITELIST_SERVER = {
-  remarks: "🇵🇱 Белый список | Резерв",
+  remarks: "🇫🇮 Белый список #2",
   log: {
     loglevel: "error"
   },
