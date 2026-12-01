@@ -308,6 +308,45 @@ export async function issueSubscriptionByTarget(env, targetStr, days, origin, pl
   return { ...result, target: resolved };
 }
 
+function lastWindowKey(chatId) {
+  return `bot_last_msg:${chatId}`;
+}
+
+async function cleanupDuplicateWindows(botToken, env, chatId, keepMessageId = null, extraMessageIds = []) {
+  const kv = store(env);
+  const prevRaw = await kv.get(lastWindowKey(chatId));
+  const prevId = prevRaw ? Number(prevRaw) : null;
+
+  const idsToDelete = new Set(
+    [prevId, ...extraMessageIds]
+      .map((id) => Number(id))
+      .filter((id) => Number.isFinite(id) && id > 0 && id !== Number(keepMessageId))
+  );
+
+  for (const msgId of idsToDelete) {
+    await tgApi(botToken, "deleteMessage", { chat_id: chatId, message_id: msgId }).catch(() => {});
+  }
+}
+
+async function rememberWindowMessage(env, chatId, tgResponse, fallbackMessageId = null) {
+  const sentId = Number(tgResponse?.result?.message_id || fallbackMessageId || 0);
+  if (sentId > 0) {
+    await store(env).put(lastWindowKey(chatId), String(sentId));
+  }
+}
+
+async function sendSingleMessage(botToken, env, chatId, payload, triggerMessageId = null) {
+  const res = await tgApi(botToken, "sendMessage", {
+    chat_id: chatId,
+    ...payload
+  });
+  if (res?.ok) {
+    await cleanupDuplicateWindows(botToken, env, chatId, res.result?.message_id, [triggerMessageId]);
+    await rememberWindowMessage(env, chatId, res);
+  }
+  return res;
+}
+
 async function resolveBannerPhoto(env, kind) {
   const cfg = BANNERS[kind] || BANNERS.menu;
   const cached = await store(env).get(cfg.kvKey);
@@ -341,6 +380,8 @@ async function sendBannerScreen(botToken, env, chatId, kind, caption, replyMarku
     });
     if (editRes?.ok) {
       await cacheBannerFileId(env, kind, editRes);
+      await cleanupDuplicateWindows(botToken, env, chatId, messageId);
+      await rememberWindowMessage(env, chatId, editRes, messageId);
       return editRes;
     }
   }
@@ -352,7 +393,11 @@ async function sendBannerScreen(botToken, env, chatId, kind, caption, replyMarku
     parse_mode: "HTML",
     reply_markup: replyMarkup
   });
-  await cacheBannerFileId(env, kind, sendRes);
+  if (sendRes?.ok) {
+    await cacheBannerFileId(env, kind, sendRes);
+    await cleanupDuplicateWindows(botToken, env, chatId, sendRes.result?.message_id, [messageId]);
+    await rememberWindowMessage(env, chatId, sendRes);
+  }
   return sendRes;
 }
 
@@ -470,18 +515,21 @@ async function showStatus(botToken, env, chatId, userId, origin, messageId = nul
       parse_mode: "HTML",
       reply_markup: markup
     });
-    if (edited?.ok) return edited;
+    if (edited?.ok) {
+      await cleanupDuplicateWindows(botToken, env, chatId, messageId);
+      await rememberWindowMessage(env, chatId, edited, messageId);
+      return edited;
+    }
   }
 
-  return tgApi(botToken, "sendMessage", {
-    chat_id: chatId,
+  return sendSingleMessage(botToken, env, chatId, {
     text,
     parse_mode: "HTML",
     reply_markup: markup
-  });
+  }, messageId);
 }
 
-async function showDevices(botToken, env, chatId, userId) {
+async function showDevices(botToken, env, chatId, userId, messageId = null) {
   const adminUsername = getAdminUsername(env);
   const sub = await getUserSubByUserId(env, userId);
   const activeHwids = sub.devices.map((d) => (typeof d === "string" ? d : d.hwid)).filter(Boolean);
@@ -508,35 +556,32 @@ async function showDevices(botToken, env, chatId, userId) {
   rows.push([{ text: `💬 Поддержка (@${adminUsername})`, url: `https://t.me/${adminUsername}` }]);
   rows.push([{ text: "⬅️ Главное меню", callback_data: "menu" }]);
 
-  return tgApi(botToken, "sendMessage", {
-    chat_id: chatId,
+  return sendSingleMessage(botToken, env, chatId, {
     text: body,
     parse_mode: "HTML",
     reply_markup: { inline_keyboard: rows }
-  });
+  }, messageId);
 }
 
-async function activateTrial(botToken, env, chatId, userId, origin) {
+async function activateTrial(botToken, env, chatId, userId, origin, messageId = null) {
   const kv = store(env);
   const adminUsername = getAdminUsername(env);
   const trialKey = `trial_used:${userId}`;
   const alreadyUsed = await kv.get(trialKey);
   if (alreadyUsed) {
-    await tgApi(botToken, "sendMessage", {
-      chat_id: chatId,
+    await sendSingleMessage(botToken, env, chatId, {
       text: "Пробный период на 7 дней уже был использован для этого аккаунта.",
       reply_markup: {
         inline_keyboard: [[{ text: "⚡ Купить подписку", callback_data: "tariffs" }]]
       }
-    });
+    }, messageId);
     return;
   }
 
   await kv.put(trialKey, "1");
   const { sub, subUrl } = await issueSubscription(env, userId, TRIAL_DAYS, origin, "trial");
 
-  await tgApi(botToken, "sendMessage", {
-    chat_id: chatId,
+  await sendSingleMessage(botToken, env, chatId, {
     parse_mode: "HTML",
     text:
       `<b>⚡ Пробный период (7 дней) активирован</b>\n\n` +
@@ -551,16 +596,15 @@ async function activateTrial(botToken, env, chatId, userId, origin) {
         [{ text: "⬅️ Главное меню", callback_data: "menu" }]
       ]
     }
-  });
+  }, messageId);
 }
 
-async function sendCardPaymentOption(botToken, env, chatId, tariffCode) {
+async function sendCardPaymentOption(botToken, env, chatId, tariffCode, messageId = null) {
   const tariff = TARIFFS[tariffCode] || TARIFFS["1m"];
   const adminUsername = getAdminUsername(env);
   const payUrl = buildCardPayUrl(tariff, adminUsername);
 
-  return tgApi(botToken, "sendMessage", {
-    chat_id: chatId,
+  return sendSingleMessage(botToken, env, chatId, {
     parse_mode: "HTML",
     text:
       `<b>Оплата тарифа «${tariff.title}» — ${tariff.totalRub} ₽</b>\n\n` +
@@ -574,7 +618,7 @@ async function sendCardPaymentOption(botToken, env, chatId, tariffCode) {
         [{ text: "❌ Отмена", callback_data: "cancel_pay" }]
       ]
     }
-  });
+  }, messageId);
 }
 
 export async function handleTelegramUpdate(env, update, origin) {
@@ -693,22 +737,24 @@ export async function handleTelegramUpdate(env, update, origin) {
       return;
     }
     if (data === "devices") {
-      await showDevices(botToken, env, chatId, userId);
+      await showDevices(botToken, env, chatId, userId, messageId);
       return;
     }
     if (data === "trial") {
-      await activateTrial(botToken, env, chatId, userId, origin);
+      await activateTrial(botToken, env, chatId, userId, origin, messageId);
       return;
     }
     if (data.startsWith("buy:")) {
       const code = data.slice(4);
-      await sendCardPaymentOption(botToken, env, chatId, code);
+      await sendCardPaymentOption(botToken, env, chatId, code, messageId);
       return;
     }
     if (data === "cancel_pay") {
       if (messageId) {
-        await tgApi(botToken, "deleteMessage", { chat_id: chatId, message_id: messageId });
+        await tgApi(botToken, "deleteMessage", { chat_id: chatId, message_id: messageId }).catch(() => {});
       }
+      await cleanupDuplicateWindows(botToken, env, chatId, null, [messageId]);
+      await store(env).delete(lastWindowKey(chatId));
       return;
     }
     if (data.startsWith("block:") || data.startsWith("unblock:")) {
@@ -728,7 +774,7 @@ export async function handleTelegramUpdate(env, update, origin) {
         }
         await saveSubRecord(env, sub.token, userId, sub);
       }
-      await showDevices(botToken, env, chatId, userId);
+      await showDevices(botToken, env, chatId, userId, messageId);
       return;
     }
   }
