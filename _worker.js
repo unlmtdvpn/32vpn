@@ -46,9 +46,16 @@ function jsonResponse(data, status = 200, extra = {}) {
   });
 }
 
+function cloneSafe(val) {
+  if (typeof structuredClone === "function") {
+    try { return structuredClone(val); } catch (_) {}
+  }
+  return JSON.parse(JSON.stringify(val));
+}
+
 function clientResponse(servers, userinfo, updateHours) {
   const cleanServers = (Array.isArray(servers) ? servers : []).map((srv, idx) => {
-    const obj = srv && typeof srv === "object" ? srv : {};
+    const obj = srv && typeof srv === "object" ? cloneSafe(srv) : {};
     const remarkName = obj.remarks || `Сервер #${idx + 1}`;
     return {
       ...obj,
@@ -569,7 +576,8 @@ async function handleSub(request, url, env) {
         if (kv) await kv.put("sub:" + token, JSON.stringify(sub));
       }
     }
-    return clientResponse(getFullServerConfigs(), subUserinfo(sub), 6);
+    const payloadServers = typeof getFullServerConfigs === "function" ? getFullServerConfigs() : SERVERS;
+    return clientResponse(payloadServers, subUserinfo(sub), 6);
   }
 
   return clientResponse([deadServer()], sub ? subUserinfo(sub) : "upload=0; download=0; total=0; expire=0", 1);
