@@ -1,9 +1,3 @@
-/**
- * Полный массив конфигураций серверов (SERVERS) для WLVPN.
- * Каждая конфигурация содержит `remarks` и `meta: { serverDescription: "WLVPN" }`,
- * а также корректные блоки `inbounds`, `outbounds` и `routing`.
- */
-
 const BASE_INBOUNDS = [
   {
     tag: "socks-in",
@@ -32,7 +26,6 @@ const BASE_INBOUNDS = [
   }
 ];
 
-// Глубокое клонирование (structuredClone с фолбэком)
 const deepClone = (obj) => {
   if (typeof structuredClone === "function") {
     try {
@@ -42,24 +35,19 @@ const deepClone = (obj) => {
   return JSON.parse(JSON.stringify(obj));
 };
 
-// Фабрики вместо общих ссылок
 const makeBaseInbounds = () => deepClone(BASE_INBOUNDS);
 const makeDirectOutbound = () => ({ tag: "direct", protocol: "freedom", settings: {} });
 const makeBlockOutbound = () => ({ tag: "block", protocol: "blackhole", settings: {} });
 
-/**
- * Собирает из всех серверов уникальные прокси-аутбаунды,
- * помечая приоритетные теги белого списка префиксом `wl-prio-`.
- */
-function buildAutoSelectorOutbounds() {
+function buildAutoSelectorOutbounds(baseServers) {
   const proxyOutbounds = [];
   const seenTags = new Set(["direct", "block", "to-t5res"]);
   const whitelistSelectors = [];
   const otherSelectors = [];
 
-  for (const srv of SERVERS) {
+  for (const srv of baseServers) {
     if (!srv || !Array.isArray(srv.outbounds)) continue;
-    const isWhitelistSrv = String(srv.remarks || srv.name || "").includes("Белый список");
+    const isWhitelistSrv = String(srv.remarks || "").includes("Белый список");
 
     for (const ob of srv.outbounds) {
       if (!ob || typeof ob !== "object") continue;
@@ -91,8 +79,8 @@ function buildAutoSelectorOutbounds() {
   };
 }
 
-function createAutoSelectServerConfig() {
-  const { proxyOutbounds, whitelistSelectors, otherSelectors, allSelectors } = buildAutoSelectorOutbounds();
+function createAutoSelectServerConfig(baseServers) {
+  const { proxyOutbounds, whitelistSelectors, otherSelectors, allSelectors } = buildAutoSelectorOutbounds(baseServers);
   const balancers = [
     {
       tag: "balancer-auto-whitelist",
@@ -118,20 +106,9 @@ function createAutoSelectServerConfig() {
     rules.push({ type: "field", network: "tcp,udp", balancerTag: "balancer-auto-all" });
   }
 
-  const firstProxy = proxyOutbounds[0] || {};
-  const firstVnext = firstProxy?.settings?.vnext?.[0] || null;
-
   return {
     remarks: "⚡ Авто-выбор",
-    name: "⚡ Авто-выбор",
-    address: firstVnext?.address || firstProxy?.settings?.address || "46.8.21.89",
-    port: Number(firstVnext?.port || firstProxy?.settings?.port || 12443) || 12443,
-    protocol: firstProxy?.protocol || "vless",
-    meta: {
-      serverDescription: "WLVPN",
-      serverName: "⚡ Авто-выбор",
-      name: "⚡ Авто-выбор"
-    },
+    meta: { serverDescription: "wlvpn" },
     log: { loglevel: "warning" },
     dns: {
       hosts: {
@@ -163,15 +140,11 @@ function createAutoSelectServerConfig() {
   };
 }
 
-export const SERVERS = [
+const RAW_SERVERS = [
   // 🇫🇮 Финляндия
   {
     remarks: "🇫🇮 Финляндия",
-    name: "🇫🇮 Финляндия",
-    address: "5249cex.fi22.h1clayd.shop",
-    port: 443,
-    protocol: "vless",
-    meta: { serverDescription: "WLVPN", serverName: "🇫🇮 Финляндия", name: "🇫🇮 Финляндия" },
+    meta: { serverDescription: "wlvpn" },
     log: { loglevel: "warning" },
     dns: {
       servers: ["1.1.1.1", "1.0.0.1"],
@@ -264,11 +237,7 @@ export const SERVERS = [
   // 🇳🇱 Нидерланды
   {
     remarks: "🇳🇱 Нидерланды",
-    name: "🇳🇱 Нидерланды",
-    address: "b3a336x.nl4.h1clayd.click",
-    port: 443,
-    protocol: "vless",
-    meta: { serverDescription: "WLVPN", serverName: "🇳🇱 Нидерланды", name: "🇳🇱 Нидерланды" },
+    meta: { serverDescription: "wlvpn" },
     log: { loglevel: "warning" },
     dns: {
       servers: ["1.1.1.1", "1.0.0.1"],
@@ -361,11 +330,7 @@ export const SERVERS = [
   // 🇩🇪 Германия
   {
     remarks: "🇩🇪 Германия",
-    name: "🇩🇪 Германия",
-    address: "e1efc1x.de21.h1clayd.click",
-    port: 443,
-    protocol: "vless",
-    meta: { serverDescription: "WLVPN", serverName: "🇩🇪 Германия", name: "🇩🇪 Германия" },
+    meta: { serverDescription: "wlvpn" },
     log: { loglevel: "warning" },
     dns: {
       servers: ["1.1.1.1", "1.0.0.1"],
@@ -458,11 +423,7 @@ export const SERVERS = [
   // 🇵🇱 Польша
   {
     remarks: "🇵🇱 Польша",
-    name: "🇵🇱 Польша",
-    address: "7cda73x.pl14.h1clayd.shop",
-    port: 443,
-    protocol: "vless",
-    meta: { serverDescription: "WLVPN", serverName: "🇵🇱 Польша", name: "🇵🇱 Польша" },
+    meta: { serverDescription: "wlvpn" },
     log: { loglevel: "warning" },
     dns: {
       servers: ["1.1.1.1", "1.0.0.1"],
@@ -518,11 +479,7 @@ export const SERVERS = [
   // 🇪🇸 Испания
   {
     remarks: "🇪🇸 Испания",
-    name: "🇪🇸 Испания",
-    address: "7c5fbcx.es4.h1clayd.click",
-    port: 443,
-    protocol: "vless",
-    meta: { serverDescription: "WLVPN", serverName: "🇪🇸 Испания", name: "🇪🇸 Испания" },
+    meta: { serverDescription: "wlvpn" },
     log: { loglevel: "warning" },
     dns: {
       servers: ["1.1.1.1", "1.0.0.1"],
@@ -615,12 +572,8 @@ export const SERVERS = [
   // 🇷🇺 Белый список #1
   {
     remarks: "🇷🇺 Белый список #1",
-    name: "🇷🇺 Белый список #1",
-    address: "46.8.21.89",
-    port: 12443,
-    protocol: "vless",
+    meta: { serverDescription: "wlvpn" },
     log: { loglevel: "warning" },
-    meta: { serverDescription: "WLVPN", serverName: "🇷🇺 Белый список #1", name: "🇷🇺 Белый список #1" },
     burstObservatory: {
       pingConfig: {
         connectivity: "",
@@ -973,12 +926,8 @@ export const SERVERS = [
   }
 ];
 
-SERVERS.unshift(createAutoSelectServerConfig());
+export const SERVERS = [createAutoSelectServerConfig(RAW_SERVERS), ...RAW_SERVERS];
 
-/**
- * Возвращает полный массив конфигураций серверов.
- * @returns {Array<Object>}
- */
 export function getServers() {
   try {
     if (!Array.isArray(SERVERS)) return [];
@@ -986,8 +935,7 @@ export function getServers() {
       if (!cfg || typeof cfg !== "object") return null;
       const cloned = deepClone(cfg);
 
-      cloned.remarks = cloned.remarks || cloned.name || "WLVPN";
-      cloned.name = cloned.name || cloned.remarks;
+      cloned.remarks = cloned.remarks || "WLVPN";
       cloned.log = cloned.log || { loglevel: "warning" };
       cloned.dns = cloned.dns || { servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP" };
       cloned.inbounds = Array.isArray(cloned.inbounds) && cloned.inbounds.length ? cloned.inbounds : makeBaseInbounds();
@@ -1006,9 +954,7 @@ export function getServers() {
 
       cloned.meta = {
         ...(cloned.meta && typeof cloned.meta === "object" ? cloned.meta : {}),
-        serverDescription: "WLVPN",
-        serverName: cloned.meta?.serverName || cloned.name,
-        name: cloned.meta?.name || cloned.name
+        serverDescription: "wlvpn"
       };
 
       return cloned;
@@ -1018,29 +964,20 @@ export function getServers() {
   }
 }
 
-/**
- * Возвращает полные конфигурации серверов с фильтрацией по remarks / tag.
- * @param {Object} [options]
- * @param {string} [options.remark]
- * @param {string} [options.tag]
- * @returns {Array<Object>}
- */
 export function getFullServerConfigs(options = {}) {
   const list = getServers();
   const remarkFilter = String(options?.remark || "").trim().toLowerCase();
   const tagFilter = String(options?.tag || "").trim().toLowerCase();
 
-  return list
-    .filter((cfg) => {
-      if (remarkFilter && !String(cfg.remarks || "").toLowerCase().includes(remarkFilter)) {
-        return false;
-      }
-      if (tagFilter) {
-        const outbounds = Array.isArray(cfg.outbounds) ? cfg.outbounds : [];
-        const hasTag = outbounds.some((ob) => String(ob?.tag || "").toLowerCase() === tagFilter);
-        if (!hasTag) return false;
-      }
-      return true;
-    })
-    .map((cfg) => cfg);
+  return list.filter((cfg) => {
+    if (remarkFilter && !String(cfg.remarks || "").toLowerCase().includes(remarkFilter)) {
+      return false;
+    }
+    if (tagFilter) {
+      const outbounds = Array.isArray(cfg.outbounds) ? cfg.outbounds : [];
+      const hasTag = outbounds.some((ob) => String(ob?.tag || "").toLowerCase() === tagFilter);
+      if (!hasTag) return false;
+    }
+    return true;
+  });
 }
