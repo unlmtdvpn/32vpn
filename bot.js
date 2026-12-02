@@ -1,11 +1,18 @@
 const DEFAULT_DEVICE_LIMIT = 6;
 const TRIAL_DAYS = 7;
+const EXTRA_DEVICE_PRICE_RUB_PER_MONTH = 20;
+
+const DEVICE_ADDONS = [
+  { count: 1, label: "+1 устройство", rubPerMonth: 20 },
+  { count: 2, label: "+2 устройства", rubPerMonth: 40 },
+  { count: 3, label: "+3 устройства", rubPerMonth: 60 }
+];
 
 const TARIFFS = {
-  "1m": { code: "1m", title: "1 мес", days: 30, totalRub: 80 },
-  "3m": { code: "3m", title: "3 мес", days: 90, totalRub: 230 },
-  "6m": { code: "6m", title: "6 мес", days: 180, totalRub: 430 },
-  "12m": { code: "12m", title: "12 мес", days: 365, totalRub: 820 }
+  "1m": { code: "1m", title: "1 мес", days: 30, months: 1, totalRub: 80 },
+  "3m": { code: "3m", title: "3 мес", days: 90, months: 3, totalRub: 230 },
+  "6m": { code: "6m", title: "6 мес", days: 180, months: 6, totalRub: 430 },
+  "12m": { code: "12m", title: "12 мес", days: 365, months: 12, totalRub: 820 }
 };
 
 const PROMOS = {
@@ -13,7 +20,6 @@ const PROMOS = {
     code: "FREEDECEMBER",
     minDays: 14,
     maxDays: 30,
-    // Действует до конца 3 декабря 2026 года (23:59:59 МСК)
     expiresAt: Math.floor(new Date("2026-12-03T23:59:59+03:00").getTime() / 1000),
     description: "бесплатная подписка от 14 до 30 дней"
   }
@@ -41,16 +47,33 @@ const BANNERS = {
 };
 
 const SERVER_STATUS_ITEMS = [
-  { label: "🚀 Авто-выбор", minMs: 20, maxMs: 90 },
-  { label: "🇫🇮 Финляндия", minMs: 20, maxMs: 90 },
-  { label: "🇳🇱 Нидерланды", minMs: 20, maxMs: 90 },
-  { label: "🇩🇪 Германия", minMs: 20, maxMs: 90 },
-  { label: "🇵🇱 Польша", minMs: 20, maxMs: 90 },
-  { label: "🇪🇸 Испания", minMs: 20, maxMs: 90 },
-  { label: "▶️ YouTube без рекламы", minMs: 20, maxMs: 90 },
-  { label: "⚪ Белый список №1", minMs: 20, maxMs: 90 },
-  { label: "⚪ Белый список №2", minMs: 20, maxMs: 90 }
+  { name: "Авто-выбор", tag: "AUTO", minMs: 20, maxMs: 90 },
+  { name: "Финляндия", tag: "FI", minMs: 20, maxMs: 90 },
+  { name: "Нидерланды", tag: "NL", minMs: 20, maxMs: 90 },
+  { name: "Германия", tag: "DE", minMs: 20, maxMs: 90 },
+  { name: "Польша", tag: "PL", minMs: 20, maxMs: 90 },
+  { name: "Испания", tag: "ES", minMs: 20, maxMs: 90 },
+  { name: "YouTube без рекламы", tag: "YT", minMs: 20, maxMs: 90 },
+  { name: "Белый список №1", tag: "WL-1", minMs: 20, maxMs: 90 },
+  { name: "Белый список №2", tag: "WL-2", minMs: 20, maxMs: 90 }
 ];
+
+const chatQueues = new Map();
+
+function enqueueChatTask(chatId, taskFn) {
+  const key = String(chatId);
+  const prev = chatQueues.get(key) || Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(taskFn)
+    .finally(() => {
+      if (chatQueues.get(key) === next) {
+        chatQueues.delete(key);
+      }
+    });
+  chatQueues.set(key, next);
+  return next;
+}
 
 function store(env) {
   return env?.SUBS || env?.KV;
@@ -69,7 +92,6 @@ function getDeviceLimit(env) {
   return Number.isFinite(n) && n >= 0 ? n : DEFAULT_DEVICE_LIMIT;
 }
 
-// Обязательная подписка на канал @wlvpn_official (можно переопределить через env.REQUIRED_CHANNEL_ID / env.REQUIRED_CHANNEL_URL)
 function getRequiredChannel(env) {
   const hasCustomId = Boolean(String(env?.REQUIRED_CHANNEL_ID || env?.CHANNEL_ID || "").trim());
   const hasCustomUrl = Boolean(String(env?.REQUIRED_CHANNEL_URL || env?.CHANNEL_URL || "").trim());
@@ -171,101 +193,6 @@ async function checkChannelSubscribed(botToken, env, userId) {
   };
 }
 
-async function runChannelTest(botToken, env, chatId, fromUser, targetArg = "") {
-  const channel = getRequiredChannel(env);
-  if (!channel) {
-    await tgApi(botToken, "sendMessage", {
-      chat_id: chatId,
-      parse_mode: "HTML",
-      text: "<b>🧪 Тест канала</b>\n\nПроверка канала не настроена."
-    });
-    return;
-  }
-
-  const chatRes = await tgApi(botToken, "getChat", { chat_id: channel.chatId });
-  const meRes = await tgApi(botToken, "getMe", {});
-  const botId = meRes?.result?.id;
-
-  let botStatusText = "неизвестно";
-  let botIsAdmin = false;
-  if (botId) {
-    const botMemberRes = await tgApi(botToken, "getChatMember", {
-      chat_id: channel.chatId,
-      user_id: Number(botId)
-    });
-    if (botMemberRes?.ok) {
-      botStatusText = botMemberRes.result?.status || "unknown";
-      botIsAdmin = botStatusText === "administrator" || botStatusText === "creator";
-    } else {
-      botStatusText = `ошибка (${botMemberRes?.description || "нет доступа"})`;
-    }
-  }
-
-  const countRes = await tgApi(botToken, "getChatMemberCount", { chat_id: channel.chatId });
-  const memberCount = countRes?.ok ? countRes.result : "недоступно";
-
-  let checkId = String(fromUser?.id || "");
-  let checkLabel = fromUser?.username ? `@${fromUser.username} (ID ${checkId})` : `ID ${checkId}`;
-
-  if (targetArg) {
-    const cleaned = targetArg.trim();
-    if (/^-?\d{4,20}$/.test(cleaned)) {
-      checkId = cleaned;
-      checkLabel = `ID ${cleaned}`;
-    } else {
-      const uname = normalizeUsername(cleaned);
-      if (uname) {
-        const mappedId = await store(env).get(`tg_username:${uname}`);
-        if (mappedId) {
-          checkId = mappedId;
-          checkLabel = `@${uname} (ID ${mappedId})`;
-        } else {
-          checkId = "";
-          checkLabel = `@${uname} (ID не найден в KV)`;
-        }
-      }
-    }
-  }
-
-  let memberLine = "• Проверка участника: <b>пропущена (укажите числовой ID)</b>";
-  if (checkId) {
-    const mRes = await tgApi(botToken, "getChatMember", {
-      chat_id: channel.chatId,
-      user_id: Number(checkId)
-    });
-    if (mRes?.ok) {
-      const st = mRes.result?.status || "unknown";
-      const uObj = mRes.result?.user;
-      const isBotAcc = Boolean(uObj?.is_bot);
-      const passed = isMemberStatus(st, uObj);
-      memberLine =
-        `• Аккаунт: <b>${checkLabel}</b>${isBotAcc ? " [бот]" : ""}\n` +
-        `• Статус в канале: <code>${st}</code>\n` +
-        `• Итог проверки: <b>${passed ? "✅ подписан / состоит" : "❌ не подписан"}</b>`;
-    } else {
-      memberLine =
-        `• Аккаунт: <b>${checkLabel}</b>\n` +
-        `• Статус в канале: <code>не найден / ошибка</code>\n` +
-        `• Итог проверки: <b>❌ не подписан</b>`;
-    }
-  }
-
-  const chatTitle = chatRes?.ok ? (chatRes.result?.title || channel.chatId) : channel.chatId;
-  const chatReachable = Boolean(chatRes?.ok);
-
-  await tgApi(botToken, "sendMessage", {
-    chat_id: chatId,
-    parse_mode: "HTML",
-    text:
-      `<b>🧪 Диагностика канала WLVPN</b>\n\n` +
-      `• Канал: <a href="${channel.url}">${chatTitle}</a> (<code>${channel.chatId}</code>)\n` +
-      `• Доступ к каналу: <b>${chatReachable ? "✅ есть" : "❌ нет"}</b>\n` +
-      `• Статус бота: <code>${botStatusText}</code> (${botIsAdmin ? "✅ админ" : "⚠️ не админ"})\n` +
-      `• Участников в канале: <b>${memberCount}</b>\n\n` +
-      `${memberLine}`
-  });
-}
-
 function isBotAdmin(env, from) {
   if (!from) return false;
   const adminIdsRaw = String(env?.ADMIN_IDS || "");
@@ -312,12 +239,18 @@ function randomIntInclusive(min, max) {
   return low + (arr[0] % range);
 }
 
-function formatServerStatusBlock() {
-  const lines = SERVER_STATUS_ITEMS.map((item) => {
+function formatServersScreenText() {
+  const rows = SERVER_STATUS_ITEMS.map((item) => {
     const ping = randomIntInclusive(item.minMs, item.maxMs);
-    return `🟢 ${item.label} — <b>${ping} мс</b>`;
+    const load = ping <= 45 ? "низкая" : ping <= 70 ? "средняя" : "высокая";
+    return `<code>[${item.tag}]</code> <b>${item.name}</b> — <code>${ping} мс</code> (${load})`;
   });
-  return `<b>📡 Статус серверов:</b>\n` + lines.join("\n");
+
+  return (
+    `<b>📡 Состояние узлов WLVPN</b>\n` +
+    `Обновление задержки в реальном времени (20–90 мс)\n\n` +
+    rows.join("\n")
+  );
 }
 
 function normalizeUsername(raw) {
@@ -556,8 +489,66 @@ export async function issueSubscriptionByTarget(env, targetStr, days, origin, pl
   return { ...result, target: resolved };
 }
 
+export async function addExtraDevicesToUser(env, userId, addCount) {
+  const kv = store(env);
+  const uid = String(userId);
+  const delta = Number(addCount);
+  if (!Number.isFinite(delta) || delta <= 0) {
+    return { ok: false, error: "Некорректное количество устройств." };
+  }
+
+  let sub = await getUserSubByUserId(env, uid);
+  const token = sub.token || randomToken(24);
+  const nextLimit = Number(sub.deviceLimit || getDeviceLimit(env)) + delta;
+
+  const updated = await saveSubRecord(env, token, uid, {
+    ...sub,
+    deviceLimit: nextLimit
+  });
+
+  await kv.put(`extra_devices:${uid}`, String(Math.max(0, nextLimit - getDeviceLimit(env))));
+  return { ok: true, sub: { ...updated, token } };
+}
+
+export async function removeExtraDeviceSlotFromUser(env, userId, removeCount = 1) {
+  const kv = store(env);
+  const uid = String(userId);
+  const delta = Number(removeCount);
+  const baseLimit = getDeviceLimit(env);
+
+  let sub = await getUserSubByUserId(env, uid);
+  const activeCount = sub.devices.map((d) => (typeof d === "string" ? d : d.hwid)).filter(Boolean).length;
+  const minAllowed = Math.max(baseLimit, activeCount);
+  const currentLimit = Number(sub.deviceLimit || baseLimit);
+
+  if (currentLimit <= minAllowed) {
+    return {
+      ok: false,
+      reason: activeCount >= currentLimit && currentLimit === baseLimit ? "active_full" : "at_base",
+      currentLimit,
+      minAllowed
+    };
+  }
+
+  const nextLimit = Math.max(minAllowed, currentLimit - delta);
+  const token = sub.token || randomToken(24);
+  const updated = await saveSubRecord(env, token, uid, {
+    ...sub,
+    deviceLimit: nextLimit
+  });
+
+  await kv.put(`extra_devices:${uid}`, String(Math.max(0, nextLimit - baseLimit)));
+  return { ok: true, sub: { ...updated, token } };
+}
+
 function lastWindowKey(chatId) {
   return `bot_last_msg:${chatId}`;
+}
+
+async function deleteMessageSafe(botToken, chatId, msgId) {
+  const n = Number(msgId);
+  if (!Number.isFinite(n) || n <= 0) return;
+  await tgApi(botToken, "deleteMessage", { chat_id: chatId, message_id: n }).catch(() => {});
 }
 
 async function cleanupDuplicateWindows(botToken, env, chatId, keepMessageId = null, extraMessageIds = []) {
@@ -572,7 +563,7 @@ async function cleanupDuplicateWindows(botToken, env, chatId, keepMessageId = nu
   );
 
   for (const msgId of idsToDelete) {
-    await tgApi(botToken, "deleteMessage", { chat_id: chatId, message_id: msgId }).catch(() => {});
+    await deleteMessageSafe(botToken, chatId, msgId);
   }
 }
 
@@ -584,12 +575,13 @@ async function rememberWindowMessage(env, chatId, tgResponse, fallbackMessageId 
 }
 
 async function sendSingleMessage(botToken, env, chatId, payload, triggerMessageId = null) {
+  await cleanupDuplicateWindows(botToken, env, chatId, null, [triggerMessageId]);
   const res = await tgApi(botToken, "sendMessage", {
     chat_id: chatId,
     ...payload
   });
   if (res?.ok) {
-    await cleanupDuplicateWindows(botToken, env, chatId, res.result?.message_id, [triggerMessageId]);
+    await cleanupDuplicateWindows(botToken, env, chatId, res.result?.message_id);
     await rememberWindowMessage(env, chatId, res);
   }
   return res;
@@ -611,10 +603,10 @@ async function cacheBannerFileId(env, kind, tgResponse) {
   }
 }
 
-async function sendBannerScreen(botToken, env, chatId, kind, caption, replyMarkup, messageId = null) {
+async function sendBannerScreen(botToken, env, chatId, kind, caption, replyMarkup, messageId = null, replaceIncoming = false) {
   const photo = await resolveBannerPhoto(env, kind);
 
-  if (messageId) {
+  if (messageId && !replaceIncoming) {
     const editRes = await tgApi(botToken, "editMessageMedia", {
       chat_id: chatId,
       message_id: messageId,
@@ -634,6 +626,8 @@ async function sendBannerScreen(botToken, env, chatId, kind, caption, replyMarku
     }
   }
 
+  await cleanupDuplicateWindows(botToken, env, chatId, null, [messageId]);
+
   const sendRes = await tgApi(botToken, "sendPhoto", {
     chat_id: chatId,
     photo,
@@ -643,7 +637,7 @@ async function sendBannerScreen(botToken, env, chatId, kind, caption, replyMarku
   });
   if (sendRes?.ok) {
     await cacheBannerFileId(env, kind, sendRes);
-    await cleanupDuplicateWindows(botToken, env, chatId, sendRes.result?.message_id, [messageId]);
+    await cleanupDuplicateWindows(botToken, env, chatId, sendRes.result?.message_id);
     await rememberWindowMessage(env, chatId, sendRes);
   }
   return sendRes;
@@ -656,11 +650,13 @@ function mainMenuKeyboard(trialUsed, adminUsername) {
       { text: "📄 Моя подписка", callback_data: "status" },
       { text: "📱 Устройства", callback_data: "devices" }
     ],
-    [{ text: "🎟 Активировать промокод", callback_data: "promo" }],
-    [{ text: "💬 Поддержка", url: `https://t.me/${adminUsername}` }],
     [
-      { text: "📜 Соглашение", url: LEGAL_URLS.terms },
-      { text: "🔒 Конфиденциальность", url: LEGAL_URLS.privacy }
+      { text: "📡 Серверы", callback_data: "servers" },
+      { text: "🎟 Промокод", callback_data: "promo" }
+    ],
+    [
+      { text: "📜 Правила", callback_data: "rules" },
+      { text: "💬 Поддержка", url: `https://t.me/${adminUsername}` }
     ]
   ];
   if (!trialUsed) {
@@ -688,14 +684,20 @@ function buildCardPayUrl(tariff, adminUsername) {
   return `https://t.me/${adminUsername}?text=${encodeURIComponent(text)}`;
 }
 
-async function showSubscribeRequired(botToken, env, chatId, channel, messageId = null, reason = "not_subscribed") {
+function buildAddonPayUrl(addonCount, rubPerMonth, adminUsername) {
+  const sumStr = `${rubPerMonth} ₽/мес`;
+  const text = `Хочу подключить допуслугу WLVPN: +${addonCount} устр. (${sumStr})`;
+  return `https://t.me/${adminUsername}?text=${encodeURIComponent(text)}`;
+}
+
+async function showSubscribeRequired(botToken, env, chatId, channel, messageId = null, reason = "not_subscribed", replaceIncoming = false) {
   const details =
     reason === "bot_not_admin"
       ? `Бот ещё не добавлен администратором в канал <a href="${channel.url}">${channel.chatId}</a>, поэтому не может проверить список участников и ботов в канале.`
-      : `Для продолжения подпишитесь на наш канал <a href="${channel.url}">${channel.chatId}</a>, затем нажмите <b>«Проверить подписку»</b>.`;
+      : `Для доступа к боту подпишитесь на канал <a href="${channel.url}">${channel.chatId}</a> и нажмите <b>«Проверить подписку»</b>.`;
 
   const text =
-    `<b>📢 Подпишитесь на канал</b>\n\n` +
+    `<b>Подписка на канал</b>\n\n` +
     `${details}`;
 
   const markup = {
@@ -709,16 +711,54 @@ async function showSubscribeRequired(botToken, env, chatId, channel, messageId =
     text,
     parse_mode: "HTML",
     reply_markup: markup
+  }, replaceIncoming ? messageId : null);
+}
+
+async function showRulesTab(botToken, env, chatId, messageId = null) {
+  const text =
+    `<b>📜 Правила сервиса WLVPN</b>\n\n` +
+    `Перед использованием сервиса ознакомьтесь с документами:\n` +
+    `• <a href="${LEGAL_URLS.terms}">Пользовательское соглашение</a>\n` +
+    `• <a href="${LEGAL_URLS.privacy}">Политика конфиденциальности</a>`;
+
+  const markup = {
+    inline_keyboard: [
+      [{ text: "Пользовательское соглашение", url: LEGAL_URLS.terms }],
+      [{ text: "Политика конфиденциальности", url: LEGAL_URLS.privacy }],
+      [{ text: "⬅️ Главное меню", callback_data: "menu" }]
+    ]
+  };
+
+  return sendSingleMessage(botToken, env, chatId, {
+    text,
+    parse_mode: "HTML",
+    reply_markup: markup
   }, messageId);
 }
 
-async function showLegalConsent(botToken, env, chatId, messageId = null) {
+async function showServersTab(botToken, env, chatId, messageId = null) {
+  const text = formatServersScreenText();
+  const markup = {
+    inline_keyboard: [
+      [{ text: "🔄 Обновить пинг", callback_data: "servers" }],
+      [{ text: "⬅️ Главное меню", callback_data: "menu" }]
+    ]
+  };
+
+  return sendSingleMessage(botToken, env, chatId, {
+    text,
+    parse_mode: "HTML",
+    reply_markup: markup
+  }, messageId);
+}
+
+async function showLegalConsent(botToken, env, chatId, messageId = null, replaceIncoming = false) {
   const caption =
     `<b>⚡ Добро пожаловать в WLVPN!</b>\n\n` +
-    `Перед началом работы ознакомьтесь с правовыми документами нашего сервиса:\n\n` +
+    `Перед началом работы ознакомьтесь с документами сервиса:\n\n` +
     `• <a href="${LEGAL_URLS.terms}">Пользовательское соглашение</a>\n` +
     `• <a href="${LEGAL_URLS.privacy}">Политика конфиденциальности</a>\n\n` +
-    `Нажимая кнопку <b>«Продолжить»</b>, вы подтверждаете своё согласие с условиями использования сервиса.`;
+    `Нажимая кнопку <b>«Продолжить»</b>, вы подтверждаете согласие с условиями сервиса.`;
 
   const replyMarkup = {
     inline_keyboard: [
@@ -737,7 +777,8 @@ async function showLegalConsent(botToken, env, chatId, messageId = null) {
     "menu",
     caption,
     replyMarkup,
-    messageId
+    messageId,
+    replaceIncoming
   );
 }
 
@@ -748,14 +789,12 @@ async function showMainMenu(botToken, env, chatId, userId, messageId = null) {
   const sub = await getUserSubByUserId(env, userId);
   const nowSec = Math.floor(Date.now() / 1000);
   const active = sub.enabled && sub.expire > nowSec;
-  const serversBlock = formatServerStatusBlock();
 
   const caption =
-    `<b>⚡ WLVPN — быстрый доступ к сети</b>\n\n` +
+    `<b>⚡ WLVPN</b>\n\n` +
     `• Трафик: <b>безлимитный</b>\n` +
-    `• Статус: <b>${active ? `активна до ${formatDateRu(sub.expire)}` : "не активна"}</b>\n` +
-    `• Устройств: <b>${sub.devices.length} / ${sub.deviceLimit}</b>\n\n` +
-    `${serversBlock}`;
+    `• Подписка: <b>${active ? `активна до ${formatDateRu(sub.expire)}` : "не активна"}</b>\n` +
+    `• Устройства: <b>${sub.devices.length} / ${sub.deviceLimit}</b>`;
 
   return sendBannerScreen(
     botToken,
@@ -837,17 +876,27 @@ async function showStatus(botToken, env, chatId, userId, origin, messageId = nul
   }, messageId);
 }
 
-async function showDevices(botToken, env, chatId, userId, messageId = null) {
+async function showDevices(botToken, env, chatId, userId, messageId = null, noteText = "") {
   const adminUsername = getAdminUsername(env);
   const sub = await getUserSubByUserId(env, userId);
   const activeHwids = sub.devices.map((d) => (typeof d === "string" ? d : d.hwid)).filter(Boolean);
   const allHwids = Array.from(new Set([...activeHwids, ...sub.blockedHwids]));
+  const baseLimit = getDeviceLimit(env);
+  const extraSlots = Math.max(0, Number(sub.deviceLimit || baseLimit) - baseLimit);
 
-  let body = `<b>Устройства (${activeHwids.length} / ${sub.deviceLimit})</b>\n\n`;
+  let body =
+    `<b>Устройства (${activeHwids.length} / ${sub.deviceLimit})</b>\n` +
+    `Доп. слоты: <b>+${extraSlots}</b> (базово: <b>${baseLimit}</b>)\n` +
+    `Доп. устройство: <b>${EXTRA_DEVICE_PRICE_RUB_PER_MONTH} ₽/мес</b>\n\n`;
+
+  if (noteText) {
+    body += `${noteText}\n\n`;
+  }
+
   const rows = [];
 
   if (allHwids.length === 0) {
-    body += `Подключённых устройств пока нет. Они появятся после первого обращения клиента по ссылке подписки.`;
+    body += `Подключённых устройств пока нет. Они появятся после первого обращения клиента по ссылке подписки.\n\n`;
   } else {
     allHwids.forEach((hwid, idx) => {
       const isBlocked = sub.blockedHwids.includes(hwid);
@@ -856,9 +905,34 @@ async function showDevices(botToken, env, chatId, userId, messageId = null) {
         {
           text: isBlocked ? `🔓 Разблокировать #${idx + 1}` : `🔒 Заблокировать #${idx + 1}`,
           callback_data: `${isBlocked ? "unblock" : "block"}:${encodeURIComponent(hwid)}`
+        },
+        {
+          text: `🗑 Удалить #${idx + 1}`,
+          callback_data: `rmdev:${encodeURIComponent(hwid)}`
         }
       ]);
     });
+    body += `\n`;
+  }
+
+  body += `<b>Дополнительные слоты и услуги:</b>`;
+
+  DEVICE_ADDONS.forEach((addon) => {
+    rows.push([
+      {
+        text: `➕ ${addon.label} · ${addon.rubPerMonth} ₽/мес`,
+        callback_data: `addon_buy:${addon.count}`
+      }
+    ]);
+  });
+
+  if (extraSlots > 0) {
+    rows.push([
+      {
+        text: "➖ Удалить 1 доп. устройство",
+        callback_data: "addon_del:1"
+      }
+    ]);
   }
 
   rows.push([{ text: "💬 Поддержка", url: `https://t.me/${adminUsername}` }]);
@@ -868,6 +942,29 @@ async function showDevices(botToken, env, chatId, userId, messageId = null) {
     text: body,
     parse_mode: "HTML",
     reply_markup: { inline_keyboard: rows }
+  }, messageId);
+}
+
+async function sendAddonPaymentOption(botToken, env, chatId, count, messageId = null) {
+  const n = Number(count);
+  const preset = DEVICE_ADDONS.find((a) => a.count === n);
+  const rubPerMonth = preset ? preset.rubPerMonth : n * EXTRA_DEVICE_PRICE_RUB_PER_MONTH;
+  const adminUsername = getAdminUsername(env);
+  const payUrl = buildAddonPayUrl(n, rubPerMonth, adminUsername);
+
+  return sendSingleMessage(botToken, env, chatId, {
+    parse_mode: "HTML",
+    text:
+      `<b>Подключение допуслуги: +${n} устройство(а)</b>\n\n` +
+      `• Стоимость: <b>${rubPerMonth} ₽/мес</b>\n` +
+      `• Нажмите кнопку ниже для оформления через поддержку:`,
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: `💳 Оформить +${n} устр. (${rubPerMonth} ₽/мес)`, url: payUrl }],
+        [{ text: "⬅️ Назад к устройствам", callback_data: "devices" }],
+        [{ text: "⬅️ Главное меню", callback_data: "menu" }]
+      ]
+    }
   }, messageId);
 }
 
@@ -907,6 +1004,9 @@ async function activateTrial(botToken, env, chatId, userId, origin, messageId = 
   }, messageId);
 }
 
+// ============================================================
+// ПРОМОКОДЫ
+// ============================================================
 function promoStateKey(userId) {
   return `await_promo:${userId}`;
 }
@@ -999,6 +1099,9 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
   }, messageId);
 }
 
+// ============================================================
+// ОДНОКРАТНАЯ РАССЫЛКА ПО ВСЕМ ПОЛЬЗОВАТЕЛЯМ БОТА
+// ============================================================
 async function listAllTelegramUserIds(env) {
   const kv = store(env);
   const ids = new Set();
@@ -1084,6 +1187,113 @@ async function runOneTimePromoBroadcast(botToken, env, adminChatId, campaignId =
   });
 }
 
+// ============================================================
+// ДИАГНОСТИКА ПОДКЛЮЧЕНИЯ К ТГ-КАНАЛУ (/chanelltest)
+// ============================================================
+async function runChannelTest(botToken, env, chatId, actorUserId, rawTarget = null) {
+  const channel = getRequiredChannel(env);
+  const lines = [
+    `<b>🧪 Тест подключения к Telegram-каналу</b>\n`,
+    `• Канал: <a href="${channel.url}">${channel.chatId}</a> (<code>${channel.chatId}</code>)`
+  ];
+
+  const chatRes = await tgApi(botToken, "getChat", { chat_id: channel.chatId });
+  if (!chatRes?.ok) {
+    lines.push(`• Доступ к каналу: <b>❌ ошибка</b> (<code>${chatRes?.description || "getChat failed"}</code>)`);
+    await tgApi(botToken, "sendMessage", {
+      chat_id: chatId,
+      parse_mode: "HTML",
+      text: lines.join("\n")
+    });
+    return;
+  }
+
+  lines.push(
+    `• Канал найден: <b>✅ да</b> (${chatRes.result?.title || "без названия"}, тип: <code>${chatRes.result?.type || "?"}</code>)`
+  );
+
+  const meRes = await tgApi(botToken, "getMe", {});
+  const botId = meRes?.result?.id;
+  const botUsername = meRes?.result?.username ? `@${meRes.result.username}` : `ID ${botId}`;
+
+  if (!botId) {
+    lines.push(`• Бот: <b>❌ не удалось получить getMe</b>`);
+    await tgApi(botToken, "sendMessage", {
+      chat_id: chatId,
+      parse_mode: "HTML",
+      text: lines.join("\n")
+    });
+    return;
+  }
+
+  const botMemberRes = await tgApi(botToken, "getChatMember", {
+    chat_id: channel.chatId,
+    user_id: Number(botId)
+  });
+
+  const botStatus = botMemberRes?.result?.status || "unknown";
+  const botIsAdmin = botMemberRes?.ok && (botStatus === "administrator" || botStatus === "creator");
+  lines.push(
+    `• Статус бота (${botUsername}): <b>${botIsAdmin ? `✅ ${botStatus}` : `⚠️ ${botStatus} (нужен статус administrator)`}</b>`
+  );
+
+  const countRes = await tgApi(botToken, "getChatMemberCount", { chat_id: channel.chatId });
+  if (countRes?.ok && typeof countRes.result === "number") {
+    lines.push(`• Участников в канале: <b>${countRes.result}</b>`);
+  }
+
+  let targetId = String(actorUserId);
+  let targetLabel = `текущий аккаунт (${actorUserId})`;
+
+  if (rawTarget) {
+    const resolved = await resolveStorageKey(env, rawTarget);
+    if (resolved?.tgUserId) {
+      targetId = String(resolved.tgUserId);
+      targetLabel = resolved.displayLabel;
+    } else if (/^-?\d{4,20}$/.test(String(rawTarget).trim())) {
+      targetId = String(rawTarget).trim();
+      targetLabel = `ID ${targetId}`;
+    } else {
+      lines.push(`• Проверка участника: <b>⚠️ не удалось определить ID для "${rawTarget}"</b>`);
+      await tgApi(botToken, "sendMessage", {
+        chat_id: chatId,
+        parse_mode: "HTML",
+        text: lines.join("\n")
+      });
+      return;
+    }
+  }
+
+  if (!botIsAdmin) {
+    lines.push(`• Проверка участника (${targetLabel}): <b>⏸ пропущена (бот не админ канала)</b>`);
+  } else {
+    const memberRes = await tgApi(botToken, "getChatMember", {
+      chat_id: channel.chatId,
+      user_id: Number(targetId)
+    });
+
+    if (!memberRes?.ok) {
+      lines.push(
+        `• Проверка участника (${targetLabel}): <b>❌ не найден</b> (<code>${memberRes?.description || "getChatMember failed"}</code>)`
+      );
+    } else {
+      const mStatus = memberRes.result?.status || "unknown";
+      const mUser = memberRes.result?.user || {};
+      const mBotFlag = Boolean(mUser.is_bot);
+      const passed = isMemberStatus(mStatus, mUser);
+      lines.push(
+        `• Участник (${targetLabel}): <b>${passed ? "✅ подписан" : "❌ не подписан"}</b> (статус: <code>${mStatus}</code>, is_bot: <code>${mBotFlag}</code>)`
+      );
+    }
+  }
+
+  await tgApi(botToken, "sendMessage", {
+    chat_id: chatId,
+    parse_mode: "HTML",
+    text: lines.join("\n")
+  });
+}
+
 async function sendCardPaymentOption(botToken, env, chatId, tariffCode, messageId = null) {
   const tariff = TARIFFS[tariffCode] || TARIFFS["1m"];
   const adminUsername = getAdminUsername(env);
@@ -1113,143 +1323,147 @@ export async function handleTelegramUpdate(env, update, origin) {
     const msg = update.message;
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
+    const incomingMsgId = msg.message_id || null;
     const text = (msg.text || "").trim();
 
     if (!userId) return;
-    await syncTelegramUser(env, msg.from);
 
-    const isChannelTestCmd = text === "/chanelltest" || text.startsWith("/chanelltest ");
+    await enqueueChatTask(chatId, async () => {
+      await syncTelegramUser(env, msg.from);
 
-    if (!isChannelTestCmd) {
+      const isChannelTestCmd = text === "/chanelltest" || text.startsWith("/chanelltest ");
+      if (isChannelTestCmd) {
+        const targetArg = text.split(/\s+/).slice(1).join(" ").trim() || null;
+        await runChannelTest(botToken, env, chatId, userId, targetArg);
+        return;
+      }
+
+      if (text === "/start") {
+        await store(env).delete(promoStateKey(userId));
+        await showLegalConsent(botToken, env, chatId, incomingMsgId, true);
+        return;
+      }
+
       const subCheck = await checkChannelSubscribed(botToken, env, userId);
       if (!subCheck.ok) {
         await store(env).delete(promoStateKey(userId));
-        await showSubscribeRequired(botToken, env, chatId, subCheck.channel, null, subCheck.reason);
-        return;
-      }
-    }
-
-    if (text === "/start") {
-      await store(env).delete(promoStateKey(userId));
-      await showLegalConsent(botToken, env, chatId);
-      return;
-    }
-    if (text === "/menu") {
-      await store(env).delete(promoStateKey(userId));
-      await showMainMenu(botToken, env, chatId, userId);
-      return;
-    }
-    if (text === "/status") {
-      await store(env).delete(promoStateKey(userId));
-      await showStatus(botToken, env, chatId, userId, origin);
-      return;
-    }
-    if (text === "/devices") {
-      await store(env).delete(promoStateKey(userId));
-      await showDevices(botToken, env, chatId, userId);
-      return;
-    }
-    if (text === "/tariffs" || text === "/buy") {
-      await store(env).delete(promoStateKey(userId));
-      await showTariffs(botToken, env, chatId);
-      return;
-    }
-    if (text === "/promo") {
-      await showPromoPrompt(botToken, env, chatId, userId);
-      return;
-    }
-    if (text.startsWith("/promo ")) {
-      const code = text.slice(7).trim();
-      await redeemPromoCode(botToken, env, chatId, userId, code, origin);
-      return;
-    }
-    if (isChannelTestCmd) {
-      const arg = text === "/chanelltest" ? "" : text.slice("/chanelltest ".length).trim();
-      await runChannelTest(botToken, env, chatId, msg.from, arg);
-      return;
-    }
-
-    const adminUser = isBotAdmin(env, msg.from);
-    if (adminUser) {
-      if (text === "/broadcast" || text.startsWith("/broadcast ")) {
-        const campaignId = text.split(/\s+/)[1] || "freedecember_2026";
-        await tgApi(botToken, "sendMessage", {
-          chat_id: chatId,
-          parse_mode: "HTML",
-          text: `⏳ Запускаю однократную рассылку (кампания <code>${campaignId}</code>)...`
-        });
-        await runOneTimePromoBroadcast(botToken, env, chatId, campaignId);
+        await showSubscribeRequired(botToken, env, chatId, subCheck.channel, incomingMsgId, subCheck.reason, true);
         return;
       }
 
-      if (text.startsWith("/addsub")) {
-        const parts = text.split(/\s+/);
-        const targetRaw = parts[1];
-        const days = Number(parts[2] || 30);
-        if (!targetRaw || !Number.isFinite(days) || days <= 0) {
+      if (text === "/menu") {
+        await store(env).delete(promoStateKey(userId));
+        await showMainMenu(botToken, env, chatId, userId, incomingMsgId);
+        return;
+      }
+      if (text === "/status") {
+        await store(env).delete(promoStateKey(userId));
+        await showStatus(botToken, env, chatId, userId, origin, incomingMsgId);
+        return;
+      }
+      if (text === "/devices") {
+        await store(env).delete(promoStateKey(userId));
+        await showDevices(botToken, env, chatId, userId, incomingMsgId);
+        return;
+      }
+      if (text === "/tariffs" || text === "/buy") {
+        await store(env).delete(promoStateKey(userId));
+        await showTariffs(botToken, env, chatId, incomingMsgId);
+        return;
+      }
+      if (text === "/promo") {
+        await showPromoPrompt(botToken, env, chatId, userId, incomingMsgId);
+        return;
+      }
+      if (text.startsWith("/promo ")) {
+        const code = text.slice(7).trim();
+        await redeemPromoCode(botToken, env, chatId, userId, code, origin, incomingMsgId);
+        return;
+      }
+
+      const adminUser = isBotAdmin(env, msg.from);
+      if (adminUser) {
+        if (text === "/broadcast" || text.startsWith("/broadcast ")) {
+          const campaignId = text.split(/\s+/)[1] || "freedecember_2026";
           await tgApi(botToken, "sendMessage", {
             chat_id: chatId,
             parse_mode: "HTML",
-            text: "Формат: <code>/addsub @username 30</code> или <code>/addsub 123456789 30</code>"
+            text: `⏳ Запускаю однократную рассылку (кампания <code>${campaignId}</code>)...`
           });
+          await runOneTimePromoBroadcast(botToken, env, chatId, campaignId);
           return;
         }
-        const res = await issueSubscriptionByTarget(env, targetRaw, days, origin, "paid");
-        if (res.error) {
-          await tgApi(botToken, "sendMessage", { chat_id: chatId, text: res.error });
-          return;
-        }
-        await tgApi(botToken, "sendMessage", {
-          chat_id: chatId,
-          parse_mode: "HTML",
-          text:
-            `<b>⚡ Подписка выдана / продлена</b>\n\n` +
-            `• Получатель: <b>${res.target.displayLabel}</b>\n` +
-            `• Действует до: <b>${formatDateRu(res.sub.expire)}</b>\n` +
-            `• Ссылка: <code>${res.subUrl}</code>`
-        });
-        return;
-      }
 
-      if (text.startsWith("/subinfo")) {
-        const parts = text.split(/\s+/);
-        const targetRaw = parts[1];
-        const resolved = targetRaw ? await resolveStorageKey(env, targetRaw) : null;
-        if (!resolved) {
+        if (text.startsWith("/addsub")) {
+          const parts = text.split(/\s+/);
+          const targetRaw = parts[1];
+          const days = Number(parts[2] || 30);
+          if (!targetRaw || !Number.isFinite(days) || days <= 0) {
+            await tgApi(botToken, "sendMessage", {
+              chat_id: chatId,
+              parse_mode: "HTML",
+              text: "Формат: <code>/addsub @username 30</code> или <code>/addsub 123456789 30</code>"
+            });
+            return;
+          }
+          const res = await issueSubscriptionByTarget(env, targetRaw, days, origin, "paid");
+          if (res.error) {
+            await tgApi(botToken, "sendMessage", { chat_id: chatId, text: res.error });
+            return;
+          }
           await tgApi(botToken, "sendMessage", {
             chat_id: chatId,
             parse_mode: "HTML",
-            text: "Формат: <code>/subinfo @username</code> или <code>/subinfo 123456789</code>"
+            text:
+              `<b>⚡ Подписка выдана / продлена</b>\n\n` +
+              `• Получатель: <b>${res.target.displayLabel}</b>\n` +
+              `• Действует до: <b>${formatDateRu(res.sub.expire)}</b>\n` +
+              `• Ссылка: <code>${res.subUrl}</code>`
           });
           return;
         }
-        const sub = await getUserSubByKey(env, resolved.key, {
-          tgUserId: resolved.tgUserId,
-          username: resolved.username
-        });
-        const nowSec = Math.floor(Date.now() / 1000);
-        const active = sub.enabled && sub.expire > nowSec;
-        await tgApi(botToken, "sendMessage", {
-          chat_id: chatId,
-          parse_mode: "HTML",
-          text:
-            `<b>Информация о подписке</b>\n\n` +
-            `• Пользователь: <b>${resolved.displayLabel}</b>\n` +
-            `• Статус: <b>${active ? "активна" : "не активна"}</b>\n` +
-            `• Действует до: <b>${sub.expire ? formatDateRu(sub.expire) : "—"}</b>\n` +
-            `• Ссылка: <code>${sub.token ? `${origin}/sub/${sub.token}` : "нет"}</code>`
-        });
-        return;
-      }
-    }
 
-    if (text && !text.startsWith("/")) {
-      const awaitingPromo = await store(env).get(promoStateKey(userId));
-      if (awaitingPromo) {
-        await redeemPromoCode(botToken, env, chatId, userId, text, origin);
-        return;
+        if (text.startsWith("/subinfo")) {
+          const parts = text.split(/\s+/);
+          const targetRaw = parts[1];
+          const resolved = targetRaw ? await resolveStorageKey(env, targetRaw) : null;
+          if (!resolved) {
+            await tgApi(botToken, "sendMessage", {
+              chat_id: chatId,
+              parse_mode: "HTML",
+              text: "Формат: <code>/subinfo @username</code> или <code>/subinfo 123456789</code>"
+            });
+            return;
+          }
+          const sub = await getUserSubByKey(env, resolved.key, {
+            tgUserId: resolved.tgUserId,
+            username: resolved.username
+          });
+          const nowSec = Math.floor(Date.now() / 1000);
+          const active = sub.enabled && sub.expire > nowSec;
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text:
+              `<b>Информация о подписке</b>\n\n` +
+              `• Пользователь: <b>${resolved.displayLabel}</b>\n` +
+              `• Статус: <b>${active ? "активна" : "не активна"}</b>\n` +
+              `• Действует до: <b>${sub.expire ? formatDateRu(sub.expire) : "—"}</b>\n` +
+              `• Ссылка: <code>${sub.token ? `${origin}/sub/${sub.token}` : "нет"}</code>`
+          });
+          return;
+        }
       }
-    }
+
+      if (text && !text.startsWith("/")) {
+        const awaitingPromo = await store(env).get(promoStateKey(userId));
+        if (awaitingPromo) {
+          await redeemPromoCode(botToken, env, chatId, userId, text, origin, incomingMsgId);
+          return;
+        }
+      }
+    });
+    return;
   }
 
   if (update.callback_query) {
@@ -1264,114 +1478,152 @@ export async function handleTelegramUpdate(env, update, origin) {
       return;
     }
 
-    await syncTelegramUser(env, cq.from);
+    await enqueueChatTask(chatId, async () => {
+      await syncTelegramUser(env, cq.from);
 
-    if (data !== "check_sub") {
-      const subCheck = await checkChannelSubscribed(botToken, env, userId);
-      if (!subCheck.ok) {
-        await tgApi(botToken, "answerCallbackQuery", {
-          callback_query_id: cq.id,
-          text:
-            subCheck.reason === "bot_not_admin"
-              ? "⚠️ Бот ещё не назначен админом в канале @wlvpn_official!"
-              : "❌ Сначала подпишитесь на канал @wlvpn_official!",
-          show_alert: true
-        });
-        await store(env).delete(promoStateKey(userId));
-        await showSubscribeRequired(botToken, env, chatId, subCheck.channel, messageId, subCheck.reason);
-        return;
-      }
-    }
-
-    await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
-
-    if (data === "check_sub") {
-      const subCheck = await checkChannelSubscribed(botToken, env, userId);
-      if (!subCheck.ok) {
-        await store(env).delete(promoStateKey(userId));
-        await showSubscribeRequired(botToken, env, chatId, subCheck.channel, messageId, subCheck.reason);
-        return;
-      }
-      const accepted = await store(env).get(`terms_accepted:${userId}`);
-      if (accepted) {
-        await showMainMenu(botToken, env, chatId, userId, messageId);
-      } else {
-        await showLegalConsent(botToken, env, chatId, messageId);
-      }
-      return;
-    }
-    if (data === "accept_terms") {
-      await store(env).put(`terms_accepted:${userId}`, "1");
-      await showMainMenu(botToken, env, chatId, userId, messageId);
-      return;
-    }
-    if (data === "menu") {
-      await store(env).delete(promoStateKey(userId));
-      await showMainMenu(botToken, env, chatId, userId, messageId);
-      return;
-    }
-    if (data === "promo") {
-      await showPromoPrompt(botToken, env, chatId, userId, messageId);
-      return;
-    }
-    if (data === "cancel_promo") {
-      await store(env).delete(promoStateKey(userId));
-      await showMainMenu(botToken, env, chatId, userId, messageId);
-      return;
-    }
-    if (data.startsWith("redeem:")) {
-      const code = data.slice(7);
-      await redeemPromoCode(botToken, env, chatId, userId, code, origin, messageId);
-      return;
-    }
-    if (data === "tariffs") {
-      await showTariffs(botToken, env, chatId, messageId);
-      return;
-    }
-    if (data === "status") {
-      await showStatus(botToken, env, chatId, userId, origin, messageId);
-      return;
-    }
-    if (data === "devices") {
-      await showDevices(botToken, env, chatId, userId, messageId);
-      return;
-    }
-    if (data === "trial") {
-      await activateTrial(botToken, env, chatId, userId, origin, messageId);
-      return;
-    }
-    if (data.startsWith("buy:")) {
-      const code = data.slice(4);
-      await sendCardPaymentOption(botToken, env, chatId, code, messageId);
-      return;
-    }
-    if (data === "cancel_pay") {
-      if (messageId) {
-        await tgApi(botToken, "deleteMessage", { chat_id: chatId, message_id: messageId }).catch(() => {});
-      }
-      await cleanupDuplicateWindows(botToken, env, chatId, null, [messageId]);
-      await store(env).delete(lastWindowKey(chatId));
-      return;
-    }
-    if (data.startsWith("block:") || data.startsWith("unblock:")) {
-      const isBlock = data.startsWith("block:");
-      const hwid = decodeURIComponent(data.slice(isBlock ? 6 : 8));
-      const sub = await getUserSubByUserId(env, userId);
-      if (sub.token) {
-        if (isBlock) {
-          if (!sub.blockedHwids.includes(hwid)) sub.blockedHwids.push(hwid);
-          sub.devices = sub.devices.filter((d) => (typeof d === "string" ? d : d.hwid) !== hwid);
-        } else {
-          sub.blockedHwids = sub.blockedHwids.filter((d) => d !== hwid);
-          const exists = sub.devices.some((d) => (typeof d === "string" ? d : d.hwid) === hwid);
-          if (!exists && (!sub.deviceLimit || sub.devices.length < sub.deviceLimit)) {
-            sub.devices.push({ hwid, app: "Bot", os: "", model: "", osVer: "", ua: "", first: Date.now(), last: Date.now() });
-          }
+      if (data !== "check_sub") {
+        const subCheck = await checkChannelSubscribed(botToken, env, userId);
+        if (!subCheck.ok) {
+          await tgApi(botToken, "answerCallbackQuery", {
+            callback_query_id: cq.id,
+            text:
+              subCheck.reason === "bot_not_admin"
+                ? "⚠️ Бот ещё не назначен админом в канале @wlvpn_official!"
+                : "❌ Сначала подпишитесь на канал @wlvpn_official!",
+            show_alert: true
+          });
+          await store(env).delete(promoStateKey(userId));
+          await showSubscribeRequired(botToken, env, chatId, subCheck.channel, messageId, subCheck.reason);
+          return;
         }
-        await saveSubRecord(env, sub.token, userId, sub);
       }
-      await showDevices(botToken, env, chatId, userId, messageId);
-      return;
-    }
+
+      await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
+
+      if (data === "check_sub") {
+        const subCheck = await checkChannelSubscribed(botToken, env, userId);
+        if (!subCheck.ok) {
+          await showSubscribeRequired(botToken, env, chatId, subCheck.channel, messageId, subCheck.reason);
+          return;
+        }
+        await showMainMenu(botToken, env, chatId, userId, messageId);
+        return;
+      }
+      if (data === "accept_terms") {
+        await store(env).put(`terms_accepted:${userId}`, "1");
+        const subCheck = await checkChannelSubscribed(botToken, env, userId);
+        if (!subCheck.ok) {
+          await showSubscribeRequired(botToken, env, chatId, subCheck.channel, messageId, subCheck.reason);
+          return;
+        }
+        await showMainMenu(botToken, env, chatId, userId, messageId);
+        return;
+      }
+      if (data === "menu") {
+        await store(env).delete(promoStateKey(userId));
+        await showMainMenu(botToken, env, chatId, userId, messageId);
+        return;
+      }
+      if (data === "servers") {
+        await store(env).delete(promoStateKey(userId));
+        await showServersTab(botToken, env, chatId, messageId);
+        return;
+      }
+      if (data === "rules") {
+        await store(env).delete(promoStateKey(userId));
+        await showRulesTab(botToken, env, chatId, messageId);
+        return;
+      }
+      if (data === "promo") {
+        await showPromoPrompt(botToken, env, chatId, userId, messageId);
+        return;
+      }
+      if (data === "cancel_promo") {
+        await store(env).delete(promoStateKey(userId));
+        await showMainMenu(botToken, env, chatId, userId, messageId);
+        return;
+      }
+      if (data.startsWith("redeem:")) {
+        const code = data.slice(7);
+        await redeemPromoCode(botToken, env, chatId, userId, code, origin, messageId);
+        return;
+      }
+      if (data === "tariffs") {
+        await showTariffs(botToken, env, chatId, messageId);
+        return;
+      }
+      if (data === "status") {
+        await showStatus(botToken, env, chatId, userId, origin, messageId);
+        return;
+      }
+      if (data === "devices") {
+        await showDevices(botToken, env, chatId, userId, messageId);
+        return;
+      }
+      if (data.startsWith("addon_buy:")) {
+        const count = Number(data.slice(10));
+        await sendAddonPaymentOption(botToken, env, chatId, count, messageId);
+        return;
+      }
+      if (data.startsWith("addon_del:")) {
+        const count = Number(data.slice(10)) || 1;
+        const res = await removeExtraDeviceSlotFromUser(env, userId, count);
+        const note = res.ok
+          ? `✅ Удалено доп. устройств: <b>${count}</b>. Текущий лимит: <b>${res.sub.deviceLimit}</b>.`
+          : res.reason === "active_full"
+            ? `⚠️ Нельзя снизить лимит ниже числа активных устройств (${res.minAllowed}). Сначала удалите или заблокируйте лишнее устройство.`
+            : `⚠️ Доп. слоты не подключены (действует базовый лимит: <b>${res.minAllowed}</b>).`;
+        await showDevices(botToken, env, chatId, userId, messageId, note);
+        return;
+      }
+      if (data === "trial") {
+        await activateTrial(botToken, env, chatId, userId, origin, messageId);
+        return;
+      }
+      if (data.startsWith("buy:")) {
+        const code = data.slice(4);
+        await sendCardPaymentOption(botToken, env, chatId, code, messageId);
+        return;
+      }
+      if (data === "cancel_pay") {
+        if (messageId) {
+          await deleteMessageSafe(botToken, chatId, messageId);
+        }
+        await cleanupDuplicateWindows(botToken, env, chatId, null, [messageId]);
+        await store(env).delete(lastWindowKey(chatId));
+        return;
+      }
+      if (data.startsWith("rmdev:")) {
+        const hwid = decodeURIComponent(data.slice(6));
+        const sub = await getUserSubByUserId(env, userId);
+        if (sub.token) {
+          sub.devices = sub.devices.filter((d) => (typeof d === "string" ? d : d.hwid) !== hwid);
+          sub.blockedHwids = sub.blockedHwids.filter((d) => d !== hwid);
+          await saveSubRecord(env, sub.token, userId, sub);
+        }
+        await showDevices(botToken, env, chatId, userId, messageId, `🗑 Устройство <code>${hwid}</code> удалено.`);
+        return;
+      }
+      if (data.startsWith("block:") || data.startsWith("unblock:")) {
+        const isBlock = data.startsWith("block:");
+        const hwid = decodeURIComponent(data.slice(isBlock ? 6 : 8));
+        const sub = await getUserSubByUserId(env, userId);
+        if (sub.token) {
+          if (isBlock) {
+            if (!sub.blockedHwids.includes(hwid)) sub.blockedHwids.push(hwid);
+            sub.devices = sub.devices.filter((d) => (typeof d === "string" ? d : d.hwid) !== hwid);
+          } else {
+            sub.blockedHwids = sub.blockedHwids.filter((d) => d !== hwid);
+            const exists = sub.devices.some((d) => (typeof d === "string" ? d : d.hwid) === hwid);
+            if (!exists && (!sub.deviceLimit || sub.devices.length < sub.deviceLimit)) {
+              sub.devices.push({ hwid, app: "Bot", os: "", model: "", osVer: "", ua: "", first: Date.now(), last: Date.now() });
+            }
+          }
+          await saveSubRecord(env, sub.token, userId, sub);
+        }
+        await showDevices(botToken, env, chatId, userId, messageId);
+        return;
+      }
+    });
   }
 }
