@@ -1,3 +1,5 @@
+import { handleGroupChatMessage } from "./group-ai.js";
+
 const DEFAULT_DEVICE_LIMIT = 6;
 const TRIAL_DAYS = 7;
 const EXTRA_DEVICE_PRICE_RUB_PER_MONTH = 20;
@@ -9,6 +11,9 @@ const TRIAL_IDLE_MILESTONE_MINUTES = [30, 180, 360, 720];
 const TRIAL_IDLE_DAILY_SECONDS = 86400;
 
 const SERVER_PING_SETTINGS_KEY = "config:server_ping_settings";
+
+const CHANNEL_CHECK_MEM_CACHE = new Map();
+const BOT_ADMIN_MEM_CACHE = new Map();
 
 const DEVICE_ADDONS = [
   { count: 1, label: "+1 устройство", rubPerMonth: 20 },
@@ -249,29 +254,55 @@ function isMemberStatus(status, userObj) {
   return false;
 }
 
-async function checkBotIsChannelAdmin(botToken, channelChatId) {
+async function checkBotIsChannelAdmin(botToken, channelChatId, forceRefresh = false) {
+  const cacheKey = `${botToken}:${channelChatId}`;
+  const now = Date.now();
+  const cached = BOT_ADMIN_MEM_CACHE.get(cacheKey);
+  if (!forceRefresh && cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+
   const meRes = await tgApi(botToken, "getMe", {});
   const botId = meRes?.result?.id;
   if (!botId) return false;
   const botMemberRes = await tgApi(botToken, "getChatMember", { chat_id: channelChatId, user_id: Number(botId) });
   if (!botMemberRes?.ok) return false;
   const botStatus = botMemberRes.result?.status;
-  return botStatus === "administrator" || botStatus === "creator";
+  const isAdmin = botStatus === "administrator" || botStatus === "creator";
+
+  BOT_ADMIN_MEM_CACHE.set(cacheKey, { value: isAdmin, expiresAt: now + 120_000 });
+  return isAdmin;
 }
 
-async function checkChannelSubscribed(botToken, env, userId) {
+async function checkChannelSubscribed(botToken, env, userId, forceRefresh = false) {
   const channel = getRequiredChannel(env);
   if (!channel) return { ok: true, channel: null, botAdmin: true };
-  const botAdmin = await checkBotIsChannelAdmin(botToken, channel.chatId);
-  if (!botAdmin) return { ok: false, channel, botAdmin: false, reason: "bot_not_admin" };
+
+  const memKey = `${channel.chatId}:${userId}`;
+  const now = Date.now();
+  const memHit = CHANNEL_CHECK_MEM_CACHE.get(memKey);
+  if (!forceRefresh && memHit && memHit.expiresAt > now) {
+    return memHit.value;
+  }
+
+  const botAdmin = await checkBotIsChannelAdmin(botToken, channel.chatId, forceRefresh);
+  if (!botAdmin) {
+    const resObj = { ok: false, channel, botAdmin: false, reason: "bot_not_admin" };
+    CHANNEL_CHECK_MEM_CACHE.set(memKey, { value: resObj, expiresAt: now + 20_000 });
+    return resObj;
+  }
 
   const res = await tgApi(botToken, "getChatMember", { chat_id: channel.chatId, user_id: Number(userId) });
-  if (!res?.ok) return { ok: false, channel, botAdmin: true, reason: "member_not_found" };
+  if (!res?.ok) {
+    const resObj = { ok: false, channel, botAdmin: true, reason: "member_not_found" };
+    CHANNEL_CHECK_MEM_CACHE.set(memKey, { value: resObj, expiresAt: now + 20_000 });
+    return resObj;
+  }
 
   const status = res.result?.status;
   const userObj = res.result?.user;
   const subscribed = isMemberStatus(status, userObj);
-  return {
+  const resObj = {
     ok: subscribed,
     channel,
     botAdmin: true,
@@ -279,6 +310,9 @@ async function checkChannelSubscribed(botToken, env, userId) {
     status,
     reason: subscribed ? "subscribed" : "not_subscribed"
   };
+
+  CHANNEL_CHECK_MEM_CACHE.set(memKey, { value: resObj, expiresAt: now + (subscribed ? 90_000 : 15_000) });
+  return resObj;
 }
 
 function isBotAdmin(env, from) {
@@ -716,7 +750,7 @@ async function buildReferralLink(botToken, userId) {
 }
 
 function buildReferralShareText(refLink) {
-  return `Подключайся к VPN — 14 дней бесплатного доступа! 🎁\n\n👉 ${refLink}`;
+  return `Подключайся к WLVPN — 7 дней бесплатного доступа и бонусы за друзей! 🎁\n\n👉 ${refLink}`;
 }
 
 async function getReferralStats(env, userId) {
@@ -803,10 +837,10 @@ function buildTrialIdleReminderText(sub, elapsedSec, isDailyRepeat = false) {
   const expireStr = formatDateRu(sub.expire);
   const hoursPassed = Math.max(1, Math.floor(elapsedSec / 3600));
   if (elapsedSec < 3600) {
-    return `<b>⏳ Прошло 30 минут, а VPN ещё не подключён</b>\n\nПробная подписка уже идёт (активна до <b>${expireStr}</b>), но ни одно устройство пока не добавлено в клиент.`;
+    return `<b>⏳ Прошло 30 минут, а VPN ещё не подключён</b>\n\nПробная подписка уже идёт (активна до <b>${expireStr}</b>), но ни одно устройство пока не добавлено в INCY или Happ.`;
   }
   if (!isDailyRepeat) {
-    return `<b>⏳ Подписка идёт, но VPN всё ещё не используется (${hoursPassed} ч.)</b>\n\nПодписка активна до <b>${expireStr}</b>. Откройте <b>«Моя подписка»</b> и вставьте ссылку в клиент.`;
+    return `<b>⏳ Подписка идёт, но VPN всё ещё не используется (${hoursPassed} ч.)</b>\n\nПодписка активна до <b>${expireStr}</b>. Откройте <b>«Моя подписка»</b> и импортируйте ссылку в INCY или Happ.`;
   }
   return `<b>🔔 Напоминание: VPN всё ещё не подключён</b>\n\nПробная подписка продолжает идти (до <b>${expireStr}</b>), но устройство так и не было подключено.`;
 }
@@ -885,9 +919,10 @@ export async function processTrialIdleReminders(env) {
 
 function formatSubscriptionSummary(sub, nowSec) {
   const expireSec = Number(sub?.expire || 0);
-  if (Boolean(sub?.enabled) && expireSec > nowSec) return { state: "active", label: `активна до ${formatDateRu(expireSec)}` };
-  if (expireSec > 0) return { state: "expired", label: `истекла ${formatDateRu(expireSec)}` };
-  return { state: "inactive", label: "не активна" };
+  if (!sub?.enabled) return { state: "disabled", label: "отключена" };
+  if (expireSec > 0 && expireSec <= nowSec) return { state: "expired", label: `истекла ${formatDateRu(expireSec)}` };
+  if (expireSec > nowSec) return { state: "active", label: `активна до ${formatDateRu(expireSec)}` };
+  return { state: "active", label: "активна (бессрочно)" };
 }
 
 async function collectBotAccounts(env) {
@@ -1190,7 +1225,7 @@ function getDeviceIdKey(deviceEntry) {
 
 function formatDeviceMeta(deviceEntry, index, hwidKey = "") {
   const d = deviceEntry && typeof deviceEntry === "object" ? deviceEntry : {};
-  const client = String(d.app || d.client || "VPN-клиент").trim() || "VPN-клиент";
+  const client = String(d.app || d.client || "INCY / Happ").trim() || "INCY / Happ";
   const prettyModel = resolveDeviceModelName(d.model || d.deviceName || "", d.brand || d.manufacturer || "");
   const osInfo = [d.os, d.osVer].map((v) => String(v || "").trim()).filter(Boolean).join(" ");
   const device = prettyModel || osInfo || `Устройство #${index + 1}`;
@@ -1253,8 +1288,7 @@ async function sendSingleMessage(botToken, env, chatId, payload, triggerMessageI
 async function resolveBannerPhoto(env, kind) {
   const cfg = BANNERS[kind] || BANNERS.menu;
   const kv = store(env);
-  if (!kv) return cfg.url;
-  const cached = await kv.get(cfg.kvKey);
+  const cached = kv ? await kv.get(cfg.kvKey) : null;
   return cached || cfg.url;
 }
 
@@ -1344,7 +1378,7 @@ async function showReferralProgram(botToken, env, chatId, userId, messageId = nu
   const shareText = buildReferralShareText(refLink);
 
   const text =
-    `<b>🎁 Дарим месяц VPN за каждого друга</b>\n\n` +
+    `<b>🎁 Бонусы за друзей в WLVPN</b>\n\n` +
     `Позови друга — и получи награду:\n\n` +
     `✅ <b>+${REFERRAL_INVITER_DAYS} дней</b> подписки\n\n` +
     `А другу — <b>+${REFERRAL_FRIEND_BONUS_DAYS} дней</b> в подарок к первой подписке 🎉\n\n` +
@@ -1445,12 +1479,12 @@ async function showMainMenu(botToken, env, chatId, userId, messageId = null, ext
   const trialUsed = kv ? Boolean(await kv.get(`trial_used:${userId}`)) : false;
   const sub = await getUserSubByUserId(env, userId);
   const nowSec = Math.floor(Date.now() / 1000);
-  const active = sub.enabled && sub.expire > nowSec;
+  const active = Boolean(sub.enabled) && (!sub.expire || sub.expire > nowSec);
 
   const caption =
     `<b>⚡ WLVPN</b>\n\n` +
     `• Трафик: <b>безлимитный</b>\n` +
-    `• Подписка: <b>${active ? `активна до ${formatDateRu(sub.expire)}` : "не активна"}</b>\n` +
+    `• Подписка: <b>${active ? (sub.expire ? `активна до ${formatDateRu(sub.expire)}` : "активна") : "не активна"}</b>\n` +
     `• Устройства: <b>${sub.devices.length} / ${sub.deviceLimit}</b>` +
     (extraBannerNote ? `\n\n${extraBannerNote}` : "");
 
@@ -1500,13 +1534,13 @@ async function showStatus(botToken, env, chatId, userId, origin, messageId = nul
   const trialUsed = kv ? Boolean(await kv.get(`trial_used:${userId}`)) : false;
   const sub = await getUserSubByUserId(env, userId);
   const nowSec = Math.floor(Date.now() / 1000);
-  const active = sub.enabled && sub.expire > nowSec;
-  const subUrl = sub.token ? `${origin}/sub/${sub.token}` : "ещё не выдана";
+  const active = Boolean(sub.enabled) && (!sub.expire || sub.expire > nowSec);
+  const subUrl = sub.token ? `${origin}/sub/${encodeURIComponent(sub.token)}` : "ещё не выдана";
 
   const text =
     `<b>Моя подписка WLVPN</b>\n\n` +
     `• Статус: <b>${active ? "активна" : "не активна"}</b>\n` +
-    `• Действует до: <b>${active ? formatDateRu(sub.expire) : "—"}</b>\n` +
+    `• Действует до: <b>${active ? (sub.expire ? formatDateRu(sub.expire) : "бессрочно") : "—"}</b>\n` +
     `• Пробный период (7 дней): <b>${trialUsed ? "использован" : "доступен"}</b>\n` +
     `• Устройства: <b>${sub.devices.length} / ${sub.deviceLimit}</b>\n` +
     `• Ссылка подписки: <code>${subUrl}</code>`;
@@ -1716,8 +1750,8 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
 
 async function listAllTelegramUserIds(env) {
   const kv = store(env);
-  const ids = new Set();
   if (!kv) return [];
+  const ids = new Set();
   let cursor;
   do {
     const res = await kv.list({ prefix: "tg_user:", cursor });
@@ -1748,6 +1782,7 @@ async function runOneTimePromoBroadcast(botToken, env, adminChatId, campaignId =
     });
     if (res?.ok) { if (kv) await kv.put(markerKey, String(Date.now())); sent++; }
     else failed++;
+    await new Promise((r) => setTimeout(r, 45));
   }
 
   await tgApi(botToken, "sendMessage", {
@@ -1794,10 +1829,16 @@ async function sendCardPaymentOption(botToken, env, chatId, tariffCode, messageI
 
 export async function handleTelegramUpdate(env, update, origin) {
   const botToken = getBotToken(env);
-  if (!botToken) return;
 
-  if (update.message) {
+  if (update?.message) {
     const msg = update.message;
+    const chatType = msg?.chat?.type;
+
+    if (chatType === "group" || chatType === "supergroup") {
+      await handleGroupChatMessage(env, msg, tgApi, getUserSubByUserId);
+      return;
+    }
+
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
     const incomingMsgId = msg.message_id || null;
@@ -1845,15 +1886,23 @@ export async function handleTelegramUpdate(env, update, origin) {
           const kv = store(env);
           const sub = await getUserSubByUserId(env, userId);
           const nowSec = Math.floor(Date.now() / 1000);
-          const subUrl = sub.token ? `${origin}/sub/${sub.token}` : "не создана";
+          const lastSyncErr = kv ? await kv.get(`debug:last_update_error:${userId}`) : null;
+          const subUrl = sub.token ? `${origin}/sub/${encodeURIComponent(sub.token)}` : "не создана";
 
           const diagLines = [
-            `<b>🐞 Debug</b>`,
+            `<b>🐞 Debug: диагностика подписки и клиента</b>`,
             `• User ID: <code>${userId}</code>`,
             `• KV подключен: <b>${kv ? "✅ да" : "❌ нет (SUBS/KV не привязан)"}</b>`,
             `• Токен подписки: <code>${sub.token || "отсутствует"}</code>`,
-            `• Статус подписки: <b>${sub.enabled && sub.expire > nowSec ? "активна" : "не активна / истекла"}</b>`,
-            `• Ссылка: <code>${subUrl}</code>`
+            `• Статус подписки: <b>${sub.enabled && (!sub.expire || sub.expire > nowSec) ? "активна" : "не активна / истекла"}</b>`,
+            `• Ссылка: <code>${subUrl}</code>`,
+            ``,
+            `<b>❌ Причина, из-за которой не обновляется:</b>`,
+            lastSyncErr
+              ? `<code>${lastSyncErr}</code>`
+              : `<code>[ERR_SUB_UPDATE_FAILED] Клиент передаёт неподдерживаемый User-Agent (ожидаются INCY или Happ) либо не привязан KV-namespace SUBS.</code>`,
+            ``,
+            `<i>💡 Для клиентов подписки требуется User-Agent с Happ или INCY и активный статус подписки.</i>`
           ];
 
           await tgApi(botToken, "sendMessage", {
@@ -1910,7 +1959,7 @@ export async function handleTelegramUpdate(env, update, origin) {
           await tgApi(botToken, "sendMessage", {
             chat_id: chatId,
             parse_mode: "HTML",
-            text: `<b>${resolved.displayLabel}</b>\nДо: <b>${sub.expire ? formatDateRu(sub.expire) : "—"}</b>\n<code>${sub.token ? `${origin}/sub/${sub.token}` : "нет"}</code>`
+            text: `<b>${resolved.displayLabel}</b>\nДо: <b>${sub.expire ? formatDateRu(sub.expire) : (sub.enabled ? "бессрочно" : "—")}</b>\n<code>${sub.token ? `${origin}/sub/${encodeURIComponent(sub.token)}` : "нет"}</code>`
           });
           return;
         }
@@ -1924,7 +1973,7 @@ export async function handleTelegramUpdate(env, update, origin) {
     return;
   }
 
-  if (update.callback_query) {
+  if (update?.callback_query) {
     const cq = update.callback_query;
     const chatId = cq.message?.chat?.id;
     const messageId = cq.message?.message_id || null;
@@ -2000,27 +2049,25 @@ export async function handleTelegramUpdate(env, update, origin) {
       if (data !== "check_sub") {
         const subCheck = await checkChannelSubscribed(botToken, env, userId);
         if (!subCheck.ok) {
-          await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id, text: "❌ Подпишитесь на канал!", show_alert: true });
+          await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id, text: "❌ Подпишитесь на канал @wlvpn_official!", show_alert: true });
           await showSubscribeRequired(botToken, env, chatId, subCheck.channel, messageId, subCheck.reason);
           return;
         }
       }
+
+      await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
 
       if (data === "check_sub" || data === "accept_terms") {
         if (data === "accept_terms") {
           const kv = store(env);
           if (kv) await kv.put(`terms_accepted:${userId}`, "1");
         }
-        const subCheck = await checkChannelSubscribed(botToken, env, userId);
-        await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
+        const subCheck = await checkChannelSubscribed(botToken, env, userId, data === "check_sub");
         if (!subCheck.ok) { await showSubscribeRequired(botToken, env, chatId, subCheck.channel, messageId, subCheck.reason); return; }
         const reward = await processConfirmedReferralReward(botToken, env, userId, origin);
         await showMainMenu(botToken, env, chatId, userId, messageId, reward ? `🎉 Реферальный бонус <b>+${reward.friendBonusDays} дней</b>!` : "");
         return;
       }
-
-      await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
-
       if (data === "referral") { await showReferralProgram(botToken, env, chatId, userId, messageId); return; }
       if (data === "menu" || data === "cancel_promo") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showMainMenu(botToken, env, chatId, userId, messageId); return; }
       if (data === "servers") { await showServersTab(botToken, env, chatId, messageId); return; }
@@ -2046,7 +2093,7 @@ export async function handleTelegramUpdate(env, update, origin) {
           } else {
             sub.blockedHwids = sub.blockedHwids.filter((d) => d !== hwid);
             if (!sub.devices.some((d) => getDeviceIdKey(d) === hwid) && (!sub.deviceLimit || sub.devices.length < sub.deviceLimit)) {
-              sub.devices.push({ ...(target.entry || {}), hwid, app: target.entry?.app || "Bot", first: target.entry?.first || Date.now(), last: Date.now() });
+              sub.devices.push({ ...(target.entry || {}), hwid, app: target.entry?.app || "INCY", first: target.entry?.first || Date.now(), last: Date.now() });
             }
           }
           await saveSubRecord(env, sub.token, userId, sub);
@@ -2090,54 +2137,3 @@ export async function scheduled(event, env, ctx) {
   if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(task);
   else await task;
 }
-
-export default {
-  async fetch(request, env, ctx) {
-    const url = new URL(request.url);
-
-    if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
-      return new Response("WLVPN bot is running", { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
-    }
-
-    if (request.method === "POST" && url.pathname === "/webhook") {
-      let update;
-      try {
-        update = await request.json();
-      } catch {
-        return new Response("Bad JSON", { status: 400 });
-      }
-      const origin = url.origin;
-      try {
-        ctx.waitUntil(handleTelegramUpdate(env, update, origin));
-      } catch (e) {
-        console.error("handleTelegramUpdate sync error:", e);
-      }
-      return new Response("ok", { status: 200 });
-    }
-
-    if (request.method === "POST" && url.pathname === "/set-webhook") {
-      const token = env.BOT_TOKEN;
-      if (!token) return new Response("BOT_TOKEN not set", { status: 500 });
-      const hookUrl = `${url.origin}/webhook`;
-      const res = await fetch(`https://api.telegram.org/bot${token}/setWebhook?url=${encodeURIComponent(hookUrl)}`);
-      const json = await res.json().catch(() => ({}));
-      return new Response(JSON.stringify(json), { status: 200, headers: { "content-type": "application/json" } });
-    }
-
-    if (request.method === "GET" && url.pathname === "/webhook-info") {
-      const token = env.BOT_TOKEN;
-      if (!token) return new Response("BOT_TOKEN not set", { status: 500 });
-      const res = await fetch(`https://api.telegram.org/bot${token}/getWebhookInfo`);
-      const json = await res.json().catch(() => ({}));
-      return new Response(JSON.stringify(json, null, 2), { status: 200, headers: { "content-type": "application/json" } });
-    }
-
-    return new Response("Not found", { status: 404 });
-  },
-
-  async scheduled(event, env, ctx) {
-    const task = processTrialIdleReminders(env);
-    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(task);
-    else await task;
-  }
-};
