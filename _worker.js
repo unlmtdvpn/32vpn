@@ -1,11 +1,21 @@
 import { LANDING_HTML, PANEL_HTML, subscriptionPage } from "./site.js";
 import { ADMIN_HTML, devicesSection } from "./admin.js";
-import { handleTelegramUpdate } from "./bot.js";
 import { SERVERS } from "./servers.js";
 
-// ============================================================
-// ЯДРО ВОРКЕРА — КОНФИГИ И МАРШРУТЫ
-// ============================================================
+let handleTelegramUpdate = async () => {};
+let botScheduled = async () => {};
+
+try {
+  const botMod = await import("./bot.js");
+  if (typeof botMod.handleTelegramUpdate === "function") {
+    handleTelegramUpdate = botMod.handleTelegramUpdate;
+  }
+  if (typeof botMod.scheduled === "function") {
+    botScheduled = botMod.scheduled;
+  }
+} catch (_) {
+  // Если bot.js отсутствует в репозитории, админка и подписки продолжат работать
+}
 
 const SOURCE_URL = "https://subs.tgflow.me/a21BGxU1fug3Bg4C";
 const HWID = "1BEF4F22-1340-8D05-2641-3CC6D7CC1B27";
@@ -159,9 +169,6 @@ async function handleGet(url) {
   });
 }
 
-// ============================================================
-// ПОДПИСКИ (хранятся в Cloudflare KV, привязка с именем SUBS)
-// ============================================================
 const ADMIN_PATH = "/admin2026";
 const DEAD_NAME = "⛔ Подписка истекла/отключена";
 const LIMIT_NAME = "📵 Лимит устройств";
@@ -179,6 +186,7 @@ async function getSub(env, token) {
 }
 
 async function listSubs(env) {
+  if (!env.SUBS) return [];
   const keys = [];
   let cursor;
   do {
@@ -330,7 +338,7 @@ function idLookupHtml(initialId, result) {
       resultBlock = `
         <div class="card warn">
           <div class="row"><span>ID:</span><strong>${escapeHtml(result.id)}</strong></div>
-          <p class="muted">Юзернейм для этого ID в базе бота не найден (возможно, пользователь не заходил в бота или не задавал @username).</p>
+          <p class="muted">Юзернейм для этого ID в базе не найден (возможно, пользователь не заходил или не задавал @username).</p>
         </div>`;
     }
   }
@@ -368,7 +376,7 @@ function idLookupHtml(initialId, result) {
 <body>
   <div class="box">
     <h1>🔎 ID в юзернейм</h1>
-    <p class="sub">Поиск сохранённого @username по Telegram ID в базе бота</p>
+    <p class="sub">Поиск сохранённого @username по Telegram ID</p>
     <form method="GET" action="/id">
       <input type="text" name="id" value="${safeId}" placeholder="Например: 8580212778" autofocus />
       <button class="main" type="submit">Найти</button>
@@ -563,10 +571,13 @@ export default {
     env.KV = env.KV || env.SUBS;
     const url = new URL(request.url);
 
-    if (request.method === "POST" && (url.pathname === "/webhook" || url.pathname === "/webhook/")) {
+    if (url.pathname === "/webhook" || url.pathname === "/webhook/") {
+      if (request.method !== "POST") return new Response("OK", { status: 200 });
       const update = await request.json().catch(() => null);
       if (update) {
-        ctx.waitUntil(handleTelegramUpdate(env, update, url.origin));
+        const task = handleTelegramUpdate(env, update, url.origin).catch(() => {});
+        if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(task);
+        else await task;
       }
       return new Response("OK", { status: 200 });
     }
@@ -596,5 +607,14 @@ export default {
     }
 
     return new Response("Not Found", { status: 404 });
+  },
+
+  async scheduled(event, rawEnv, ctx) {
+    const env = { ...(rawEnv || {}) };
+    env.SUBS = env.SUBS || env.KV;
+    env.KV = env.KV || env.SUBS;
+    if (typeof botScheduled === "function") {
+      await botScheduled(event, env, ctx);
+    }
   }
 };
