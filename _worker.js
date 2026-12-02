@@ -1,7 +1,9 @@
 import { LANDING_HTML, PANEL_HTML, subscriptionPage } from "./site.js";
 import { ADMIN_HTML, devicesSection } from "./admin.js";
 import { SERVERS } from "./servers.js";
+import { handleTelegramUpdate, scheduled as botScheduled } from "./bot.js";
 
+const DEFAULT_BOT_TOKEN = "9015410034:AAFrVSNV2Mi_RDhEq-FXDRPFk0g7dLjDuUE";
 const SOURCE_URL = "https://subs.tgflow.me/a21BGxU1fug3Bg4C";
 const HWID = "1BEF4F22-1340-8D05-2641-3CC6D7CC1B27";
 const USER_AGENTS = ["INCY/3.9.7/android", "Happ/1.6.0", "v2rayNG/1.9.16"];
@@ -19,6 +21,16 @@ const HTML_HEADERS = {
   "Content-Type": "text/html; charset=utf-8",
   "Cache-Control": "no-cache"
 };
+
+function normalizeEnv(rawEnv) {
+  const env = { ...(rawEnv || {}) };
+  env.SUBS = env.SUBS || env.KV || null;
+  env.KV = env.KV || env.SUBS || null;
+  if (!env.BOT_TOKEN) {
+    env.BOT_TOKEN = DEFAULT_BOT_TOKEN;
+  }
+  return env;
+}
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -686,11 +698,25 @@ async function handleSub(request, url, env) {
 }
 
 export default {
-  async fetch(request, rawEnv) {
-    const env = { ...(rawEnv || {}) };
-    env.SUBS = env.SUBS || env.KV;
-    env.KV = env.KV || env.SUBS;
+  async fetch(request, rawEnv, ctx) {
+    const env = normalizeEnv(rawEnv);
     const url = new URL(request.url);
+
+    if (url.pathname === "/webhook" || url.pathname === "/webhook/") {
+      if (request.method !== "POST") {
+        return new Response("OK", { status: 200 });
+      }
+      const update = await request.json().catch(() => null);
+      if (update) {
+        const task = handleTelegramUpdate(env, update, url.origin).catch(() => {});
+        if (ctx && typeof ctx.waitUntil === "function") {
+          ctx.waitUntil(task);
+        } else {
+          await task;
+        }
+      }
+      return new Response("OK", { status: 200 });
+    }
 
     if (url.pathname === "/id" || url.pathname.startsWith("/id/")) {
       return handleIdLookup(request, url, env);
@@ -720,5 +746,12 @@ export default {
     }
 
     return new Response("Not Found", { status: 404 });
+  },
+
+  async scheduled(event, rawEnv, ctx) {
+    const env = normalizeEnv(rawEnv);
+    if (typeof botScheduled === "function") {
+      await botScheduled(event, env, ctx);
+    }
   }
 };
