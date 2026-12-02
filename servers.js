@@ -516,7 +516,200 @@ export function buildAuto() {
   };
 }
 
+// Белый список #1 — готовый конфиг для клиента
+const WHITELIST_1 = {
+  "remarks": "🇷🇺 Белый список #1",
+  "meta": { "serverDescription": "wlvpn" },
+  "log": { "loglevel": "warning" },
+  "burstObservatory": {
+    "pingConfig": {
+      "connectivity": "",
+      "destination": "https://www.gstatic.com/generate_204",
+      "interval": "5m",
+      "sampling": 1,
+      "timeout": "5s"
+    },
+    "subjectSelector": ["whitelist-"]
+  },
+  "inbounds": [
+    {
+      "tag": "socks-in",
+      "port": 10808,
+      "listen": "127.0.0.1",
+      "protocol": "socks",
+      "settings": { "auth": "noauth", "udp": true },
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": false }
+    },
+    {
+      "tag": "http-in",
+      "port": 10809,
+      "listen": "127.0.0.1",
+      "protocol": "http",
+      "settings": { "allowTransparent": false },
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": false }
+    },
+    {
+      "tag": "in-t5res",
+      "port": 10829,
+      "listen": "127.0.0.1",
+      "protocol": "dokodemo-door",
+      "settings": { "followRedirect": true, "network": "tcp,udp" },
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true }
+    }
+  ],
+  "dns": {
+    "hosts": {
+      "ads.x5.ru": "91.206.100.25",
+      "ligastavok.ru": "178.248.232.191",
+      "sub-edge-05-1g.whitenw.net": "185.86.145.223",
+      "sub-edge-08-1g.xrent.cloud": "87.242.94.254"
+    },
+    "servers": ["1.1.1.1", "1.0.0.1"],
+    "queryStrategy": "UseIP"
+  },
+  "routing": {
+    "domainMatcher": "hybrid",
+    "domainStrategy": "IPIfNonMatch",
+    "balancers": [
+      {
+        "tag": "balancer-whitelist",
+        "selector": ["whitelist-"],
+        "fallbackTag": "to-t5res",
+        "strategy": {
+          "type": "leastLoad",
+          "settings": {
+            "baselines": ["400ms", "1s"],
+            "expected": 3,
+            "maxRTT": "2s",
+            "tolerance": 0.3
+          }
+        }
+      }
+    ],
+    "rules": [
+      { "type": "field", "network": "udp", "port": "443", "outboundTag": "block" },
+      { "type": "field", "domain": ["geosite:private", "geosite:category-ru"], "outboundTag": "direct" },
+      { "type": "field", "ip": ["geoip:private"], "outboundTag": "direct" },
+      { "type": "field", "network": "tcp,udp", "balancerTag": "balancer-whitelist" }
+    ]
+  },
+  "outbounds": [
+    {
+      "tag": "whitelist-1",
+      "protocol": "vless",
+      "settings": { "vnext": [{ "address": "46.8.21.89", "port": 12443, "users": [{ "id": "6c2f9546-1508-4d08-aa1d-c8871265899f", "encryption": "none", "flow": "" }] }] },
+      "streamSettings": {
+        "network": "xhttp",
+        "security": "reality",
+        "realitySettings": {
+          "fingerprint": "chrome",
+          "publicKey": "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10",
+          "serverName": "ligastavok.ru",
+          "shortId": "f28145401b4f633a",
+          "spiderX": "/"
+        },
+        "xhttpSettings": { "host": "", "mode": "auto", "path": "/" }
+      }
+    },
+    {
+      "tag": "whitelist-2",
+      "protocol": "vless",
+      "settings": { "vnext": [{ "address": "sub-edge-05-1g.whitenw.net", "port": 20001, "users": [{ "id": "6c2f9546-1508-4d08-aa1d-c8871265899f", "encryption": "none", "flow": "" }] }] },
+      "streamSettings": {
+        "network": "xhttp",
+        "security": "reality",
+        "realitySettings": {
+          "fingerprint": "chrome",
+          "publicKey": "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10",
+          "serverName": "ligastavok.ru",
+          "shortId": "f28145401b4f633a",
+          "spiderX": "/"
+        },
+        "sockopt": { "domainStrategy": "UseIP" },
+        "xhttpSettings": { "host": "", "mode": "auto", "path": "/" }
+      }
+    },
+    {
+      "tag": "whitelist-3",
+      "protocol": "vless",
+      "settings": { "vnext": [{ "address": "sub-edge-08-1g.xrent.cloud", "port": 10488, "users": [{ "id": "6c2f9546-1508-4d08-aa1d-c8871265899f", "encryption": "none", "flow": "" }] }] },
+      "streamSettings": {
+        "network": "xhttp",
+        "security": "reality",
+        "realitySettings": {
+          "fingerprint": "chrome",
+          "publicKey": "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10",
+          "serverName": "ligastavok.ru",
+          "shortId": "f28145401b4f633a",
+          "spiderX": "/"
+        },
+        "sockopt": { "domainStrategy": "UseIP" },
+        "xhttpSettings": { "host": "", "mode": "auto", "path": "/" }
+      }
+    },
+    {
+      "tag": "whitelist-4",
+      "protocol": "vless",
+      "settings": { "vnext": [{ "address": "sub-edge-08-1g.xrent.cloud", "port": 10488, "users": [{ "id": "6c2f9546-1508-4d08-aa1d-c8871265899f", "encryption": "none", "flow": "" }] }] },
+      "streamSettings": {
+        "finalmask": { "tcp": [{ "settings": { "delay": "0", "length": "10-20", "packets": "tlshello" }, "type": "fragment" }] },
+        "network": "xhttp",
+        "security": "reality",
+        "realitySettings": {
+          "fingerprint": "firefox",
+          "publicKey": "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs",
+          "serverName": "ads.x5.ru",
+          "shortId": "ab465f2860d26fa9",
+          "spiderX": "/"
+        },
+        "sockopt": { "domainStrategy": "UseIP" },
+        "xhttpSettings": { "host": "", "mode": "auto", "path": "/" }
+      }
+    },
+    {
+      "tag": "whitelist-5",
+      "protocol": "vless",
+      "settings": { "vnext": [{ "address": "sub-edge-05-1g.whitenw.net", "port": 20001, "users": [{ "id": "6c2f9546-1508-4d08-aa1d-c8871265899f", "encryption": "none", "flow": "" }] }] },
+      "streamSettings": {
+        "finalmask": { "tcp": [{ "settings": { "delay": "0", "length": "10-20", "packets": "tlshello" }, "type": "fragment" }] },
+        "network": "xhttp",
+        "security": "reality",
+        "realitySettings": {
+          "fingerprint": "firefox",
+          "publicKey": "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs",
+          "serverName": "ads.x5.ru",
+          "shortId": "ab465f2860d26fa9",
+          "spiderX": "/"
+        },
+        "sockopt": { "domainStrategy": "UseIP" },
+        "xhttpSettings": { "host": "", "mode": "auto", "path": "/" }
+      }
+    },
+    {
+      "tag": "whitelist-6",
+      "protocol": "vless",
+      "settings": { "vnext": [{ "address": "46.8.21.89", "port": 12443, "users": [{ "id": "6c2f9546-1508-4d08-aa1d-c8871265899f", "encryption": "none", "flow": "" }] }] },
+      "streamSettings": {
+        "network": "xhttp",
+        "security": "reality",
+        "realitySettings": {
+          "fingerprint": "chrome",
+          "publicKey": "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10",
+          "serverName": "ligastavok.ru",
+          "shortId": "f28145401b4f633a",
+          "spiderX": "/"
+        },
+        "xhttpSettings": { "host": "", "mode": "auto", "path": "/" }
+      }
+    },
+    { "tag": "direct", "protocol": "freedom", "settings": {} },
+    { "tag": "block", "protocol": "blackhole", "settings": {} },
+    { "tag": "to-t5res", "protocol": "loopback", "settings": { "inboundTag": "in-t5res" } }
+  ]
+};
+
 export const SERVERS = [
   buildAuto(),
-  ...LOCATIONS.map(buildLocation)
+  ...LOCATIONS.map(buildLocation),
+  WHITELIST_1
 ];
