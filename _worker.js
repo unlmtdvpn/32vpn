@@ -4,11 +4,6 @@ import { SERVERS } from "./servers.js";
 import { handleTelegramUpdate, scheduled as botScheduled } from "./bot.js";
 
 const DEFAULT_BOT_TOKEN = "9015410034:AAFrVSNV2Mi_RDhEq-FXDRPFk0g7dLjDuUE";
-const SOURCE_URL = "https://subs.tgflow.me/a21BGxU1fug3Bg4C";
-const HWID = "1BEF4F22-1340-8D05-2641-3CC6D7CC1B27";
-const USER_AGENTS = ["INCY/3.9.7/android", "Happ/1.6.0", "v2rayNG/1.9.16"];
-const GET_TOKEN = "";
-const LINK_RE = /^(vless|vmess|trojan|ss|hysteria2?|hy2|tuic):\/\//i;
 const ALLOWED_UA = /happ|incy/i;
 
 const ADMIN_PATH = "/admin2026";
@@ -225,6 +220,25 @@ async function handleGet(url) {
   }
 
   const { type, configs } = extractConfigs(sub.body);
+  const wantFull = url.searchParams.get("full") === "1" || url.searchParams.get("raw") === "1";
+  const remarkFilter = (url.searchParams.get("remark") || "").trim();
+  const tagFilter = (url.searchParams.get("tag") || "").trim();
+
+  if (wantFull || remarkFilter || tagFilter) {
+    const fullConfigs = getFullServerConfigs({ remark: remarkFilter, tag: tagFilter });
+    return new Response(
+      JSON.stringify(
+        {
+          count: fullConfigs.length,
+          configs: fullConfigs
+        },
+        null,
+        2
+      ),
+      { status: 200, headers: jsonHeaders }
+    );
+  }
+
   if (url.searchParams.get("format") !== "text" || type === "json") {
     const items =
       type === "links"
@@ -790,11 +804,7 @@ export default {
     }
 
     if (url.pathname === "/get" || url.pathname === "/get/") {
-      const hasApi = url.searchParams.has("url") || url.searchParams.has("format");
-      if (!hasApi) {
-        return new Response(PANEL_HTML, { status: 200, headers: HTML_HEADERS });
-      }
-      return handleGet(url);
+      return new Response(PANEL_HTML, { status: 200, headers: HTML_HEADERS });
     }
 
     if (url.pathname === "/") {
