@@ -1,3 +1,9 @@
+/**
+ * Полный массив конфигураций серверов (SERVERS) для WLVPN.
+ * Каждая конфигурация содержит `remarks` и `meta: { serverDescription: "WLVPN" }`,
+ * а также корректные блоки `inbounds`, `outbounds` и `routing`.
+ */
+
 const BASE_INBOUNDS = [
   {
     tag: "socks-in",
@@ -834,4 +840,38 @@ export function getServers() {
   } catch (_) {
     return [];
   }
+}
+
+/**
+ * Возвращает полные конфигурации серверов с фильтрацией по remarks / tag.
+ * @param {Object} [options]
+ * @param {string} [options.remark]
+ * @param {string} [options.tag]
+ * @returns {Array<Object>}
+ */
+export function getFullServerConfigs(options = {}) {
+  const list = getServers();
+  const remarkFilter = String(options?.remark || "").trim().toLowerCase();
+  const tagFilter = String(options?.tag || "").trim().toLowerCase();
+
+  return list
+    .filter((cfg) => {
+      if (!cfg || typeof cfg !== "object") return false;
+      if (remarkFilter && !String(cfg.remarks || "").toLowerCase().includes(remarkFilter)) {
+        return false;
+      }
+      if (tagFilter) {
+        const outbounds = Array.isArray(cfg.outbounds) ? cfg.outbounds : [];
+        const hasTag = outbounds.some((ob) => String(ob?.tag || "").toLowerCase() === tagFilter);
+        if (!hasTag) return false;
+      }
+      return true;
+    })
+    .map((cfg) => ({
+      ...cfg,
+      meta: {
+        ...(cfg.meta && typeof cfg.meta === "object" ? cfg.meta : {}),
+        serverDescription: "WLVPN"
+      }
+    }));
 }
