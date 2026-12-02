@@ -1,6 +1,6 @@
 import { LANDING_HTML, PANEL_HTML, subscriptionPage } from "./site.js";
 import { ADMIN_HTML, devicesSection } from "./admin.js";
-import { SERVERS } from "./servers.js";
+import { SERVERS, getFullServerConfigs } from "./servers.js";
 import { handleTelegramUpdate, scheduled as botScheduled } from "./bot.js";
 
 const DEFAULT_BOT_TOKEN = "9015410034:AAFrVSNV2Mi_RDhEq-FXDRPFk0g7dLjDuUE";
@@ -47,7 +47,37 @@ function jsonResponse(data, status = 200, extra = {}) {
 }
 
 function clientResponse(servers, userinfo, updateHours) {
-  return new Response(JSON.stringify(servers, null, 2), {
+  const normalizedServers = (Array.isArray(servers) ? servers : []).map((srv, idx) => {
+    const obj = srv && typeof srv === "object" ? srv : {};
+    const outbounds = Array.isArray(obj.outbounds) ? obj.outbounds : [];
+    const primaryOb = outbounds.find((o) => o && (o.protocol === "vless" || o.protocol === "hysteria" || o.protocol === "vmess" || o.protocol === "trojan" || o.protocol === "shadowsocks")) || outbounds[0] || {};
+    const vnextFirst = primaryOb?.settings?.vnext?.[0] || null;
+    const resolvedAddress = obj.address || vnextFirst?.address || primaryOb?.settings?.address || "127.0.0.1";
+    const resolvedPort = Number(obj.port || vnextFirst?.port || primaryOb?.settings?.port || 443) || 443;
+    const resolvedProtocol = obj.protocol || primaryOb?.protocol || "vless";
+    const fallbackRemark =
+      obj.remarks ||
+      obj.name ||
+      primaryOb?.tag ||
+      `Сервер #${idx + 1}`;
+
+    return {
+      ...obj,
+      remarks: fallbackRemark,
+      name: obj.name || fallbackRemark,
+      address: resolvedAddress,
+      port: resolvedPort,
+      protocol: resolvedProtocol,
+      meta: {
+        ...(obj.meta && typeof obj.meta === "object" ? obj.meta : {}),
+        serverDescription: "WLVPN",
+        serverName: obj.meta?.serverName || fallbackRemark,
+        name: obj.meta?.name || fallbackRemark
+      }
+    };
+  });
+
+  return new Response(JSON.stringify(normalizedServers, null, 2), {
     status: 200,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
@@ -768,7 +798,7 @@ async function handleSub(request, url, env) {
         if (kv) await kv.put("sub:" + token, JSON.stringify(sub));
       }
     }
-    return clientResponse(SERVERS, subUserinfo(sub), 6);
+    return clientResponse(getFullServerConfigs(), subUserinfo(sub), 6);
   }
 
   return clientResponse([deadServer()], sub ? subUserinfo(sub) : "upload=0; download=0; total=0; expire=0", 1);
