@@ -7,9 +7,6 @@ placement = { mode = "smart" }
 binding = "KV"
 id = "b795add16af1425f980fe319d2907b67"
 
-[triggers]
-crons = ["*/10 * * * *"]
-
 [vars]
 BOT_TOKEN = "9015410034:AAFrVSNV2Mi_RDhEq-FXDRPFk0g7dLjDuUE"
 CARD_ADMIN_USERNAME = "snokyu"
