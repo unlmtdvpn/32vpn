@@ -26,6 +26,8 @@ const BASE_INBOUNDS = [
   }
 ];
 
+const PROBE_URL = "https://cp.cloudflare.com/generate_204";
+
 const deepClone = (obj) => {
   if (typeof structuredClone === "function") {
     try {
@@ -81,11 +83,15 @@ function buildAutoSelectorOutbounds(baseServers) {
 
 function createAutoSelectServerConfig(baseServers) {
   const { proxyOutbounds, whitelistSelectors, otherSelectors, allSelectors } = buildAutoSelectorOutbounds(baseServers);
+  const primarySelectors = whitelistSelectors.length ? whitelistSelectors : allSelectors;
+  const fallbackTarget = otherSelectors[0] || primarySelectors[0] || "direct";
+
   const balancers = [
     {
       tag: "balancer-auto-whitelist",
-      selector: whitelistSelectors.length ? whitelistSelectors : allSelectors,
-      strategy: { type: "leastPing" }
+      selector: primarySelectors,
+      fallbackTag: fallbackTarget,
+      strategy: { type: "random" }
     }
   ];
 
@@ -93,7 +99,8 @@ function createAutoSelectServerConfig(baseServers) {
     balancers.push({
       tag: "balancer-auto-all",
       selector: allSelectors,
-      strategy: { type: "leastPing" }
+      fallbackTag: otherSelectors[0] || "direct",
+      strategy: { type: "random" }
     });
   }
 
@@ -123,7 +130,7 @@ function createAutoSelectServerConfig(baseServers) {
     inbounds: makeBaseInbounds(),
     observatory: {
       subjectSelector: allSelectors,
-      probeURL: "https://www.gstatic.com/generate_204",
+      probeURL: PROBE_URL,
       probeInterval: "1m",
       enableConcurrency: true
     },
@@ -153,7 +160,7 @@ const RAW_SERVERS = [
     inbounds: makeBaseInbounds(),
     observatory: {
       subjectSelector: ["fi-"],
-      probeURL: "https://www.gstatic.com/generate_204",
+      probeURL: PROBE_URL,
       probeInterval: "1m",
       enableConcurrency: true
     },
@@ -163,6 +170,7 @@ const RAW_SERVERS = [
         {
           tag: "balancer-fi",
           selector: ["fi-"],
+          fallbackTag: "fi-1",
           strategy: { type: "leastPing" }
         }
       ],
@@ -246,7 +254,7 @@ const RAW_SERVERS = [
     inbounds: makeBaseInbounds(),
     observatory: {
       subjectSelector: ["nl-"],
-      probeURL: "https://www.gstatic.com/generate_204",
+      probeURL: PROBE_URL,
       probeInterval: "1m",
       enableConcurrency: true
     },
@@ -256,6 +264,7 @@ const RAW_SERVERS = [
         {
           tag: "balancer-nl",
           selector: ["nl-"],
+          fallbackTag: "nl-1",
           strategy: { type: "leastPing" }
         }
       ],
@@ -339,7 +348,7 @@ const RAW_SERVERS = [
     inbounds: makeBaseInbounds(),
     observatory: {
       subjectSelector: ["de-"],
-      probeURL: "https://www.gstatic.com/generate_204",
+      probeURL: PROBE_URL,
       probeInterval: "1m",
       enableConcurrency: true
     },
@@ -349,6 +358,7 @@ const RAW_SERVERS = [
         {
           tag: "balancer-de",
           selector: ["de-"],
+          fallbackTag: "de-1",
           strategy: { type: "leastPing" }
         }
       ],
@@ -488,7 +498,7 @@ const RAW_SERVERS = [
     inbounds: makeBaseInbounds(),
     observatory: {
       subjectSelector: ["es-"],
-      probeURL: "https://www.gstatic.com/generate_204",
+      probeURL: PROBE_URL,
       probeInterval: "1m",
       enableConcurrency: true
     },
@@ -498,6 +508,7 @@ const RAW_SERVERS = [
         {
           tag: "balancer-es",
           selector: ["es-"],
+          fallbackTag: "es-1",
           strategy: { type: "leastPing" }
         }
       ],
@@ -574,15 +585,11 @@ const RAW_SERVERS = [
     remarks: "🇷🇺 Белый список #1",
     meta: { serverDescription: "wlvpn" },
     log: { loglevel: "warning" },
-    burstObservatory: {
-      pingConfig: {
-        connectivity: "",
-        destination: "https://www.gstatic.com/generate_204",
-        interval: "5m",
-        sampling: 1,
-        timeout: "5s"
-      },
-      subjectSelector: ["whitelist-"]
+    observatory: {
+      subjectSelector: ["whitelist-"],
+      probeURL: PROBE_URL,
+      probeInterval: "1m",
+      enableConcurrency: true
     },
     inbounds: [
       {
@@ -647,16 +654,8 @@ const RAW_SERVERS = [
         {
           tag: "balancer-whitelist",
           selector: ["whitelist-"],
-          fallbackTag: "to-t5res",
-          strategy: {
-            type: "leastLoad",
-            settings: {
-              baselines: ["400ms", "1s"],
-              expected: 3,
-              maxRTT: "2s",
-              tolerance: 0.3
-            }
-          }
+          fallbackTag: "whitelist-1",
+          strategy: { type: "leastPing" }
         }
       ],
       rules: [
