@@ -531,7 +531,44 @@ async function handleAdmin(request, url, env) {
   const path = url.pathname.replace(/\/+$/, "");
 
   if (path === ADMIN_PATH) {
-    return new Response(ADMIN_HTML, {
+    const webhookPanel = `
+<div id="wl-webhook-widget" style="max-width:920px;margin:16px auto;padding:16px;border-radius:14px;background:#111827;border:1px solid #1f2937;color:#f3f4f6;font-family:system-ui,-apple-system,sans-serif;">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+    <strong style="font-size:15px;">📡 Вебхук Telegram-бота</strong>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" id="wl-wh-check" style="padding:7px 12px;border-radius:8px;border:1px solid #374151;background:#1f2937;color:#fff;cursor:pointer;font-size:13px;">Проверить вебхук</button>
+      <button type="button" id="wl-wh-set" style="padding:7px 12px;border-radius:8px;border:0;background:#2563eb;color:#fff;cursor:pointer;font-size:13px;font-weight:600;">Привязать вебхук</button>
+    </div>
+  </div>
+  <pre id="wl-wh-out" style="margin:0;padding:10px;border-radius:10px;background:#0b0f17;color:#93c5fd;font-size:12px;overflow:auto;">Нажмите «Проверить вебхук» или «Привязать вебхук».</pre>
+</div>
+<script>
+(function(){
+  const out = document.getElementById("wl-wh-out");
+  const apiBase = ${JSON.stringify(ADMIN_PATH + "/api/webhook")};
+  async function callWh(action) {
+    out.textContent = "Выполняется...";
+    try {
+      const res = await fetch(apiBase, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action })
+      });
+      const data = await res.json();
+      out.textContent = JSON.stringify(data, null, 2);
+    } catch (e) {
+      out.textContent = "Ошибка: " + String(e);
+    }
+  }
+  document.getElementById("wl-wh-check")?.addEventListener("click", () => callWh("info"));
+  document.getElementById("wl-wh-set")?.addEventListener("click", () => callWh("set"));
+})();
+</script>`;
+    const htmlWithWidget = String(ADMIN_HTML || "").includes("</body>")
+      ? String(ADMIN_HTML || "").replace("</body>", webhookPanel + "</body>")
+      : String(ADMIN_HTML || "") + webhookPanel;
+
+    return new Response(htmlWithWidget, {
       status: 200,
       headers: { ...HTML_HEADERS, "X-Robots-Tag": "noindex, nofollow" }
     });
@@ -574,6 +611,32 @@ async function handleAdmin(request, url, env) {
     body = await request.json();
   } catch (_) {
     return jsonResponse({ error: "Некорректный JSON" }, 400);
+  }
+
+  if (route === "webhook") {
+    const botToken = env?.BOT_TOKEN || DEFAULT_BOT_TOKEN;
+    const action = body?.action === "set" ? "set" : "info";
+    const targetUrl = typeof body?.url === "string" && /^https:\/\/\S+/i.test(body.url.trim())
+      ? body.url.trim()
+      : `${url.origin}/webhook`;
+
+    if (!botToken) {
+      return jsonResponse({ ok: false, error: "BOT_TOKEN не задан" }, 400);
+    }
+
+    if (action === "set") {
+      const setRes = await fetch(`https://api.telegram.org/bot${botToken}/setWebhook`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: targetUrl })
+      });
+      const setData = await setRes.json().catch(() => ({ ok: false }));
+      return jsonResponse({ action: "set", targetUrl, telegram: setData }, setData?.ok ? 200 : 502);
+    }
+
+    const infoRes = await fetch(`https://api.telegram.org/bot${botToken}/getWebhookInfo`);
+    const infoData = await infoRes.json().catch(() => ({ ok: false }));
+    return jsonResponse({ action: "info", expectedUrl: `${url.origin}/webhook`, telegram: infoData }, infoData?.ok ? 200 : 502);
   }
 
   const num = (v, d = 0) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : d);
