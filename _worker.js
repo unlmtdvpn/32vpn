@@ -250,7 +250,7 @@ function clientResponse(servers, userinfo, updateHours) {
       "Profile-Title": "wlvpn",
       "Profile-Update-Interval": String(updateHours),
       "Subscription-Userinfo": userinfo,
-      "announce": "wlvpn — быстрый и стабильнвй VPN сервис.",
+      "announce": "wlvpn — быстрый и стабильный VPN сервис. Получить бесплатные дни @snokyu",
       "Cache-Control": "no-cache",
       "Access-Control-Allow-Origin": "*"
     }
