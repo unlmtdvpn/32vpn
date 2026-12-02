@@ -638,6 +638,35 @@ export async function issueSubscriptionToKey(env, accountKey, days, origin, plan
   };
 }
 
+export async function revokeSubscriptionDaysFromKey(env, accountKey, days, origin, meta = {}) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const current = await getUserSubByKey(env, accountKey, meta);
+  const token = current.token || randomToken(24);
+  const removeSec = Math.max(0, Number(days || 0)) * 86400;
+  const currentExpire = Number(current.expire || 0);
+  const baseTs = currentExpire > nowSec ? currentExpire : nowSec;
+  const nextExpire = Math.max(0, baseTs - removeSec);
+  const stillActive = nextExpire > nowSec;
+
+  const updated = await saveSubRecord(
+    env,
+    token,
+    accountKey,
+    {
+      ...current,
+      enabled: stillActive,
+      expire: stillActive ? nextExpire : 0
+    },
+    meta
+  );
+
+  return {
+    sub: { ...updated, token },
+    subUrl: `${origin}/sub/${token}`,
+    stillActive
+  };
+}
+
 export async function issueSubscription(env, userId, days, origin, planType = "paid") {
   return issueSubscriptionToKey(env, String(userId), days, origin, planType);
 }
@@ -900,6 +929,396 @@ export async function processTrialIdleReminders(env) {
     }
     cursor = res.list_complete ? undefined : res.cursor;
   } while (cursor);
+}
+
+// ============================================================
+// АДМИН-ПАНЕЛЬ /ACCOUNTS (ПОИСК, ФИЛЬТР, ВЫДАЧА И СПИСАНИЕ ДНЕЙ)
+// ============================================================
+function formatSubscriptionSummary(sub, nowSec) {
+  const expireSec = Number(sub?.expire || 0);
+  const active = Boolean(sub?.enabled) && expireSec > nowSec;
+  if (active) {
+    return { state: "active", label: `активна до ${formatDateRu(expireSec)}` };
+  }
+  if (expireSec > 0) {
+    return { state: "expired", label: `истекла ${formatDateRu(expireSec)}` };
+  }
+  return { state: "inactive", label: "не активна" };
+}
+
+async function collectBotAccounts(env) {
+  const kv = store(env);
+  const profilesById = new Map();
+  const extraIds = new Set();
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  let cursor;
+  do {
+    const res = await kv.list({ prefix: "tg_user:", cursor });
+    for (const k of res.keys || []) {
+      const id = k.name.slice("tg_user:".length);
+      if (/^\d{4,20}$/.test(id)) {
+        extraIds.add(id);
+      }
+    }
+    cursor = res.list_complete ? undefined : res.cursor;
+  } while (cursor);
+
+  cursor = undefined;
+  do {
+    const res = await kv.list({ prefix: "tg:", cursor });
+    for (const k of res.keys || []) {
+      const id = k.name.slice("tg:".length);
+      if (/^\d{4,20}$/.test(id)) {
+        extraIds.add(id);
+      }
+    }
+    cursor = res.list_complete ? undefined : res.cursor;
+  } while (cursor);
+
+  const summaryStats = {
+    total: 0,
+    active: 0,
+    expired: 0,
+    inactive: 0
+  };
+
+  for (const id of extraIds) {
+    const profile = await kv.get(`tg_user:${id}`, "json");
+    const sub = await getUserSubByUserId(env, id);
+    const refStats = await getReferralStats(env, id);
+    const uname = normalizeUsername(profile?.username || sub?.username || "");
+    const lastActiveMs =
+      Number(profile?.updatedAt || 0) ||
+      (Number(sub?.created || 0) > 1e11 ? Number(sub.created) : Number(sub?.created || 0) * 1000) ||
+      0;
+    const subInfo = formatSubscriptionSummary(sub, nowSec);
+
+    summaryStats.total++;
+    if (subInfo.state === "active") summaryStats.active++;
+    else if (subInfo.state === "expired") summaryStats.expired++;
+    else summaryStats.inactive++;
+
+    profilesById.set(id, {
+      id,
+      username: uname ? `@${uname}` : "—",
+      lastActiveMs,
+      subState: subInfo.state,
+      subStatus: subInfo.label,
+      referralsCount: refStats.invitedCount
+    });
+  }
+
+  const accounts = Array.from(profilesById.values()).sort((a, b) => b.lastActiveMs - a.lastActiveMs);
+  return { accounts, stats: summaryStats };
+}
+
+function formatLastActivityRu(ms) {
+  if (!ms || !Number.isFinite(Number(ms)) || Number(ms) <= 0) {
+    return "нет данных";
+  }
+  return new Date(Number(ms)).toLocaleString("ru-RU", {
+    timeZone: "Europe/Moscow",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
+function normalizeAccountSearchQuery(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  if (/^-?\d{4,20}$/.test(s)) {
+    return { kind: "id", value: s, label: s };
+  }
+  const uname = normalizeUsername(s);
+  if (uname) {
+    return { kind: "username", value: uname, label: `@${uname}` };
+  }
+  const plain = s.replace(/^@+/, "").toLowerCase();
+  return plain ? { kind: "text", value: plain, label: s } : null;
+}
+
+function matchesAccountQuery(acc, queryObj) {
+  if (!queryObj) return true;
+  if (queryObj.kind === "id") {
+    return String(acc.id) === queryObj.value;
+  }
+  const cleanUser = String(acc.username || "").replace(/^@+/, "").toLowerCase();
+  if (queryObj.kind === "username") {
+    return cleanUser === queryObj.value || String(acc.id) === queryObj.value;
+  }
+  return cleanUser.includes(queryObj.value) || String(acc.id).includes(queryObj.value);
+}
+
+function parseSignedDaysToken(tokenStr) {
+  const s = String(tokenStr || "").trim();
+  const m = s.match(/^([+-])(\d{1,4})d?$/i);
+  if (!m) return null;
+  const days = Number(m[2]);
+  if (!Number.isFinite(days) || days <= 0) return null;
+  return m[1] === "-" ? -days : days;
+}
+
+function parseUnsignedDaysToken(tokenStr) {
+  const s = String(tokenStr || "").trim();
+  const m = s.match(/^(\d{1,4})d$/i);
+  if (!m) return null;
+  const days = Number(m[1]);
+  return Number.isFinite(days) && days > 0 ? days : null;
+}
+
+function parseAccountsCommandArgs(text) {
+  const parts = String(text || "").trim().split(/\s+/).slice(1);
+  let filter = "all";
+  let page = 1;
+  let deltaDays = null;
+  const queryParts = [];
+
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const low = part.toLowerCase();
+    if (low === "active" || low === "активные" || low === "act") {
+      filter = "active";
+    } else if (low === "all" || low === "все") {
+      filter = "all";
+    } else if (parseSignedDaysToken(part) !== null) {
+      deltaDays = parseSignedDaysToken(part);
+    } else if (/^\d+$/.test(part) && queryParts.length === 0 && part.length <= 4 && i === parts.length - 1) {
+      page = Math.max(1, Number(part));
+    } else {
+      queryParts.push(part);
+    }
+  }
+
+  if (deltaDays === null && queryParts.length >= 2) {
+    const lastPart = queryParts[queryParts.length - 1];
+    const signed = parseSignedDaysToken(lastPart);
+    const suffixed = parseUnsignedDaysToken(lastPart);
+    const plainNum = /^\d{1,4}$/.test(lastPart) ? Number(lastPart) : null;
+    if (signed !== null) {
+      deltaDays = signed;
+      queryParts.pop();
+    } else if (suffixed !== null) {
+      deltaDays = suffixed;
+      queryParts.pop();
+    } else if (plainNum && plainNum > 0) {
+      deltaDays = plainNum;
+      queryParts.pop();
+    }
+  }
+
+  const search = normalizeAccountSearchQuery(queryParts.join(" "));
+  return { filter, page, search, deltaDays };
+}
+
+async function grantSubscriptionDaysFromAccounts(env, targetId, days, origin) {
+  const uid = String(targetId || "").trim();
+  const numDays = Number(days);
+  if (!/^\d{4,20}$/.test(uid) || !Number.isFinite(numDays) || numDays <= 0) {
+    return null;
+  }
+  const res = await issueSubscriptionToKey(env, uid, numDays, origin, "paid");
+  return {
+    userId: uid,
+    days: numDays,
+    expire: res.sub.expire,
+    subUrl: res.subUrl
+  };
+}
+
+async function revokeSubscriptionDaysFromAccounts(env, targetId, days, origin) {
+  const uid = String(targetId || "").trim();
+  const numDays = Number(days);
+  if (!/^\d{4,20}$/.test(uid) || !Number.isFinite(numDays) || numDays <= 0) {
+    return null;
+  }
+  const res = await revokeSubscriptionDaysFromKey(env, uid, numDays, origin);
+  return {
+    userId: uid,
+    days: numDays,
+    expire: res.sub.expire,
+    stillActive: res.stillActive,
+    subUrl: res.subUrl
+  };
+}
+
+async function sendAccountsPage(
+  botToken,
+  env,
+  chatId,
+  page = 1,
+  messageId = null,
+  filter = "all",
+  search = null,
+  grantBanner = "",
+  pendingAction = null
+) {
+  const safeFilter = filter === "active" ? "active" : "all";
+  const normalizedSearch =
+    typeof search === "string" ? normalizeAccountSearchQuery(search) : search || null;
+  const searchEncoded = normalizedSearch ? encodeURIComponent(normalizedSearch.label) : "";
+
+  const { accounts, stats } = await collectBotAccounts(env);
+  const filtered = accounts.filter((acc) => {
+    if (safeFilter === "active" && acc.subState !== "active") return false;
+    return matchesAccountQuery(acc, normalizedSearch);
+  });
+
+  const pageSize = 15;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(Math.max(1, Number(page) || 1), totalPages);
+  const startIdx = (safePage - 1) * pageSize;
+  const slice = filtered.slice(startIdx, startIdx + pageSize);
+
+  const filterTitle = safeFilter === "active" ? "только активные" : "все пользователи";
+  const headerTitle = normalizedSearch
+    ? `<b>🔎 Поиск «${normalizedSearch.label}» (${filtered.length}) · стр. ${safePage}/${totalPages}</b>`
+    : `<b>👥 Пользователи бота (${filterTitle}) · стр. ${safePage}/${totalPages}</b>`;
+
+  const lines = [
+    headerTitle,
+    `📊 Всего: <b>${stats.total}</b> | 🟢 Активных: <b>${stats.active}</b> | ⏳ Истекло: <b>${stats.expired}</b> | ⚪️ Без подписки: <b>${stats.inactive}</b>`
+  ];
+
+  if (grantBanner) {
+    lines.push(`\n${grantBanner}`);
+  }
+
+  if (pendingAction && pendingAction.userId && pendingAction.days > 0) {
+    const isRevoke = pendingAction.mode === "revoke";
+    lines.push(
+      isRevoke
+        ? `\n⚠️ <b>Подтвердите списание:</b> убавить <b>-${pendingAction.days} дн.</b> у пользователя <code>${pendingAction.userId}</code>?`
+        : `\n⚠️ <b>Подтвердите начисление:</b> выдать <b>+${pendingAction.days} дн.</b> пользователю <code>${pendingAction.userId}</code>?`
+    );
+  }
+
+  lines.push("");
+
+  if (slice.length === 0) {
+    lines.push(
+      normalizedSearch
+        ? `По запросу <code>${normalizedSearch.label}</code> ничего не найдено.`
+        : safeFilter === "active"
+          ? "Пользователей с активной подпиской пока нет."
+          : "Пользователей пока нет."
+    );
+  } else {
+    slice.forEach((acc, idx) => {
+      const num = startIdx + idx + 1;
+      lines.push(
+        `${num}. <b>${acc.username}</b> (<code>${acc.id}</code>)\n` +
+        `   • Подписка: <b>${acc.subStatus}</b> | Рефералов: <b>${acc.referralsCount}</b>\n` +
+        `   • Активность: <i>${formatLastActivityRu(acc.lastActiveMs)}</i>`
+      );
+    });
+  }
+
+  const keyboardRows = [];
+  const navRow = [];
+  if (safePage > 1) {
+    navRow.push({
+      text: "⬅️ Назад",
+      callback_data: `accounts_page:${safeFilter}:${safePage - 1}:${searchEncoded}`
+    });
+  }
+  if (safePage < totalPages) {
+    navRow.push({
+      text: "Далее ➡️",
+      callback_data: `accounts_page:${safeFilter}:${safePage + 1}:${searchEncoded}`
+    });
+  }
+  if (navRow.length > 0) {
+    keyboardRows.push(navRow);
+  }
+
+  if (pendingAction && pendingAction.userId && pendingAction.days > 0) {
+    const isRevoke = pendingAction.mode === "revoke";
+    keyboardRows.push([
+      {
+        text: isRevoke
+          ? `✅ Списать -${pendingAction.days} дн.`
+          : `✅ Подтвердить +${pendingAction.days} дн.`,
+        callback_data: isRevoke
+          ? `acc_revoke_ok:${pendingAction.userId}:${pendingAction.days}:${safeFilter}:${safePage}:${searchEncoded}`
+          : `acc_grant_ok:${pendingAction.userId}:${pendingAction.days}:${safeFilter}:${safePage}:${searchEncoded}`
+      },
+      {
+        text: "❌ Отмена",
+        callback_data: `acc_grant_cancel:${safeFilter}:${safePage}:${searchEncoded}`
+      }
+    ]);
+  } else {
+    const quickTargetAcc = normalizedSearch && filtered.length === 1 ? filtered[0] : null;
+    if (quickTargetAcc) {
+      keyboardRows.push([
+        {
+          text: "+7 дн.",
+          callback_data: `acc_grant:${quickTargetAcc.id}:7:${safeFilter}:${safePage}:${searchEncoded}`
+        },
+        {
+          text: "+14 дн.",
+          callback_data: `acc_grant:${quickTargetAcc.id}:14:${safeFilter}:${safePage}:${searchEncoded}`
+        },
+        {
+          text: "+30 дн.",
+          callback_data: `acc_grant:${quickTargetAcc.id}:30:${safeFilter}:${safePage}:${searchEncoded}`
+        }
+      ]);
+      keyboardRows.push([
+        {
+          text: "-7 дн.",
+          callback_data: `acc_revoke:${quickTargetAcc.id}:7:${safeFilter}:${safePage}:${searchEncoded}`
+        },
+        {
+          text: "-14 дн.",
+          callback_data: `acc_revoke:${quickTargetAcc.id}:14:${safeFilter}:${safePage}:${searchEncoded}`
+        },
+        {
+          text: "-30 дн.",
+          callback_data: `acc_revoke:${quickTargetAcc.id}:30:${safeFilter}:${safePage}:${searchEncoded}`
+        }
+      ]);
+    }
+  }
+
+  const actionRow = [
+    safeFilter === "active"
+      ? { text: "👥 Все пользователи", callback_data: `accounts_page:all:1:${searchEncoded}` }
+      : { text: "🟢 Только активные", callback_data: `accounts_page:active:1:${searchEncoded}` }
+  ];
+
+  if (normalizedSearch) {
+    actionRow.push({
+      text: "❌ Сбросить поиск",
+      callback_data: `accounts_page:${safeFilter}:1:`
+    });
+  }
+
+  keyboardRows.push(actionRow);
+
+  const replyMarkup = { inline_keyboard: keyboardRows };
+
+  if (messageId) {
+    const edited = await tgApi(botToken, "editMessageText", {
+      chat_id: chatId,
+      message_id: messageId,
+      text: lines.join("\n"),
+      parse_mode: "HTML",
+      reply_markup: replyMarkup
+    });
+    if (edited?.ok) return edited;
+  }
+
+  return tgApi(botToken, "sendMessage", {
+    chat_id: chatId,
+    text: lines.join("\n"),
+    parse_mode: "HTML",
+    reply_markup: replyMarkup
+  });
 }
 
 export async function addExtraDevicesToUser(env, userId, addCount) {
@@ -1966,6 +2385,37 @@ export async function handleTelegramUpdate(env, update, origin) {
 
       const adminUser = isBotAdmin(env, msg.from);
       if (adminUser) {
+        if (text === "/accounts" || text.startsWith("/accounts ")) {
+          const { filter, page, search, deltaDays } = parseAccountsCommandArgs(text);
+          let grantBanner = "";
+
+          if (deltaDays !== null && deltaDays !== 0 && search) {
+            const resolved = await resolveStorageKey(env, search.label);
+            const targetId = resolved?.tgUserId || (search.kind === "id" ? search.value : null);
+            if (targetId) {
+              if (deltaDays > 0) {
+                const granted = await grantSubscriptionDaysFromAccounts(env, targetId, deltaDays, origin);
+                if (granted) {
+                  grantBanner =
+                    `✅ Выдано <b>+${granted.days} дн.</b> для <code>${granted.userId}</code> (до <b>${formatDateRu(granted.expire)}</b>)`;
+                }
+              } else {
+                const revoked = await revokeSubscriptionDaysFromAccounts(env, targetId, Math.abs(deltaDays), origin);
+                if (revoked) {
+                  grantBanner = revoked.stillActive
+                    ? `➖ Списано <b>-${revoked.days} дн.</b> у <code>${revoked.userId}</code> (до <b>${formatDateRu(revoked.expire)}</b>)`
+                    : `➖ Списано <b>-${revoked.days} дн.</b> у <code>${revoked.userId}</code> — подписка деактивирована`;
+                }
+              }
+            } else {
+              grantBanner = `⚠️ Не найден Telegram ID для <code>${search.label}</code> — пользователь ещё не заходил в бота.`;
+            }
+          }
+
+          await sendAccountsPage(botToken, env, chatId, page, null, filter, search, grantBanner, null);
+          return;
+        }
+
         if (text === "/broadcast" || text.startsWith("/broadcast ")) {
           const campaignId = text.split(/\s+/)[1] || "freedecember_2026";
           await tgApi(botToken, "sendMessage", {
@@ -2063,6 +2513,133 @@ export async function handleTelegramUpdate(env, update, origin) {
 
     await enqueueChatTask(chatId, async () => {
       await syncTelegramUser(env, cq.from);
+
+      const adminUser = isBotAdmin(env, cq.from);
+
+      if (adminUser && data.startsWith("accounts_page:")) {
+        await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
+        const raw = data.slice("accounts_page:".length);
+        const parts = raw.split(":");
+        let filter = "all";
+        let nextPage = 1;
+        let search = null;
+
+        if (parts.length >= 2) {
+          filter = parts[0] === "active" ? "active" : "all";
+          nextPage = Number(parts[1] || 1);
+          search = parts[2] ? decodeURIComponent(parts[2]) : null;
+        } else {
+          nextPage = Number(parts[0] || 1);
+        }
+
+        await sendAccountsPage(botToken, env, chatId, nextPage, messageId, filter, search, "", null);
+        return;
+      }
+
+      if (adminUser && data.startsWith("acc_grant:")) {
+        await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
+        const parts = data.slice("acc_grant:".length).split(":");
+        const targetId = parts[0];
+        const days = Number(parts[1] || 0);
+        const filter = parts[2] === "active" ? "active" : "all";
+        const nextPage = Number(parts[3] || 1);
+        const search = parts[4] ? decodeURIComponent(parts[4]) : null;
+
+        await sendAccountsPage(
+          botToken,
+          env,
+          chatId,
+          nextPage,
+          messageId,
+          filter,
+          search,
+          "",
+          { mode: "grant", userId: targetId, days }
+        );
+        return;
+      }
+
+      if (adminUser && data.startsWith("acc_revoke:")) {
+        await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
+        const parts = data.slice("acc_revoke:".length).split(":");
+        const targetId = parts[0];
+        const days = Number(parts[1] || 0);
+        const filter = parts[2] === "active" ? "active" : "all";
+        const nextPage = Number(parts[3] || 1);
+        const search = parts[4] ? decodeURIComponent(parts[4]) : null;
+
+        await sendAccountsPage(
+          botToken,
+          env,
+          chatId,
+          nextPage,
+          messageId,
+          filter,
+          search,
+          "",
+          { mode: "revoke", userId: targetId, days }
+        );
+        return;
+      }
+
+      if (adminUser && data.startsWith("acc_grant_ok:")) {
+        await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
+        const parts = data.slice("acc_grant_ok:".length).split(":");
+        const targetId = parts[0];
+        const days = Number(parts[1] || 0);
+        const filter = parts[2] === "active" ? "active" : "all";
+        const nextPage = Number(parts[3] || 1);
+        const search = parts[4] ? decodeURIComponent(parts[4]) : null;
+
+        const granted = await grantSubscriptionDaysFromAccounts(env, targetId, days, origin);
+        const grantBanner = granted
+          ? `✅ Выдано <b>+${granted.days} дн.</b> для <code>${granted.userId}</code> (до <b>${formatDateRu(granted.expire)}</b>)`
+          : "⚠️ Не удалось начислить дни подписки.";
+
+        await sendAccountsPage(botToken, env, chatId, nextPage, messageId, filter, search, grantBanner, null);
+        return;
+      }
+
+      if (adminUser && data.startsWith("acc_revoke_ok:")) {
+        await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
+        const parts = data.slice("acc_revoke_ok:".length).split(":");
+        const targetId = parts[0];
+        const days = Number(parts[1] || 0);
+        const filter = parts[2] === "active" ? "active" : "all";
+        const nextPage = Number(parts[3] || 1);
+        const search = parts[4] ? decodeURIComponent(parts[4]) : null;
+
+        const revoked = await revokeSubscriptionDaysFromAccounts(env, targetId, days, origin);
+        const grantBanner = revoked
+          ? revoked.stillActive
+            ? `➖ Списано <b>-${revoked.days} дн.</b> у <code>${revoked.userId}</code> (до <b>${formatDateRu(revoked.expire)}</b>)`
+            : `➖ Списано <b>-${revoked.days} дн.</b> у <code>${revoked.userId}</code> — подписка деактивирована`
+          : "⚠️ Не удалось списать дни подписки.";
+
+        await sendAccountsPage(botToken, env, chatId, nextPage, messageId, filter, search, grantBanner, null);
+        return;
+      }
+
+      if (adminUser && data.startsWith("acc_grant_cancel:")) {
+        await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
+        const parts = data.slice("acc_grant_cancel:".length).split(":");
+        const filter = parts[0] === "active" ? "active" : "all";
+        const nextPage = Number(parts[1] || 1);
+        const search = parts[2] ? decodeURIComponent(parts[2]) : null;
+
+        await sendAccountsPage(
+          botToken,
+          env,
+          chatId,
+          nextPage,
+          messageId,
+          filter,
+          search,
+          "↩️ Операция отменена.",
+          null
+        );
+        return;
+      }
 
       if (data !== "check_sub") {
         const subCheck = await checkChannelSubscribed(botToken, env, userId);
