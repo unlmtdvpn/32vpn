@@ -58,6 +58,147 @@ const SERVER_STATUS_ITEMS = [
   { name: "Белый список №2", tag: "WL-2", minMs: 20, maxMs: 90 }
 ];
 
+const MODEL_NAME_MAP = {
+  // Honor / Huawei
+  "ELN-L09": "Honor Pad X9",
+  "ELN-W09": "Honor Pad X9 Wi-Fi",
+  "HEY-W09": "Honor Pad 8",
+  "HAY-W09": "Honor Pad 9",
+  "AGM3-L09HN": "Honor Pad X8",
+  "AGM3-W09HN": "Honor Pad X8 Wi-Fi",
+  "ALI-NX1": "Honor X9b",
+  "RMO-NX1": "Honor X9a",
+  "CTR-LX1": "Honor X8a",
+  "TFY-LX1": "Honor X8",
+  "ANY-NX1": "Honor Magic4 Lite",
+  "PGT-N19": "Honor Magic5 Pro",
+  "BVL-N49": "Honor Magic6 Pro",
+  "REA-NX9": "Honor 90",
+  "NTH-NX9": "Honor 50",
+  "FNE-NX9": "Honor 70",
+  "ABR-LX1": "Huawei P50 Pro",
+  "JAD-LX9": "Huawei P50 Pro",
+  "LNA-LX9": "Huawei P60 Pro",
+  "FOA-LX9": "Huawei Nova 11i",
+  "NCO-LX1": "Huawei Nova 10 SE",
+  "NAM-LX9": "Huawei Nova Y70",
+  "EVE-LX9": "Huawei Nova Y90",
+
+  // Apple iPhone / iPad
+  "IPHONE12,1": "iPhone 11",
+  "IPHONE12,3": "iPhone 11 Pro",
+  "IPHONE12,5": "iPhone 11 Pro Max",
+  "IPHONE12,8": "iPhone SE (2-го поколения)",
+  "IPHONE13,1": "iPhone 12 mini",
+  "IPHONE13,2": "iPhone 12",
+  "IPHONE13,3": "iPhone 12 Pro",
+  "IPHONE13,4": "iPhone 12 Pro Max",
+  "IPHONE14,2": "iPhone 13 Pro",
+  "IPHONE14,3": "iPhone 13 Pro Max",
+  "IPHONE14,4": "iPhone 13 mini",
+  "IPHONE14,5": "iPhone 13",
+  "IPHONE14,6": "iPhone SE (3-го поколения)",
+  "IPHONE14,7": "iPhone 14",
+  "IPHONE14,8": "iPhone 14 Plus",
+  "IPHONE15,2": "iPhone 14 Pro",
+  "IPHONE15,3": "iPhone 14 Pro Max",
+  "IPHONE15,4": "iPhone 15",
+  "IPHONE15,5": "iPhone 15 Plus",
+  "IPHONE16,1": "iPhone 15 Pro",
+  "IPHONE16,2": "iPhone 15 Pro Max",
+  "IPHONE17,1": "iPhone 16 Pro",
+  "IPHONE17,2": "iPhone 16 Pro Max",
+  "IPHONE17,3": "iPhone 16",
+  "IPHONE17,4": "iPhone 16 Plus",
+
+  // Samsung Galaxy
+  "SM-A145F": "Samsung Galaxy A14",
+  "SM-A155F": "Samsung Galaxy A15",
+  "SM-A245F": "Samsung Galaxy A24",
+  "SM-A256E": "Samsung Galaxy A25 5G",
+  "SM-A346E": "Samsung Galaxy A34 5G",
+  "SM-A356E": "Samsung Galaxy A35 5G",
+  "SM-A525F": "Samsung Galaxy A52",
+  "SM-A536E": "Samsung Galaxy A53 5G",
+  "SM-A546E": "Samsung Galaxy A54 5G",
+  "SM-A556E": "Samsung Galaxy A55 5G",
+  "SM-S901B": "Samsung Galaxy S22",
+  "SM-S908B": "Samsung Galaxy S22 Ultra",
+  "SM-S911B": "Samsung Galaxy S23",
+  "SM-S916B": "Samsung Galaxy S23+",
+  "SM-S918B": "Samsung Galaxy S23 Ultra",
+  "SM-S921B": "Samsung Galaxy S24",
+  "SM-S926B": "Samsung Galaxy S24+",
+  "SM-S928B": "Samsung Galaxy S24 Ultra",
+  "SM-X210": "Samsung Galaxy Tab A9+",
+  "SM-X216B": "Samsung Galaxy Tab A9+ 5G",
+  "SM-X510": "Samsung Galaxy Tab S9 FE",
+
+  // Xiaomi / Redmi / POCO
+  "23021RAA2Y": "Redmi Note 12 4G",
+  "23028RA60L": "Redmi Note 12 4G",
+  "22101316G": "Redmi Note 12 Pro 5G",
+  "23129RAA4G": "Redmi Note 13 4G",
+  "2312DRA50G": "Redmi Note 13 Pro 5G",
+  "23090RA98G": "Redmi Note 13 Pro+ 5G",
+  "23124RA7EO": "Redmi Note 13",
+  "23076RN4BI": "Redmi 12 5G",
+  "23053RN02Y": "Redmi 12",
+  "23106RN0DA": "Redmi 13C",
+  "22101320G": "POCO X5 Pro 5G",
+  "23122PCD1G": "POCO X6 5G",
+  "2311DRK48G": "POCO X6 Pro 5G",
+  "23049PCD8G": "POCO F5",
+  "24069PC21G": "POCO F6",
+  "23113RKC6G": "POCO F6 Pro",
+  "2211133G": "Xiaomi 13",
+  "2210132G": "Xiaomi 13 Pro",
+  "23127PN0CG": "Xiaomi 14",
+  "23078PND5G": "Xiaomi 13T Pro",
+  "2306EPN60G": "Xiaomi 13T",
+  "23073RPBFG": "Redmi Pad SE",
+
+  // Vivo / iQOO / Realme
+  "I2505": "Vivo iQOO Z10R 5G",
+  "I2218": "Vivo iQOO Z9",
+  "V2250": "Vivo V27",
+  "V2318": "Vivo V30",
+  "RMX3710": "Realme C55",
+  "RMX3830": "Realme Note 50",
+  "RMX3840": "Realme 12 Pro+",
+  "RMX3741": "Realme 11 Pro+"
+};
+
+function resolveDeviceModelName(rawModel, rawBrand = "") {
+  const modelStr = String(rawModel || "").trim();
+  const brandStr = String(rawBrand || "").trim();
+  if (!modelStr && !brandStr) return "";
+
+  const normalizedCode = modelStr
+    .toUpperCase()
+    .replace(/\s*-\s*/g, "-")
+    .replace(/^(HONOR|HUAWEI|SAMSUNG|XIAOMI|REDMI|POCO|REALME|VIVO|IQOO|APPLE)\s+/i, "")
+    .trim();
+
+  if (MODEL_NAME_MAP[normalizedCode]) {
+    return MODEL_NAME_MAP[normalizedCode];
+  }
+
+  const compactCode = normalizedCode.replace(/\s+/g, "");
+  if (MODEL_NAME_MAP[compactCode]) {
+    return MODEL_NAME_MAP[compactCode];
+  }
+
+  if (brandStr && modelStr) {
+    if (modelStr.toLowerCase().startsWith(brandStr.toLowerCase())) {
+      return modelStr;
+    }
+    return `${brandStr} ${modelStr}`;
+  }
+
+  return modelStr || brandStr;
+}
+
 const chatQueues = new Map();
 
 function enqueueChatTask(chatId, taskFn) {
@@ -549,12 +690,13 @@ function formatDeviceMeta(deviceEntry, index, hwidKey = "") {
   const d = deviceEntry && typeof deviceEntry === "object" ? deviceEntry : {};
   const client = String(d.app || d.client || "VPN-клиент").trim() || "VPN-клиент";
 
-  const modelOrOs = [d.model, d.os, d.osVer]
+  const prettyModel = resolveDeviceModelName(d.model || d.deviceName || "", d.brand || d.manufacturer || "");
+  const osInfo = [d.os, d.osVer]
     .map((v) => String(v || "").trim())
     .filter(Boolean)
     .join(" ");
 
-  const device = modelOrOs || `Устройство #${index + 1}`;
+  const device = prettyModel || osInfo || `Устройство #${index + 1}`;
   const hwid = String(d.hwid || hwidKey || "—").trim() || "—";
 
   const locationParts = [d.location, d.region, d.city, d.country]
@@ -562,7 +704,7 @@ function formatDeviceMeta(deviceEntry, index, hwidKey = "") {
     .filter(Boolean);
   const location = Array.from(new Set(locationParts)).join(", ") || "—";
 
-  return { client, device, hwid, location };
+  return { client, device, osInfo, hwid, location };
 }
 
 function getAllDeviceItems(sub) {
@@ -714,6 +856,7 @@ function tariffsKeyboard(adminUsername) {
     const t = TARIFFS[code];
     rows.push([{ text: `${t.title} — ${t.totalRub} ₽`, callback_data: `buy:${t.code}` }]);
   });
+  rows.push([{ text: "➕ Дополнительные услуги", callback_data: "addon_services" }]);
   rows.push([{ text: "💬 Поддержка / Оплата", url: `https://t.me/${adminUsername}` }]);
   rows.push([{ text: "⬅️ Главное меню", callback_data: "menu" }]);
   return { inline_keyboard: rows };
@@ -858,6 +1001,7 @@ async function showTariffs(botToken, env, chatId, messageId = null) {
     `• 3 мес — <b>230 ₽</b>\n` +
     `• 6 мес — <b>430 ₽</b>\n` +
     `• 12 мес — <b>820 ₽</b>\n\n` +
+    `Дополнительные устройства: <b>+${EXTRA_DEVICE_PRICE_RUB_PER_MONTH} ₽/мес</b> за слот.\n` +
     `Безлимитный трафик. Оплата — банковской картой РФ через поддержку.`;
 
   return sendBannerScreen(
@@ -869,6 +1013,51 @@ async function showTariffs(botToken, env, chatId, messageId = null) {
     tariffsKeyboard(adminUsername),
     messageId
   );
+}
+
+async function showAddonServices(botToken, env, chatId, userId, messageId = null, noteText = "") {
+  const adminUsername = getAdminUsername(env);
+  const sub = await getUserSubByUserId(env, userId);
+  const activeCount = sub.devices.filter((d) => Boolean(getDeviceIdKey(d))).length;
+  const baseLimit = getDeviceLimit(env);
+  const extraSlots = Math.max(0, Number(sub.deviceLimit || baseLimit) - baseLimit);
+
+  let text =
+    `<b>➕ Дополнительные услуги WLVPN</b>\n\n` +
+    `• Текущий лимит устройств: <b>${sub.deviceLimit}</b> (занято: <b>${activeCount}</b>)\n` +
+    `• Базовый лимит: <b>${baseLimit}</b>\n` +
+    `• Подключено доп. слотов: <b>+${extraSlots}</b>\n` +
+    `• Стоимость 1 доп. устройства: <b>${EXTRA_DEVICE_PRICE_RUB_PER_MONTH} ₽/мес</b>`;
+
+  if (noteText) {
+    text += `\n\n${noteText}`;
+  }
+
+  const rows = DEVICE_ADDONS.map((addon) => [
+    {
+      text: `➕ ${addon.label} · ${addon.rubPerMonth} ₽/мес`,
+      callback_data: `addon_buy:${addon.count}`
+    }
+  ]);
+
+  if (extraSlots > 0) {
+    rows.push([
+      {
+        text: "➖ Удалить 1 доп. устройство",
+        callback_data: "addon_del:1"
+      }
+    ]);
+  }
+
+  rows.push([{ text: "💬 Поддержка", url: `https://t.me/${adminUsername}` }]);
+  rows.push([{ text: "⬅️ Назад к тарифам", callback_data: "tariffs" }]);
+  rows.push([{ text: "⬅️ Главное меню", callback_data: "menu" }]);
+
+  return sendSingleMessage(botToken, env, chatId, {
+    text,
+    parse_mode: "HTML",
+    reply_markup: { inline_keyboard: rows }
+  }, messageId);
 }
 
 async function showStatus(botToken, env, chatId, userId, origin, messageId = null) {
@@ -930,8 +1119,7 @@ async function showDevices(botToken, env, chatId, userId, messageId = null, note
 
   let body =
     `<b>Устройства (${activeCount} / ${sub.deviceLimit})</b>\n` +
-    `Доп. слоты: <b>+${extraSlots}</b> (базово: <b>${baseLimit}</b>)\n` +
-    `Доп. устройство: <b>${EXTRA_DEVICE_PRICE_RUB_PER_MONTH} ₽/мес</b>\n\n`;
+    `Доп. слоты: <b>+${extraSlots}</b> (базово: <b>${baseLimit}</b>)\n\n`;
 
   if (noteText) {
     body += `${noteText}\n\n`;
@@ -940,9 +1128,9 @@ async function showDevices(botToken, env, chatId, userId, messageId = null, note
   const rows = [];
 
   if (items.length === 0) {
-    body += `Подключённых устройств пока нет. Они появятся после первого обращения клиента по ссылке подписки.\n\n`;
+    body += `Подключённых устройств пока нет. Они появятся после первого обращения клиента по ссылке подписки.`;
   } else {
-    body += `Выберите устройство для управления:\n\n`;
+    body += `Выберите устройство для управления:`;
     items.forEach((item, idx) => {
       const { client, device } = formatDeviceMeta(item.entry, idx, item.key);
       const badge = item.isBlocked ? "🔒" : "📱";
@@ -953,29 +1141,9 @@ async function showDevices(botToken, env, chatId, userId, messageId = null, note
         }
       ]);
     });
-    body += `\n`;
   }
 
-  body += `<b>Дополнительные слоты и услуги:</b>`;
-
-  DEVICE_ADDONS.forEach((addon) => {
-    rows.push([
-      {
-        text: `➕ ${addon.label} · ${addon.rubPerMonth} ₽/мес`,
-        callback_data: `addon_buy:${addon.count}`
-      }
-    ]);
-  });
-
-  if (extraSlots > 0) {
-    rows.push([
-      {
-        text: "➖ Удалить 1 доп. устройство",
-        callback_data: "addon_del:1"
-      }
-    ]);
-  }
-
+  rows.push([{ text: "➕ Дополнительные услуги", callback_data: "addon_services" }]);
   rows.push([{ text: "💬 Поддержка", url: `https://t.me/${adminUsername}` }]);
   rows.push([{ text: "⬅️ Главное меню", callback_data: "menu" }]);
 
@@ -996,12 +1164,13 @@ async function showDeviceManage(botToken, env, chatId, userId, deviceIndex, mess
     return showDevices(botToken, env, chatId, userId, messageId, "⚠️ Устройство не найдено.");
   }
 
-  const { client, device, hwid, location } = formatDeviceMeta(item.entry, idx, item.key);
+  const { client, device, osInfo, hwid, location } = formatDeviceMeta(item.entry, idx, item.key);
   const statusLabel = item.isBlocked ? "🔒 заблокировано" : "🟢 активно";
 
   let text =
     `<b>Управление устройством</b>\n\n` +
-    `• Устройство: <b>${device}</b>\n` +
+    `• Модель: <b>${device}</b>\n` +
+    (osInfo && osInfo !== device ? `• Система: <b>${osInfo}</b>\n` : "") +
     `• Клиент: <b>${client}</b>\n` +
     `• HWID: <code>${hwid}</code>\n` +
     `• Локация: <b>${location}</b>\n` +
@@ -1049,7 +1218,7 @@ async function sendAddonPaymentOption(botToken, env, chatId, count, messageId = 
     reply_markup: {
       inline_keyboard: [
         [{ text: `💳 Оформить +${n} устр. (${rubPerMonth} ₽/мес)`, url: payUrl }],
-        [{ text: "⬅️ Назад к устройствам", callback_data: "devices" }],
+        [{ text: "⬅️ Назад к допуслугам", callback_data: "addon_services" }],
         [{ text: "⬅️ Главное меню", callback_data: "menu" }]
       ]
     }
@@ -1640,6 +1809,10 @@ export async function handleTelegramUpdate(env, update, origin) {
         await showTariffs(botToken, env, chatId, messageId);
         return;
       }
+      if (data === "addon_services") {
+        await showAddonServices(botToken, env, chatId, userId, messageId);
+        return;
+      }
       if (data === "status") {
         await showStatus(botToken, env, chatId, userId, origin, messageId);
         return;
@@ -1718,7 +1891,7 @@ export async function handleTelegramUpdate(env, update, origin) {
           : res.reason === "active_full"
             ? `⚠️ Нельзя снизить лимит ниже числа активных устройств (${res.minAllowed}). Сначала удалите или заблокируйте лишнее устройство.`
             : `⚠️ Доп. слоты не подключены (действует базовый лимит: <b>${res.minAllowed}</b>).`;
-        await showDevices(botToken, env, chatId, userId, messageId, note);
+        await showAddonServices(botToken, env, chatId, userId, messageId, note);
         return;
       }
       if (data === "trial") {
