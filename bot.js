@@ -8,6 +8,17 @@ const TARIFFS = {
   "12m": { code: "12m", title: "12 мес", days: 365, totalRub: 820 }
 };
 
+const PROMOS = {
+  FREEDECEMBER: {
+    code: "FREEDECEMBER",
+    minDays: 14,
+    maxDays: 30,
+    // Действует до конца 3 декабря 2026 года (23:59:59 МСК)
+    expiresAt: Math.floor(new Date("2026-12-03T23:59:59+03:00").getTime() / 1000),
+    description: "бесплатная подписка от 14 до 30 дней"
+  }
+};
+
 const LEGAL_URLS = {
   terms: "https://telegra.ph/Polzovatelskoe-soglashenie-12-01-44",
   privacy: "https://telegra.ph/Politika-konfidencialnosti-12-01-75"
@@ -76,6 +87,15 @@ function formatDateRu(tsSec) {
 function randomToken(len = 24) {
   const bytes = crypto.getRandomValues(new Uint8Array(len));
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").slice(0, len);
+}
+
+function randomIntInclusive(min, max) {
+  const low = Math.ceil(min);
+  const high = Math.floor(max);
+  if (high <= low) return low;
+  const range = high - low + 1;
+  const arr = crypto.getRandomValues(new Uint32Array(1));
+  return low + (arr[0] % range);
 }
 
 function normalizeUsername(raw) {
@@ -413,6 +433,7 @@ function mainMenuKeyboard(trialUsed, adminUsername) {
       { text: "📄 Моя подписка", callback_data: "status" },
       { text: "📱 Устройства", callback_data: "devices" }
     ],
+    [{ text: "🎟 Активировать промокод", callback_data: "promo" }],
     [{ text: `💬 Поддержка (@${adminUsername})`, url: `https://t.me/${adminUsername}` }],
     [
       { text: "📜 Соглашение", url: LEGAL_URLS.terms },
@@ -637,6 +658,189 @@ async function activateTrial(botToken, env, chatId, userId, origin, messageId = 
   }, messageId);
 }
 
+// ============================================================
+// ПРОМОКОДЫ
+// ============================================================
+function promoStateKey(userId) {
+  return `await_promo:${userId}`;
+}
+
+async function showPromoPrompt(botToken, env, chatId, userId, messageId = null) {
+  await store(env).put(promoStateKey(userId), "1", { expirationTtl: 600 });
+
+  return sendSingleMessage(botToken, env, chatId, {
+    parse_mode: "HTML",
+    text:
+      `<b>🎟 Активация промокода</b>\n\n` +
+      `Отправьте промокод ответным сообщением в чат (или введите <code>/promo КОД</code>).`,
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "❌ Отмена", callback_data: "cancel_promo" }]
+      ]
+    }
+  }, messageId);
+}
+
+async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, messageId = null) {
+  const kv = store(env);
+  const adminUsername = getAdminUsername(env);
+  await kv.delete(promoStateKey(userId));
+
+  const code = String(rawCode || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+  const promo = PROMOS[code];
+
+  if (!promo) {
+    return sendSingleMessage(botToken, env, chatId, {
+      parse_mode: "HTML",
+      text: `❌ Промокод <code>${code || "—"}</code> не найден или недействителен.`,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "🎟 Ввести другой код", callback_data: "promo" }],
+          [{ text: "⬅️ Главное меню", callback_data: "menu" }]
+        ]
+      }
+    }, messageId);
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (promo.expiresAt && nowSec > promo.expiresAt) {
+    return sendSingleMessage(botToken, env, chatId, {
+      parse_mode: "HTML",
+      text: `⏳ Срок действия промокода <code>${promo.code}</code> истёк (действовал до ${formatDateRu(promo.expiresAt)}).`,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "⚡ Купить подписку", callback_data: "tariffs" }],
+          [{ text: "⬅️ Главное меню", callback_data: "menu" }]
+        ]
+      }
+    }, messageId);
+  }
+
+  const usedKey = `promo_used:${promo.code}:${userId}`;
+  if (await kv.get(usedKey)) {
+    return sendSingleMessage(botToken, env, chatId, {
+      parse_mode: "HTML",
+      text: `⚠️ Вы уже активировали промокод <code>${promo.code}</code> ранее.`,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "📄 Моя подписка", callback_data: "status" }],
+          [{ text: "⬅️ Главное меню", callback_data: "menu" }]
+        ]
+      }
+    }, messageId);
+  }
+
+  const days = randomIntInclusive(promo.minDays, promo.maxDays);
+  await kv.put(usedKey, JSON.stringify({ days, at: Date.now() }));
+
+  const { sub, subUrl } = await issueSubscription(env, userId, days, origin, "promo");
+
+  return sendSingleMessage(botToken, env, chatId, {
+    parse_mode: "HTML",
+    text:
+      `<b>🎉 Промокод <code>${promo.code}</code> активирован!</b>\n\n` +
+      `• Начислено: <b>${days} дн.</b> бесплатной подписки\n` +
+      `• Действует до: <b>${formatDateRu(sub.expire)}</b>\n` +
+      `• Трафик: <b>безлимитный</b>\n` +
+      `• Ссылка подписки:\n<code>${subUrl}</code>`,
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "📄 Моя подписка", callback_data: "status" }],
+        [{ text: `💬 Поддержка (@${adminUsername})`, url: `https://t.me/${adminUsername}` }],
+        [{ text: "⬅️ Главное меню", callback_data: "menu" }]
+      ]
+    }
+  }, messageId);
+}
+
+// ============================================================
+// ОДНОКРАТНАЯ РАССЫЛКА ПО ВСЕМ ПОЛЬЗОВАТЕЛЯМ БОТА
+// ============================================================
+async function listAllTelegramUserIds(env) {
+  const kv = store(env);
+  const ids = new Set();
+
+  let cursor;
+  do {
+    const res = await kv.list({ prefix: "tg_user:", cursor });
+    for (const k of res.keys) {
+      const id = k.name.slice("tg_user:".length);
+      if (/^\d{4,20}$/.test(id)) ids.add(id);
+    }
+    cursor = res.list_complete ? undefined : res.cursor;
+  } while (cursor);
+
+  cursor = undefined;
+  do {
+    const res = await kv.list({ prefix: "tg:", cursor });
+    for (const k of res.keys) {
+      const id = k.name.slice("tg:".length);
+      if (/^\d{4,20}$/.test(id)) ids.add(id);
+    }
+    cursor = res.list_complete ? undefined : res.cursor;
+  } while (cursor);
+
+  return Array.from(ids);
+}
+
+async function runOneTimePromoBroadcast(botToken, env, adminChatId, campaignId = "freedecember_2026") {
+  const kv = store(env);
+  const userIds = await listAllTelegramUserIds(env);
+
+  const text =
+    `<b>🎁 Подарок от WLVPN к зиме!</b>\n\n` +
+    `Только <b>до 3 декабря</b> (включительно) каждый пользователь может забрать <b>бесплатную подписку от 14 дней до 1 месяца</b>!\n\n` +
+    `🎟 Промокод: <code>freedecember</code>\n\n` +
+    `Нажмите кнопку ниже, чтобы активировать промокод прямо сейчас 👇`;
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [{ text: "🎁 Активировать freedecember", callback_data: "redeem:FREEDECEMBER" }],
+      [{ text: "⬅️ Главное меню", callback_data: "menu" }]
+    ]
+  };
+
+  let sent = 0;
+  let skipped = 0;
+  let failed = 0;
+
+  for (const uid of userIds) {
+    const markerKey = `broadcast_sent:${campaignId}:${uid}`;
+    if (await kv.get(markerKey)) {
+      skipped++;
+      continue;
+    }
+
+    const res = await tgApi(botToken, "sendMessage", {
+      chat_id: uid,
+      text,
+      parse_mode: "HTML",
+      reply_markup: replyMarkup
+    });
+
+    if (res?.ok) {
+      await kv.put(markerKey, String(Date.now()));
+      sent++;
+    } else {
+      failed++;
+    }
+
+    await new Promise((r) => setTimeout(r, 45));
+  }
+
+  await tgApi(botToken, "sendMessage", {
+    chat_id: adminChatId,
+    parse_mode: "HTML",
+    text:
+      `<b>📢 Однократная рассылка завершена</b>\n\n` +
+      `• Кампания: <code>${campaignId}</code>\n` +
+      `• Всего пользователей в базе: <b>${userIds.length}</b>\n` +
+      `• Отправлено сейчас: <b>${sent}</b>\n` +
+      `• Пропущено (уже получали): <b>${skipped}</b>\n` +
+      `• Ошибок (заблокировали бота и т.п.): <b>${failed}</b>`
+  });
+}
+
 async function sendCardPaymentOption(botToken, env, chatId, tariffCode, messageId = null) {
   const tariff = TARIFFS[tariffCode] || TARIFFS["1m"];
   const adminUsername = getAdminUsername(env);
@@ -672,27 +876,52 @@ export async function handleTelegramUpdate(env, update, origin) {
     await syncTelegramUser(env, msg.from);
 
     if (text === "/start") {
+      await store(env).delete(promoStateKey(userId));
       await showLegalConsent(botToken, env, chatId);
       return;
     }
     if (text === "/menu") {
+      await store(env).delete(promoStateKey(userId));
       await showMainMenu(botToken, env, chatId, userId);
       return;
     }
     if (text === "/status") {
+      await store(env).delete(promoStateKey(userId));
       await showStatus(botToken, env, chatId, userId, origin);
       return;
     }
     if (text === "/devices") {
+      await store(env).delete(promoStateKey(userId));
       await showDevices(botToken, env, chatId, userId);
       return;
     }
     if (text === "/tariffs" || text === "/buy") {
+      await store(env).delete(promoStateKey(userId));
       await showTariffs(botToken, env, chatId);
+      return;
+    }
+    if (text === "/promo") {
+      await showPromoPrompt(botToken, env, chatId, userId);
+      return;
+    }
+    if (text.startsWith("/promo ")) {
+      const code = text.slice(7).trim();
+      await redeemPromoCode(botToken, env, chatId, userId, code, origin);
       return;
     }
 
     if (isBotAdmin(env, msg.from)) {
+      if (text === "/broadcast" || text.startsWith("/broadcast ")) {
+        const campaignId = text.split(/\s+/)[1] || "freedecember_2026";
+        await tgApi(botToken, "sendMessage", {
+          chat_id: chatId,
+          parse_mode: "HTML",
+          text: `⏳ Запускаю однократную рассылку (кампания <code>${campaignId}</code>)...`
+        });
+        await runOneTimePromoBroadcast(botToken, env, chatId, campaignId);
+        return;
+      }
+
       if (text.startsWith("/addsub")) {
         const parts = text.split(/\s+/);
         const targetRaw = parts[1];
@@ -753,6 +982,14 @@ export async function handleTelegramUpdate(env, update, origin) {
         return;
       }
     }
+
+    if (text && !text.startsWith("/")) {
+      const awaitingPromo = await store(env).get(promoStateKey(userId));
+      if (awaitingPromo) {
+        await redeemPromoCode(botToken, env, chatId, userId, text, origin);
+        return;
+      }
+    }
   }
 
   if (update.callback_query) {
@@ -772,7 +1009,22 @@ export async function handleTelegramUpdate(env, update, origin) {
       return;
     }
     if (data === "menu") {
+      await store(env).delete(promoStateKey(userId));
       await showMainMenu(botToken, env, chatId, userId, messageId);
+      return;
+    }
+    if (data === "promo") {
+      await showPromoPrompt(botToken, env, chatId, userId, messageId);
+      return;
+    }
+    if (data === "cancel_promo") {
+      await store(env).delete(promoStateKey(userId));
+      await showMainMenu(botToken, env, chatId, userId, messageId);
+      return;
+    }
+    if (data.startsWith("redeem:")) {
+      const code = data.slice(7);
+      await redeemPromoCode(botToken, env, chatId, userId, code, origin, messageId);
       return;
     }
     if (data === "tariffs") {
