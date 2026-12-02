@@ -497,7 +497,7 @@ export async function addExtraDevicesToUser(env, userId, addCount) {
     return { ok: false, error: "Некорректное количество устройств." };
   }
 
-  let sub = await getUserSubByUserId(env, uid);
+  const sub = await getUserSubByUserId(env, uid);
   const token = sub.token || randomToken(24);
   const nextLimit = Number(sub.deviceLimit || getDeviceLimit(env)) + delta;
 
@@ -516,7 +516,7 @@ export async function removeExtraDeviceSlotFromUser(env, userId, removeCount = 1
   const delta = Number(removeCount);
   const baseLimit = getDeviceLimit(env);
 
-  let sub = await getUserSubByUserId(env, uid);
+  const sub = await getUserSubByUserId(env, uid);
   const activeCount = sub.devices.map((d) => (typeof d === "string" ? d : d.hwid)).filter(Boolean).length;
   const minAllowed = Math.max(baseLimit, activeCount);
   const currentLimit = Number(sub.deviceLimit || baseLimit);
@@ -539,6 +539,30 @@ export async function removeExtraDeviceSlotFromUser(env, userId, removeCount = 1
 
   await kv.put(`extra_devices:${uid}`, String(Math.max(0, nextLimit - baseLimit)));
   return { ok: true, sub: { ...updated, token } };
+}
+
+function formatDeviceDisplay(deviceEntry, index) {
+  if (typeof deviceEntry === "string") {
+    return {
+      client: "VPN-клиент",
+      device: `Устройство #${index + 1}`
+    };
+  }
+
+  const d = deviceEntry && typeof deviceEntry === "object" ? deviceEntry : {};
+  const client = String(d.app || d.client || "VPN-клиент").trim() || "VPN-клиент";
+
+  const modelOrOs = [d.model, d.os, d.osVer]
+    .map((v) => String(v || "").trim())
+    .filter(Boolean)
+    .join(" ");
+
+  const device = modelOrOs || `Устройство #${index + 1}`;
+  return { client, device };
+}
+
+function getDeviceIdKey(deviceEntry) {
+  return typeof deviceEntry === "string" ? deviceEntry : String(deviceEntry?.hwid || "").trim();
 }
 
 function lastWindowKey(chatId) {
@@ -879,13 +903,21 @@ async function showStatus(botToken, env, chatId, userId, origin, messageId = nul
 async function showDevices(botToken, env, chatId, userId, messageId = null, noteText = "") {
   const adminUsername = getAdminUsername(env);
   const sub = await getUserSubByUserId(env, userId);
-  const activeHwids = sub.devices.map((d) => (typeof d === "string" ? d : d.hwid)).filter(Boolean);
-  const allHwids = Array.from(new Set([...activeHwids, ...sub.blockedHwids]));
+
+  const activeEntries = sub.devices.filter((d) => Boolean(getDeviceIdKey(d)));
+  const activeKeys = new Set(activeEntries.map((d) => getDeviceIdKey(d)));
+  const blockedOnlyKeys = sub.blockedHwids.filter((id) => id && !activeKeys.has(id));
+
+  const combinedItems = [
+    ...activeEntries.map((entry) => ({ key: getDeviceIdKey(entry), entry, blocked: false })),
+    ...blockedOnlyKeys.map((key) => ({ key, entry: null, blocked: true }))
+  ];
+
   const baseLimit = getDeviceLimit(env);
   const extraSlots = Math.max(0, Number(sub.deviceLimit || baseLimit) - baseLimit);
 
   let body =
-    `<b>Устройства (${activeHwids.length} / ${sub.deviceLimit})</b>\n` +
+    `<b>Устройства (${activeEntries.length} / ${sub.deviceLimit})</b>\n` +
     `Доп. слоты: <b>+${extraSlots}</b> (базово: <b>${baseLimit}</b>)\n` +
     `Доп. устройство: <b>${EXTRA_DEVICE_PRICE_RUB_PER_MONTH} ₽/мес</b>\n\n`;
 
@@ -895,20 +927,22 @@ async function showDevices(botToken, env, chatId, userId, messageId = null, note
 
   const rows = [];
 
-  if (allHwids.length === 0) {
+  if (combinedItems.length === 0) {
     body += `Подключённых устройств пока нет. Они появятся после первого обращения клиента по ссылке подписки.\n\n`;
   } else {
-    allHwids.forEach((hwid, idx) => {
-      const isBlocked = sub.blockedHwids.includes(hwid);
-      body += `${idx + 1}. <code>${hwid}</code> — <b>${isBlocked ? "🔒 заблокировано" : "активно"}</b>\n`;
+    combinedItems.forEach((item, idx) => {
+      const { client, device } = formatDeviceDisplay(item.entry, idx);
+      const isBlocked = item.blocked || sub.blockedHwids.includes(item.key);
+      const stateLabel = isBlocked ? "🔒 заблокировано" : "активно";
+      body += `${idx + 1}. Клиент: <b>${client}</b> · Устройство: <b>${device}</b> — <b>${stateLabel}</b>\n`;
       rows.push([
         {
           text: isBlocked ? `🔓 Разблокировать #${idx + 1}` : `🔒 Заблокировать #${idx + 1}`,
-          callback_data: `${isBlocked ? "unblock" : "block"}:${encodeURIComponent(hwid)}`
+          callback_data: `${isBlocked ? "unblock" : "block"}:${encodeURIComponent(item.key)}`
         },
         {
           text: `🗑 Удалить #${idx + 1}`,
-          callback_data: `rmdev:${encodeURIComponent(hwid)}`
+          callback_data: `rmdev:${encodeURIComponent(item.key)}`
         }
       ]);
     });
@@ -1601,7 +1635,7 @@ export async function handleTelegramUpdate(env, update, origin) {
           sub.blockedHwids = sub.blockedHwids.filter((d) => d !== hwid);
           await saveSubRecord(env, sub.token, userId, sub);
         }
-        await showDevices(botToken, env, chatId, userId, messageId, `🗑 Устройство <code>${hwid}</code> удалено.`);
+        await showDevices(botToken, env, chatId, userId, messageId, `🗑 Устройство удалено.`);
         return;
       }
       if (data.startsWith("block:") || data.startsWith("unblock:")) {
