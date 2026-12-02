@@ -5,6 +5,9 @@ const EXTRA_DEVICE_PRICE_RUB_PER_MONTH = 20;
 const REFERRAL_INVITER_DAYS = 14;
 const REFERRAL_FRIEND_BONUS_DAYS = 7;
 
+const TRIAL_IDLE_MILESTONE_MINUTES = [30, 180, 360, 720];
+const TRIAL_IDLE_DAILY_SECONDS = 86400;
+
 const DEVICE_ADDONS = [
   { count: 1, label: "+1 устройство", rubPerMonth: 20 },
   { count: 2, label: "+2 устройства", rubPerMonth: 40 },
@@ -763,6 +766,142 @@ async function processConfirmedReferralReward(botToken, env, invitedUserId, orig
   };
 }
 
+// ============================================================
+// НАПОМИНАНИЯ О НЕИСПОЛЬЗОВАННОЙ ПОДПИСКЕ БЕЗ УСТРОЙСТВА
+// ============================================================
+async function registerTrialIdleTracking(env, userId, startSec = null) {
+  const kv = store(env);
+  const uid = String(userId);
+  const nowSec = startSec || Math.floor(Date.now() / 1000);
+
+  await kv.put(`trial_started_at:${uid}`, String(nowSec));
+  await kv.delete(`trial_idle_daily_at:${uid}`);
+  for (const mins of TRIAL_IDLE_MILESTONE_MINUTES) {
+    await kv.delete(`trial_idle_reminded:${uid}:${mins}`);
+  }
+}
+
+async function clearTrialIdleTracking(env, userId) {
+  const kv = store(env);
+  const uid = String(userId);
+  await kv.delete(`trial_started_at:${uid}`);
+  await kv.delete(`trial_idle_daily_at:${uid}`);
+  for (const mins of TRIAL_IDLE_MILESTONE_MINUTES) {
+    await kv.delete(`trial_idle_reminded:${uid}:${mins}`);
+  }
+}
+
+function buildTrialIdleReminderText(sub, elapsedSec, isDailyRepeat = false) {
+  const expireStr = formatDateRu(sub.expire);
+  const hoursPassed = Math.max(1, Math.floor(elapsedSec / 3600));
+
+  if (elapsedSec < 3600) {
+    return (
+      `<b>⏳ Прошло 30 минут, а VPN ещё не подключён</b>\n\n` +
+      `Пробная подписка уже идёт (активна до <b>${expireStr}</b>), но ни одно устройство пока не добавлено в клиент.\n\n` +
+      `Вставьте ссылку подписки в ваш VPN-клиент, чтобы начать пользоваться безлимитным доступом.`
+    );
+  }
+
+  if (!isDailyRepeat) {
+    return (
+      `<b>⏳ Подписка идёт, но VPN всё ещё не используется (${hoursPassed} ч.)</b>\n\n` +
+      `К вашему аккаунту до сих пор не подключено ни одно устройство (подписка активна до <b>${expireStr}</b>).\n\n` +
+      `Откройте раздел <b>«Моя подписка»</b>, скопируйте ссылку и вставьте её в клиент.`
+    );
+  }
+
+  return (
+    `<b>🔔 Напоминание: VPN всё ещё не подключён</b>\n\n` +
+    `Пробная подписка продолжает идти (до <b>${expireStr}</b>), но устройство так и не было подключено.\n\n` +
+    `Добавьте ссылку подписки в VPN-клиент, чтобы не терять дни доступа.`
+  );
+}
+
+export async function processTrialIdleReminders(env) {
+  const kv = store(env);
+  const botToken = getBotToken(env);
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  let cursor;
+  do {
+    const res = await kv.list({ prefix: "trial_started_at:", cursor });
+    for (const keyObj of res.keys || []) {
+      const uid = keyObj.name.slice("trial_started_at:".length);
+      if (!/^\d{4,20}$/.test(uid)) continue;
+
+      const sub = await getUserSubByUserId(env, uid);
+      const activeDevicesCount = sub.devices.filter((d) => Boolean(getDeviceIdKey(d))).length;
+      const subActive = sub.enabled && sub.expire > nowSec;
+
+      if (!subActive || activeDevicesCount > 0) {
+        await clearTrialIdleTracking(env, uid);
+        continue;
+      }
+
+      const startedRaw = await kv.get(`trial_started_at:${uid}`);
+      const startedSec = Number(startedRaw || 0);
+      if (!startedSec) continue;
+
+      const elapsedSec = nowSec - startedSec;
+      if (elapsedSec < 30 * 60) continue;
+
+      let sentMessage = false;
+
+      for (const mins of TRIAL_IDLE_MILESTONE_MINUTES) {
+        const thresholdSec = mins * 60;
+        const markerKey = `trial_idle_reminded:${uid}:${mins}`;
+        const alreadySent = await kv.get(markerKey);
+        if (elapsedSec >= thresholdSec && !alreadySent) {
+          const text = buildTrialIdleReminderText(sub, elapsedSec, false);
+          const tgRes = await tgApi(botToken, "sendMessage", {
+            chat_id: Number(uid),
+            parse_mode: "HTML",
+            text,
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "📄 Моя подписка", callback_data: "status" }],
+                [{ text: "⬅️ Главное меню", callback_data: "menu" }]
+              ]
+            }
+          });
+          if (tgRes?.ok) {
+            await kv.put(markerKey, String(nowSec));
+            if (mins === 720) {
+              await kv.put(`trial_idle_daily_at:${uid}`, String(nowSec));
+            }
+            sentMessage = true;
+          }
+          break;
+        }
+      }
+
+      if (!sentMessage && elapsedSec >= 720 * 60) {
+        const lastDailyRaw = await kv.get(`trial_idle_daily_at:${uid}`);
+        const lastDailySec = Number(lastDailyRaw || 720 * 60 + startedSec);
+        if (nowSec - lastDailySec >= TRIAL_IDLE_DAILY_SECONDS) {
+          const text = buildTrialIdleReminderText(sub, elapsedSec, true);
+          const tgRes = await tgApi(botToken, "sendMessage", {
+            chat_id: Number(uid),
+            parse_mode: "HTML",
+            text,
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "📄 Моя подписка", callback_data: "status" }],
+                [{ text: "⬅️ Главное меню", callback_data: "menu" }]
+              ]
+            }
+          });
+          if (tgRes?.ok) {
+            await kv.put(`trial_idle_daily_at:${uid}`, String(nowSec));
+          }
+        }
+      }
+    }
+    cursor = res.list_complete ? undefined : res.cursor;
+  } while (cursor);
+}
+
 export async function addExtraDevicesToUser(env, userId, addCount) {
   const kv = store(env);
   const uid = String(userId);
@@ -1411,6 +1550,10 @@ async function activateTrial(botToken, env, chatId, userId, origin, messageId = 
   const { sub, subUrl, bonusDaysAdded } = await issueSubscription(env, userId, TRIAL_DAYS, origin, "trial");
   const totalDaysGranted = TRIAL_DAYS + (bonusDaysAdded || 0);
 
+  if (sub.devices.length === 0) {
+    await registerTrialIdleTracking(env, userId, Math.floor(Date.now() / 1000));
+  }
+
   await sendSingleMessage(botToken, env, chatId, {
     parse_mode: "HTML",
     text:
@@ -2048,6 +2191,9 @@ export async function handleTelegramUpdate(env, update, origin) {
             }
           }
           await saveSubRecord(env, sub.token, userId, sub);
+          if (sub.devices.length > 0) {
+            await clearTrialIdleTracking(env, userId);
+          }
         }
         await showDeviceManage(
           botToken,
@@ -2108,5 +2254,14 @@ export async function handleTelegramUpdate(env, update, origin) {
         return;
       }
     });
+  }
+}
+
+export async function scheduled(event, env, ctx) {
+  const task = processTrialIdleReminders(env);
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(task);
+  } else {
+    await task;
   }
 }
