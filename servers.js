@@ -1,3 +1,4 @@
+```javascript
 /**
  * Полный массив конфигураций серверов (SERVERS) для WLVPN.
  * Каждая конфигурация содержит `remarks` и `meta: { serverDescription: "WLVPN" }`,
@@ -48,7 +49,11 @@ export const SERVERS = [
   // 🇫🇮 Финляндия
   {
     remarks: "🇫🇮 Финляндия",
-    meta: { serverDescription: "WLVPN" },
+    name: "🇫🇮 Финляндия",
+    address: "5249cex.fi22.h1clayd.shop",
+    port: 443,
+    protocol: "vless",
+    meta: { serverDescription: "WLVPN", serverName: "🇫🇮 Финляндия", name: "🇫🇮 Финляндия" },
     log: { loglevel: "warning" },
     dns: {
       servers: ["1.1.1.1", "1.0.0.1"],
@@ -141,7 +146,11 @@ export const SERVERS = [
   // 🇳🇱 Нидерланды
   {
     remarks: "🇳🇱 Нидерланды",
-    meta: { serverDescription: "WLVPN" },
+    name: "🇳🇱 Нидерланды",
+    address: "b3a336x.nl4.h1clayd.click",
+    port: 443,
+    protocol: "vless",
+    meta: { serverDescription: "WLVPN", serverName: "🇳🇱 Нидерланды", name: "🇳🇱 Нидерланды" },
     log: { loglevel: "warning" },
     dns: {
       servers: ["1.1.1.1", "1.0.0.1"],
@@ -234,7 +243,11 @@ export const SERVERS = [
   // 🇩🇪 Германия
   {
     remarks: "🇩🇪 Германия",
-    meta: { serverDescription: "WLVPN" },
+    name: "🇩🇪 Германия",
+    address: "e1efc1x.de21.h1clayd.click",
+    port: 443,
+    protocol: "vless",
+    meta: { serverDescription: "WLVPN", serverName: "🇩🇪 Германия", name: "🇩🇪 Германия" },
     log: { loglevel: "warning" },
     dns: {
       servers: ["1.1.1.1", "1.0.0.1"],
@@ -327,7 +340,11 @@ export const SERVERS = [
   // 🇵🇱 Польша
   {
     remarks: "🇵🇱 Польша",
-    meta: { serverDescription: "WLVPN" },
+    name: "🇵🇱 Польша",
+    address: "7cda73x.pl14.h1clayd.shop",
+    port: 443,
+    protocol: "vless",
+    meta: { serverDescription: "WLVPN", serverName: "🇵🇱 Польша", name: "🇵🇱 Польша" },
     log: { loglevel: "warning" },
     dns: {
       servers: ["1.1.1.1", "1.0.0.1"],
@@ -383,7 +400,11 @@ export const SERVERS = [
   // 🇪🇸 Испания
   {
     remarks: "🇪🇸 Испания",
-    meta: { serverDescription: "WLVPN" },
+    name: "🇪🇸 Испания",
+    address: "7c5fbcx.es4.h1clayd.click",
+    port: 443,
+    protocol: "vless",
+    meta: { serverDescription: "WLVPN", serverName: "🇪🇸 Испания", name: "🇪🇸 Испания" },
     log: { loglevel: "warning" },
     dns: {
       servers: ["1.1.1.1", "1.0.0.1"],
@@ -476,7 +497,11 @@ export const SERVERS = [
   // 🇷🇺 Белый список #1
   {
     remarks: "🇷🇺 Белый список #1",
-    meta: { serverDescription: "WLVPN" },
+    name: "🇷🇺 Белый список #1",
+    address: "46.8.21.89",
+    port: 12443,
+    protocol: "vless",
+    meta: { serverDescription: "WLVPN", serverName: "🇷🇺 Белый список #1", name: "🇷🇺 Белый список #1" },
     log: { loglevel: "warning" },
     burstObservatory: {
       pingConfig: {
@@ -875,3 +900,4 @@ export function getFullServerConfigs(options = {}) {
       }
     }));
 }
+```
