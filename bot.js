@@ -205,11 +205,11 @@ function enqueueChatTask(chatId, taskFn) {
 }
 
 function store(env) {
-  return env?.SUBS || env?.KV;
+  return env?.SUBS || env?.KV || null;
 }
 
 function getBotToken(env) {
-  return env?.BOT_TOKEN || "9015410034:AAFrVSNV2Mi_RDhEq-FXDRPFk0g7dLjDuUE";
+  return env?.BOT_TOKEN || "";
 }
 
 function getAdminUsername(env) {
@@ -290,12 +290,17 @@ function isBotAdmin(env, from) {
 }
 
 export async function tgApi(botToken, method, payload = {}) {
-  const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  return res.json().catch(() => ({ ok: false }));
+  if (!botToken) return { ok: false, description: "BOT_TOKEN is not set" };
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    return await res.json().catch(() => ({ ok: false }));
+  } catch (e) {
+    return { ok: false, description: String(e) };
+  }
 }
 
 function formatDateRu(tsSec) {
@@ -486,6 +491,7 @@ function parseTargetInput(raw) {
 export async function syncTelegramUser(env, from) {
   if (!from?.id) return null;
   const kv = store(env);
+  if (!kv) return null;
   const uid = String(from.id);
   const uname = normalizeUsername(from.username);
   const prevProfile = (await kv.get(`tg_user:${uid}`, "json")) || {};
@@ -523,6 +529,7 @@ async function resolveStorageKey(env, targetStr) {
   const parsed = parseTargetInput(targetStr);
   if (!parsed) return null;
   const kv = store(env);
+  if (!kv) return null;
   if (parsed.kind === "id") {
     const profile = await kv.get(`tg_user:${parsed.value}`, "json");
     return {
@@ -541,39 +548,30 @@ async function resolveStorageKey(env, targetStr) {
 
 export async function getUserSubByKey(env, accountKey, meta = {}) {
   const kv = store(env);
+  const fallbackName = meta.username ? `@${meta.username}` : `ID ${accountKey}`;
+  if (!kv) {
+    return {
+      token: null, name: fallbackName, enabled: false, total: 0, used: 0, expire: 0,
+      deviceLimit: getDeviceLimit(env), devices: [], blockedHwids: [], planType: null,
+      username: meta.username || null
+    };
+  }
   let token = await kv.get(`tg:${accountKey}`);
   if (!token && !String(accountKey).startsWith("user:") && meta.username) {
     token = await kv.get(`tg:user:${meta.username}`);
   }
-  const fallbackName = meta.username ? `@${meta.username}` : `ID ${accountKey}`;
   if (!token) {
     return {
-      token: null,
-      name: fallbackName,
-      enabled: false,
-      total: 0,
-      used: 0,
-      expire: 0,
-      deviceLimit: getDeviceLimit(env),
-      devices: [],
-      blockedHwids: [],
-      planType: null,
+      token: null, name: fallbackName, enabled: false, total: 0, used: 0, expire: 0,
+      deviceLimit: getDeviceLimit(env), devices: [], blockedHwids: [], planType: null,
       username: meta.username || null
     };
   }
   const sub = await kv.get(`sub:${token}`, "json");
   if (!sub) {
     return {
-      token: null,
-      name: fallbackName,
-      enabled: false,
-      total: 0,
-      used: 0,
-      expire: 0,
-      deviceLimit: getDeviceLimit(env),
-      devices: [],
-      blockedHwids: [],
-      planType: null,
+      token: null, name: fallbackName, enabled: false, total: 0, used: 0, expire: 0,
+      deviceLimit: getDeviceLimit(env), devices: [], blockedHwids: [], planType: null,
       username: meta.username || null
     };
   }
@@ -599,6 +597,7 @@ export async function getUserSubByUserId(env, userId) {
 
 export async function saveSubRecord(env, token, accountKey, sub, meta = {}) {
   const kv = store(env);
+  if (!kv) return sub;
   const isUserOnly = String(accountKey).startsWith("user:");
   const tgUserId = !isUserOnly ? String(accountKey) : (meta.tgUserId || sub.tgUserId || null);
   const username = meta.username || sub.username || (isUserOnly ? String(accountKey).slice(5) : null);
@@ -629,6 +628,7 @@ async function consumeFriendReferralBonusDays(env, accountKey) {
   const keyStr = String(accountKey);
   if (!/^\d{4,20}$/.test(keyStr)) return 0;
   const kv = store(env);
+  if (!kv) return 0;
   const bonusKey = `ref_friend_bonus:${keyStr}`;
   const bonusDays = Number((await kv.get(bonusKey)) || 0);
   if (Number.isFinite(bonusDays) && bonusDays > 0) {
@@ -721,6 +721,7 @@ function buildReferralShareText(refLink) {
 
 async function getReferralStats(env, userId) {
   const kv = store(env);
+  if (!kv) return { invitedCount: 0, earnedDays: 0, pendingFriendBonusDays: 0 };
   const uid = String(userId);
   return {
     invitedCount: Number((await kv.get(`ref_count:${uid}`)) || 0) || 0,
@@ -731,6 +732,7 @@ async function getReferralStats(env, userId) {
 
 async function recordPendingReferral(env, invitedUserId, rawReferrerId) {
   const kv = store(env);
+  if (!kv) return false;
   const invitedId = String(invitedUserId);
   const refId = String(rawReferrerId || "").trim();
   if (!/^\d{4,20}$/.test(refId) || refId === invitedId) return false;
@@ -742,6 +744,7 @@ async function recordPendingReferral(env, invitedUserId, rawReferrerId) {
 
 async function processConfirmedReferralReward(botToken, env, invitedUserId, origin) {
   const kv = store(env);
+  if (!kv) return null;
   const invitedId = String(invitedUserId);
   if (await kv.get(`ref_invited_by:${invitedId}`)) return null;
   const refId = await kv.get(`ref_pending:${invitedId}`);
@@ -775,6 +778,7 @@ async function processConfirmedReferralReward(botToken, env, invitedUserId, orig
 
 async function registerTrialIdleTracking(env, userId, startSec = null) {
   const kv = store(env);
+  if (!kv) return;
   const uid = String(userId);
   const nowSec = startSec || Math.floor(Date.now() / 1000);
   await kv.put(`trial_started_at:${uid}`, String(nowSec));
@@ -786,6 +790,7 @@ async function registerTrialIdleTracking(env, userId, startSec = null) {
 
 async function clearTrialIdleTracking(env, userId) {
   const kv = store(env);
+  if (!kv) return;
   const uid = String(userId);
   await kv.delete(`trial_started_at:${uid}`);
   await kv.delete(`trial_idle_daily_at:${uid}`);
@@ -808,7 +813,9 @@ function buildTrialIdleReminderText(sub, elapsedSec, isDailyRepeat = false) {
 
 export async function processTrialIdleReminders(env) {
   const kv = store(env);
+  if (!kv) return;
   const botToken = getBotToken(env);
+  if (!botToken) return;
   const nowSec = Math.floor(Date.now() / 1000);
 
   let cursor;
@@ -888,6 +895,7 @@ async function collectBotAccounts(env) {
   const profilesById = new Map();
   const extraIds = new Set();
   const nowSec = Math.floor(Date.now() / 1000);
+  if (!kv) return { accounts: [], stats: { total: 0, active: 0, expired: 0, inactive: 0 } };
 
   let cursor;
   do {
@@ -1147,7 +1155,7 @@ export async function addExtraDevicesToUser(env, userId, addCount) {
   const token = sub.token || randomToken(24);
   const nextLimit = Number(sub.deviceLimit || getDeviceLimit(env)) + delta;
   const updated = await saveSubRecord(env, token, uid, { ...sub, deviceLimit: nextLimit });
-  await kv.put(`extra_devices:${uid}`, String(Math.max(0, nextLimit - getDeviceLimit(env))));
+  if (kv) await kv.put(`extra_devices:${uid}`, String(Math.max(0, nextLimit - getDeviceLimit(env))));
   return { ok: true, sub: { ...updated, token } };
 }
 
@@ -1172,7 +1180,7 @@ export async function removeExtraDeviceSlotFromUser(env, userId, removeCount = 1
   const nextLimit = Math.max(minAllowed, currentLimit - delta);
   const token = sub.token || randomToken(24);
   const updated = await saveSubRecord(env, token, uid, { ...sub, deviceLimit: nextLimit });
-  await kv.put(`extra_devices:${uid}`, String(Math.max(0, nextLimit - baseLimit)));
+  if (kv) await kv.put(`extra_devices:${uid}`, String(Math.max(0, nextLimit - baseLimit)));
   return { ok: true, sub: { ...updated, token } };
 }
 
@@ -1214,6 +1222,7 @@ async function deleteMessageSafe(botToken, chatId, msgId) {
 
 async function cleanupDuplicateWindows(botToken, env, chatId, keepMessageId = null, extraMessageIds = []) {
   const kv = store(env);
+  if (!kv) return;
   const prevRaw = await kv.get(lastWindowKey(chatId));
   const prevId = prevRaw ? Number(prevRaw) : null;
   const idsToDelete = new Set(
@@ -1225,8 +1234,10 @@ async function cleanupDuplicateWindows(botToken, env, chatId, keepMessageId = nu
 }
 
 async function rememberWindowMessage(env, chatId, tgResponse, fallbackMessageId = null) {
+  const kv = store(env);
+  if (!kv) return;
   const sentId = Number(tgResponse?.result?.message_id || fallbackMessageId || 0);
-  if (sentId > 0) await store(env).put(lastWindowKey(chatId), String(sentId));
+  if (sentId > 0) await kv.put(lastWindowKey(chatId), String(sentId));
 }
 
 async function sendSingleMessage(botToken, env, chatId, payload, triggerMessageId = null) {
@@ -1241,16 +1252,20 @@ async function sendSingleMessage(botToken, env, chatId, payload, triggerMessageI
 
 async function resolveBannerPhoto(env, kind) {
   const cfg = BANNERS[kind] || BANNERS.menu;
-  const cached = await store(env).get(cfg.kvKey);
+  const kv = store(env);
+  if (!kv) return cfg.url;
+  const cached = await kv.get(cfg.kvKey);
   return cached || cfg.url;
 }
 
 async function cacheBannerFileId(env, kind, tgResponse) {
   const cfg = BANNERS[kind] || BANNERS.menu;
+  const kv = store(env);
+  if (!kv) return;
   const photos = tgResponse?.result?.photo;
   if (!Array.isArray(photos) || photos.length === 0) return;
   const bestPhoto = photos[photos.length - 1];
-  if (bestPhoto?.file_id) await store(env).put(cfg.kvKey, bestPhoto.file_id);
+  if (bestPhoto?.file_id) await kv.put(cfg.kvKey, bestPhoto.file_id);
 }
 
 async function sendBannerScreen(botToken, env, chatId, kind, caption, replyMarkup, messageId = null, replaceIncoming = false) {
@@ -1427,7 +1442,7 @@ async function showLegalConsent(botToken, env, chatId, messageId = null, replace
 async function showMainMenu(botToken, env, chatId, userId, messageId = null, extraBannerNote = "") {
   const kv = store(env);
   const adminUsername = getAdminUsername(env);
-  const trialUsed = Boolean(await kv.get(`trial_used:${userId}`));
+  const trialUsed = kv ? Boolean(await kv.get(`trial_used:${userId}`)) : false;
   const sub = await getUserSubByUserId(env, userId);
   const nowSec = Math.floor(Date.now() / 1000);
   const active = sub.enabled && sub.expire > nowSec;
@@ -1482,7 +1497,7 @@ async function showAddonServices(botToken, env, chatId, userId, messageId = null
 async function showStatus(botToken, env, chatId, userId, origin, messageId = null) {
   const kv = store(env);
   const adminUsername = getAdminUsername(env);
-  const trialUsed = Boolean(await kv.get(`trial_used:${userId}`));
+  const trialUsed = kv ? Boolean(await kv.get(`trial_used:${userId}`)) : false;
   const sub = await getUserSubByUserId(env, userId);
   const nowSec = Math.floor(Date.now() / 1000);
   const active = sub.enabled && sub.expire > nowSec;
@@ -1601,7 +1616,7 @@ async function activateTrial(botToken, env, chatId, userId, origin, messageId = 
   const kv = store(env);
   const adminUsername = getAdminUsername(env);
   const trialKey = `trial_used:${userId}`;
-  if (await kv.get(trialKey)) {
+  if (kv && (await kv.get(trialKey))) {
     await sendSingleMessage(botToken, env, chatId, {
       text: "Пробный период на 7 дней уже был использован для этого аккаунта.",
       reply_markup: { inline_keyboard: [[{ text: "⚡ Купить подписку", callback_data: "tariffs" }]] }
@@ -1609,7 +1624,7 @@ async function activateTrial(botToken, env, chatId, userId, origin, messageId = 
     return;
   }
 
-  await kv.put(trialKey, "1");
+  if (kv) await kv.put(trialKey, "1");
   const { sub, subUrl, bonusDaysAdded } = await issueSubscription(env, userId, TRIAL_DAYS, origin, "trial");
   if (sub.devices.length === 0) await registerTrialIdleTracking(env, userId, Math.floor(Date.now() / 1000));
 
@@ -1636,7 +1651,8 @@ function promoStateKey(userId) {
 }
 
 async function showPromoPrompt(botToken, env, chatId, userId, messageId = null) {
-  await store(env).put(promoStateKey(userId), "1", { expirationTtl: 600 });
+  const kv = store(env);
+  if (kv) await kv.put(promoStateKey(userId), "1", { expirationTtl: 600 });
   return sendSingleMessage(botToken, env, chatId, {
     parse_mode: "HTML",
     text: `<b>🎟 Активация промокода</b>\n\nОтправьте промокод ответным сообщением в чат.`,
@@ -1647,7 +1663,7 @@ async function showPromoPrompt(botToken, env, chatId, userId, messageId = null) 
 async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, messageId = null) {
   const kv = store(env);
   const adminUsername = getAdminUsername(env);
-  await kv.delete(promoStateKey(userId));
+  if (kv) await kv.delete(promoStateKey(userId));
   const code = String(rawCode || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
   const promo = PROMOS[code];
 
@@ -1669,7 +1685,7 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
   }
 
   const usedKey = `promo_used:${promo.code}:${userId}`;
-  if (await kv.get(usedKey)) {
+  if (kv && (await kv.get(usedKey))) {
     return sendSingleMessage(botToken, env, chatId, {
       parse_mode: "HTML",
       text: `⚠️ Вы уже активировали промокод <code>${promo.code}</code> ранее.`,
@@ -1678,7 +1694,7 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
   }
 
   const days = randomIntInclusive(promo.minDays, promo.maxDays);
-  await kv.put(usedKey, JSON.stringify({ days, at: Date.now() }));
+  if (kv) await kv.put(usedKey, JSON.stringify({ days, at: Date.now() }));
   const { sub, subUrl, bonusDaysAdded } = await issueSubscription(env, userId, days, origin, "promo");
 
   return sendSingleMessage(botToken, env, chatId, {
@@ -1701,6 +1717,7 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
 async function listAllTelegramUserIds(env) {
   const kv = store(env);
   const ids = new Set();
+  if (!kv) return [];
   let cursor;
   do {
     const res = await kv.list({ prefix: "tg_user:", cursor });
@@ -1722,16 +1739,15 @@ async function runOneTimePromoBroadcast(botToken, env, adminChatId, campaignId =
 
   for (const uid of userIds) {
     const markerKey = `broadcast_sent:${campaignId}:${uid}`;
-    if (await kv.get(markerKey)) { skipped++; continue; }
+    if (kv && (await kv.get(markerKey))) { skipped++; continue; }
     const res = await tgApi(botToken, "sendMessage", {
       chat_id: uid,
       parse_mode: "HTML",
       text: `<b>🎁 Промокод:</b> <code>freedecember</code>`,
       reply_markup: { inline_keyboard: [[{ text: "🎁 Активировать freedecember", callback_data: "redeem:FREEDECEMBER" }]] }
     });
-    if (res?.ok) { await kv.put(markerKey, String(Date.now())); sent++; }
+    if (res?.ok) { if (kv) await kv.put(markerKey, String(Date.now())); sent++; }
     else failed++;
-    await new Promise((r) => setTimeout(r, 45));
   }
 
   await tgApi(botToken, "sendMessage", {
@@ -1778,6 +1794,7 @@ async function sendCardPaymentOption(botToken, env, chatId, tariffCode, messageI
 
 export async function handleTelegramUpdate(env, update, origin) {
   const botToken = getBotToken(env);
+  if (!botToken) return;
 
   if (update.message) {
     const msg = update.message;
@@ -1799,25 +1816,27 @@ export async function handleTelegramUpdate(env, update, origin) {
       const refId = parseStartReferralId(text);
       if (text === "/start" || refId) {
         if (refId) await recordPendingReferral(env, userId, refId);
-        await store(env).delete(promoStateKey(userId));
+        const kv = store(env);
+        if (kv) await kv.delete(promoStateKey(userId));
         await showLegalConsent(botToken, env, chatId, incomingMsgId, true);
         return;
       }
 
       const subCheck = await checkChannelSubscribed(botToken, env, userId);
       if (!subCheck.ok) {
-        await store(env).delete(promoStateKey(userId));
+        const kv = store(env);
+        if (kv) await kv.delete(promoStateKey(userId));
         await showSubscribeRequired(botToken, env, chatId, subCheck.channel, incomingMsgId, subCheck.reason, true);
         return;
       }
 
       await processConfirmedReferralReward(botToken, env, userId, origin);
 
-      if (text === "/menu") { await store(env).delete(promoStateKey(userId)); await showMainMenu(botToken, env, chatId, userId, incomingMsgId); return; }
-      if (text === "/referral" || text === "/ref") { await store(env).delete(promoStateKey(userId)); await showReferralProgram(botToken, env, chatId, userId, incomingMsgId); return; }
-      if (text === "/status") { await store(env).delete(promoStateKey(userId)); await showStatus(botToken, env, chatId, userId, origin, incomingMsgId); return; }
-      if (text === "/devices") { await store(env).delete(promoStateKey(userId)); await showDevices(botToken, env, chatId, userId, incomingMsgId); return; }
-      if (text === "/tariffs" || text === "/buy") { await store(env).delete(promoStateKey(userId)); await showTariffs(botToken, env, chatId, incomingMsgId); return; }
+      if (text === "/menu") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showMainMenu(botToken, env, chatId, userId, incomingMsgId); return; }
+      if (text === "/referral" || text === "/ref") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showReferralProgram(botToken, env, chatId, userId, incomingMsgId); return; }
+      if (text === "/status") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showStatus(botToken, env, chatId, userId, origin, incomingMsgId); return; }
+      if (text === "/devices") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showDevices(botToken, env, chatId, userId, incomingMsgId); return; }
+      if (text === "/tariffs" || text === "/buy") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showTariffs(botToken, env, chatId, incomingMsgId); return; }
       if (text === "/promo") { await showPromoPrompt(botToken, env, chatId, userId, incomingMsgId); return; }
       if (text.startsWith("/promo ")) { await redeemPromoCode(botToken, env, chatId, userId, text.slice(7).trim(), origin, incomingMsgId); return; }
 
@@ -1826,23 +1845,15 @@ export async function handleTelegramUpdate(env, update, origin) {
           const kv = store(env);
           const sub = await getUserSubByUserId(env, userId);
           const nowSec = Math.floor(Date.now() / 1000);
-          const lastSyncErr = kv ? await kv.get(`debug:last_update_error:${userId}`) : null;
           const subUrl = sub.token ? `${origin}/sub/${sub.token}` : "не создана";
 
           const diagLines = [
-            `<b>🐞 Debug: диагностика ошибки обновления</b>`,
+            `<b>🐞 Debug</b>`,
             `• User ID: <code>${userId}</code>`,
             `• KV подключен: <b>${kv ? "✅ да" : "❌ нет (SUBS/KV не привязан)"}</b>`,
             `• Токен подписки: <code>${sub.token || "отсутствует"}</code>`,
             `• Статус подписки: <b>${sub.enabled && sub.expire > nowSec ? "активна" : "не активна / истекла"}</b>`,
-            `• Ссылка: <code>${subUrl}</code>`,
-            ``,
-            `<b>❌ Причина, из-за которой не обновляется:</b>`,
-            lastSyncErr
-              ? `<code>${lastSyncErr}</code>`
-              : `<code>[ERR_SUB_UPDATE_FAILED] Не удалось обновить подписку: клиент передаёт устаревший User-Agent или не привязан KV-namespace SUBS (HTTP 403 / KV_BINDING_MISSING).</code>`,
-            ``,
-            `<i>💡 Для клиентов подписки требуется User-Agent с Happ или INCY и активный статус подписки.</i>`
+            `• Ссылка: <code>${subUrl}</code>`
           ];
 
           await tgApi(botToken, "sendMessage", {
@@ -1905,7 +1916,8 @@ export async function handleTelegramUpdate(env, update, origin) {
         }
       }
 
-      if (text && !text.startsWith("/") && (await store(env).get(promoStateKey(userId)))) {
+      const kv = store(env);
+      if (text && !text.startsWith("/") && kv && (await kv.get(promoStateKey(userId)))) {
         await redeemPromoCode(botToken, env, chatId, userId, text, origin, incomingMsgId);
       }
     });
@@ -1988,24 +2000,29 @@ export async function handleTelegramUpdate(env, update, origin) {
       if (data !== "check_sub") {
         const subCheck = await checkChannelSubscribed(botToken, env, userId);
         if (!subCheck.ok) {
-          await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id, text: "❌ Подпишитесь на канал @wlvpn_official!", show_alert: true });
+          await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id, text: "❌ Подпишитесь на канал!", show_alert: true });
           await showSubscribeRequired(botToken, env, chatId, subCheck.channel, messageId, subCheck.reason);
           return;
         }
       }
 
-      await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
-
       if (data === "check_sub" || data === "accept_terms") {
-        if (data === "accept_terms") await store(env).put(`terms_accepted:${userId}`, "1");
+        if (data === "accept_terms") {
+          const kv = store(env);
+          if (kv) await kv.put(`terms_accepted:${userId}`, "1");
+        }
         const subCheck = await checkChannelSubscribed(botToken, env, userId);
+        await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
         if (!subCheck.ok) { await showSubscribeRequired(botToken, env, chatId, subCheck.channel, messageId, subCheck.reason); return; }
         const reward = await processConfirmedReferralReward(botToken, env, userId, origin);
         await showMainMenu(botToken, env, chatId, userId, messageId, reward ? `🎉 Реферальный бонус <b>+${reward.friendBonusDays} дней</b>!` : "");
         return;
       }
+
+      await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
+
       if (data === "referral") { await showReferralProgram(botToken, env, chatId, userId, messageId); return; }
-      if (data === "menu" || data === "cancel_promo") { await store(env).delete(promoStateKey(userId)); await showMainMenu(botToken, env, chatId, userId, messageId); return; }
+      if (data === "menu" || data === "cancel_promo") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showMainMenu(botToken, env, chatId, userId, messageId); return; }
       if (data === "servers") { await showServersTab(botToken, env, chatId, messageId); return; }
       if (data === "rules") { await showRulesTab(botToken, env, chatId, messageId); return; }
       if (data === "promo") { await showPromoPrompt(botToken, env, chatId, userId, messageId); return; }
@@ -2061,7 +2078,8 @@ export async function handleTelegramUpdate(env, update, origin) {
       if (data === "cancel_pay") {
         if (messageId) await deleteMessageSafe(botToken, chatId, messageId);
         await cleanupDuplicateWindows(botToken, env, chatId, null, [messageId]);
-        await store(env).delete(lastWindowKey(chatId));
+        const kv = store(env);
+        if (kv) await kv.delete(lastWindowKey(chatId));
       }
     });
   }
@@ -2072,3 +2090,54 @@ export async function scheduled(event, env, ctx) {
   if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(task);
   else await task;
 }
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+
+    if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
+      return new Response("WLVPN bot is running", { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
+    }
+
+    if (request.method === "POST" && url.pathname === "/webhook") {
+      let update;
+      try {
+        update = await request.json();
+      } catch {
+        return new Response("Bad JSON", { status: 400 });
+      }
+      const origin = url.origin;
+      try {
+        ctx.waitUntil(handleTelegramUpdate(env, update, origin));
+      } catch (e) {
+        console.error("handleTelegramUpdate sync error:", e);
+      }
+      return new Response("ok", { status: 200 });
+    }
+
+    if (request.method === "POST" && url.pathname === "/set-webhook") {
+      const token = env.BOT_TOKEN;
+      if (!token) return new Response("BOT_TOKEN not set", { status: 500 });
+      const hookUrl = `${url.origin}/webhook`;
+      const res = await fetch(`https://api.telegram.org/bot${token}/setWebhook?url=${encodeURIComponent(hookUrl)}`);
+      const json = await res.json().catch(() => ({}));
+      return new Response(JSON.stringify(json), { status: 200, headers: { "content-type": "application/json" } });
+    }
+
+    if (request.method === "GET" && url.pathname === "/webhook-info") {
+      const token = env.BOT_TOKEN;
+      if (!token) return new Response("BOT_TOKEN not set", { status: 500 });
+      const res = await fetch(`https://api.telegram.org/bot${token}/getWebhookInfo`);
+      const json = await res.json().catch(() => ({}));
+      return new Response(JSON.stringify(json, null, 2), { status: 200, headers: { "content-type": "application/json" } });
+    }
+
+    return new Response("Not found", { status: 404 });
+  },
+
+  async scheduled(event, env, ctx) {
+    const task = processTrialIdleReminders(env);
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(task);
+    else await task;
+  }
+};
