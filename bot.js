@@ -2,6 +2,9 @@ const DEFAULT_DEVICE_LIMIT = 6;
 const TRIAL_DAYS = 7;
 const EXTRA_DEVICE_PRICE_RUB_PER_MONTH = 20;
 
+const REFERRAL_INVITER_DAYS = 14;
+const REFERRAL_FRIEND_BONUS_DAYS = 7;
+
 const DEVICE_ADDONS = [
   { count: 1, label: "+1 устройство", rubPerMonth: 20 },
   { count: 2, label: "+2 устройства", rubPerMonth: 40 },
@@ -587,11 +590,28 @@ export async function saveSubRecord(env, token, accountKey, sub, meta = {}) {
   return payload;
 }
 
+async function consumeFriendReferralBonusDays(env, accountKey) {
+  const keyStr = String(accountKey);
+  if (!/^\d{4,20}$/.test(keyStr)) return 0;
+  const kv = store(env);
+  const bonusKey = `ref_friend_bonus:${keyStr}`;
+  const raw = await kv.get(bonusKey);
+  const bonusDays = Number(raw || 0);
+  if (Number.isFinite(bonusDays) && bonusDays > 0) {
+    await kv.delete(bonusKey);
+    await kv.put(`ref_friend_bonus_claimed:${keyStr}`, String(bonusDays));
+    return bonusDays;
+  }
+  return 0;
+}
+
 export async function issueSubscriptionToKey(env, accountKey, days, origin, planType = "paid", meta = {}) {
   const nowSec = Math.floor(Date.now() / 1000);
   const current = await getUserSubByKey(env, accountKey, meta);
   const token = current.token || randomToken(24);
   const baseTs = current.expire > nowSec ? current.expire : nowSec;
+  const bonusDays = await consumeFriendReferralBonusDays(env, accountKey);
+  const totalDays = Number(days) + bonusDays;
 
   const updated = await saveSubRecord(
     env,
@@ -602,7 +622,7 @@ export async function issueSubscriptionToKey(env, accountKey, days, origin, plan
       enabled: true,
       total: 0,
       used: 0,
-      expire: baseTs + Number(days) * 86400,
+      expire: baseTs + totalDays * 86400,
       planType
     },
     meta
@@ -610,7 +630,8 @@ export async function issueSubscriptionToKey(env, accountKey, days, origin, plan
 
   return {
     sub: { ...updated, token },
-    subUrl: `${origin}/sub/${token}`
+    subUrl: `${origin}/sub/${token}`,
+    bonusDaysAdded: bonusDays
   };
 }
 
@@ -628,6 +649,118 @@ export async function issueSubscriptionByTarget(env, targetStr, days, origin, pl
     username: resolved.username
   });
   return { ...result, target: resolved };
+}
+
+// ============================================================
+// РЕФЕРАЛЬНАЯ СИСТЕМА
+// ============================================================
+let cachedBotUsername = null;
+
+async function getBotUsername(botToken) {
+  if (cachedBotUsername) return cachedBotUsername;
+  const me = await tgApi(botToken, "getMe", {});
+  const uname = me?.result?.username;
+  if (uname) {
+    cachedBotUsername = String(uname).replace(/^@/, "");
+    return cachedBotUsername;
+  }
+  return "wlvpnproxy_bot";
+}
+
+function parseStartReferralId(text) {
+  const m = String(text || "").trim().match(/^\/start(?:\s+|_)ref[_:]?(\d{4,20})$/i);
+  return m ? m[1] : null;
+}
+
+async function buildReferralLink(botToken, userId) {
+  const botUsername = await getBotUsername(botToken);
+  return `https://t.me/${botUsername}?start=ref_${userId}`;
+}
+
+function buildReferralShareText(refLink) {
+  return `Подключайся к VPN — 14 дней бесплатного доступа! 🎁\n\n👉 ${refLink}`;
+}
+
+async function getReferralStats(env, userId) {
+  const kv = store(env);
+  const uid = String(userId);
+  const countRaw = await kv.get(`ref_count:${uid}`);
+  const daysRaw = await kv.get(`ref_days_earned:${uid}`);
+  const friendBonusRaw = await kv.get(`ref_friend_bonus:${uid}`);
+
+  return {
+    invitedCount: Number(countRaw || 0) || 0,
+    earnedDays: Number(daysRaw || 0) || 0,
+    pendingFriendBonusDays: Number(friendBonusRaw || 0) || 0
+  };
+}
+
+async function recordPendingReferral(env, invitedUserId, rawReferrerId) {
+  const kv = store(env);
+  const invitedId = String(invitedUserId);
+  const refId = String(rawReferrerId || "").trim();
+
+  if (!/^\d{4,20}$/.test(refId) || refId === invitedId) {
+    return false;
+  }
+
+  const alreadyInvited = await kv.get(`ref_invited_by:${invitedId}`);
+  if (alreadyInvited) {
+    return false;
+  }
+
+  const pendingKey = `ref_pending:${invitedId}`;
+  const existingPending = await kv.get(pendingKey);
+  if (!existingPending) {
+    await kv.put(pendingKey, refId);
+  }
+  return true;
+}
+
+async function processConfirmedReferralReward(botToken, env, invitedUserId, origin) {
+  const kv = store(env);
+  const invitedId = String(invitedUserId);
+
+  const alreadyInvited = await kv.get(`ref_invited_by:${invitedId}`);
+  if (alreadyInvited) {
+    return null;
+  }
+
+  const refId = await kv.get(`ref_pending:${invitedId}`);
+  if (!refId || !/^\d{4,20}$/.test(refId) || refId === invitedId) {
+    return null;
+  }
+
+  await kv.delete(`ref_pending:${invitedId}`);
+  await kv.put(`ref_invited_by:${invitedId}`, refId);
+
+  await kv.put(`ref_friend_bonus:${invitedId}`, String(REFERRAL_FRIEND_BONUS_DAYS));
+
+  const inviterReward = await issueSubscription(env, refId, REFERRAL_INVITER_DAYS, origin, "referral");
+  const prevCount = Number((await kv.get(`ref_count:${refId}`)) || 0) || 0;
+  const prevDays = Number((await kv.get(`ref_days_earned:${refId}`)) || 0) || 0;
+
+  await kv.put(`ref_count:${refId}`, String(prevCount + 1));
+  await kv.put(`ref_days_earned:${refId}`, String(prevDays + REFERRAL_INVITER_DAYS));
+
+  const invitedProfile = await kv.get(`tg_user:${invitedId}`, "json");
+  const friendLabel = invitedProfile?.username ? `@${invitedProfile.username}` : `ID ${invitedId}`;
+
+  await tgApi(botToken, "sendMessage", {
+    chat_id: Number(refId),
+    parse_mode: "HTML",
+    text:
+      `<b>🎉 Новый реферал подтверждён!</b>\n\n` +
+      `• Друг: <b>${friendLabel}</b> зашёл в бота и подписался на канал\n` +
+      `• Ваша награда: <b>+${REFERRAL_INVITER_DAYS} дней</b> подписки\n` +
+      `• Подписка активна до: <b>${formatDateRu(inviterReward.sub.expire)}</b>`
+  }).catch(() => {});
+
+  return {
+    referrerId: refId,
+    inviterExpire: inviterReward.sub.expire,
+    friendBonusDays: REFERRAL_FRIEND_BONUS_DAYS
+  };
 }
 
 export async function addExtraDevicesToUser(env, userId, addCount) {
@@ -836,13 +969,14 @@ function mainMenuKeyboard(trialUsed, adminUsername) {
       { text: "📱 Устройства", callback_data: "devices" }
     ],
     [
-      { text: "📡 Серверы", callback_data: "servers" },
+      { text: "👥 Рефералы", callback_data: "referral" },
       { text: "🎟 Промокод", callback_data: "promo" }
     ],
     [
-      { text: "📜 Правила", callback_data: "rules" },
-      { text: "💬 Поддержка", url: `https://t.me/${adminUsername}` }
-    ]
+      { text: "📡 Серверы", callback_data: "servers" },
+      { text: "📜 Правила", callback_data: "rules" }
+    ],
+    [{ text: "💬 Поддержка", url: `https://t.me/${adminUsername}` }]
   ];
   if (!trialUsed) {
     rows.splice(1, 0, [{ text: "🎁 Пробный период (7 дней)", callback_data: "trial" }]);
@@ -874,6 +1008,38 @@ function buildAddonPayUrl(addonCount, rubPerMonth, adminUsername) {
   const sumStr = `${rubPerMonth} ₽/мес`;
   const text = `Хочу подключить допуслугу WLVPN: +${addonCount} устр. (${sumStr})`;
   return `https://t.me/${adminUsername}?text=${encodeURIComponent(text)}`;
+}
+
+async function showReferralProgram(botToken, env, chatId, userId, messageId = null) {
+  const refLink = await buildReferralLink(botToken, userId);
+  const stats = await getReferralStats(env, userId);
+  const shareText = buildReferralShareText(refLink);
+
+  const text =
+    `<b>🎁 Дарим месяц VPN за каждого друга</b>\n\n` +
+    `Позови друга — и получи награду:\n\n` +
+    `✅ <b>+${REFERRAL_INVITER_DAYS} дней</b> подписки\n\n` +
+    `А другу — <b>+${REFERRAL_FRIEND_BONUS_DAYS} дней</b> в подарок к первой подписке 🎉\n\n` +
+    `<b>Как это работает — 3 шага:</b>\n` +
+    `1️⃣ Жми кнопку ниже и копируй свою ссылку\n` +
+    `2️⃣ Отправь её другу или в чат\n` +
+    `3️⃣ Друг зашел в бота и подписался на канал - забирай награду.\n\n` +
+    `💡 Лимита нет: 5 друзей = 5 месяцев VPN бесплатно.\n\n` +
+    `<b>Твоя ссылка:</b> <code>${refLink}</code>\n` +
+    `<b>Количество рефералов:</b> <b>${stats.invitedCount}</b>`;
+
+  const markup = {
+    inline_keyboard: [
+      [{ text: "📤 Переслать другу", switch_inline_query: shareText }],
+      [{ text: "⬅️ Главное меню", callback_data: "menu" }]
+    ]
+  };
+
+  return sendSingleMessage(botToken, env, chatId, {
+    text,
+    parse_mode: "HTML",
+    reply_markup: markup
+  }, messageId);
 }
 
 async function showSubscribeRequired(botToken, env, chatId, channel, messageId = null, reason = "not_subscribed", replaceIncoming = false) {
@@ -968,7 +1134,7 @@ async function showLegalConsent(botToken, env, chatId, messageId = null, replace
   );
 }
 
-async function showMainMenu(botToken, env, chatId, userId, messageId = null) {
+async function showMainMenu(botToken, env, chatId, userId, messageId = null, extraBannerNote = "") {
   const kv = store(env);
   const adminUsername = getAdminUsername(env);
   const trialUsed = Boolean(await kv.get(`trial_used:${userId}`));
@@ -980,7 +1146,8 @@ async function showMainMenu(botToken, env, chatId, userId, messageId = null) {
     `<b>⚡ WLVPN</b>\n\n` +
     `• Трафик: <b>безлимитный</b>\n` +
     `• Подписка: <b>${active ? `активна до ${formatDateRu(sub.expire)}` : "не активна"}</b>\n` +
-    `• Устройства: <b>${sub.devices.length} / ${sub.deviceLimit}</b>`;
+    `• Устройства: <b>${sub.devices.length} / ${sub.deviceLimit}</b>` +
+    (extraBannerNote ? `\n\n${extraBannerNote}` : "");
 
   return sendBannerScreen(
     botToken,
@@ -1241,12 +1408,15 @@ async function activateTrial(botToken, env, chatId, userId, origin, messageId = 
   }
 
   await kv.put(trialKey, "1");
-  const { sub, subUrl } = await issueSubscription(env, userId, TRIAL_DAYS, origin, "trial");
+  const { sub, subUrl, bonusDaysAdded } = await issueSubscription(env, userId, TRIAL_DAYS, origin, "trial");
+  const totalDaysGranted = TRIAL_DAYS + (bonusDaysAdded || 0);
 
   await sendSingleMessage(botToken, env, chatId, {
     parse_mode: "HTML",
     text:
-      `<b>⚡ Пробный период (7 дней) активирован</b>\n\n` +
+      `<b>⚡ Пробный период активирован</b>\n\n` +
+      `• Начислено: <b>${totalDaysGranted} дн.</b>` +
+      (bonusDaysAdded > 0 ? ` (${TRIAL_DAYS} дн. триал + <b>+${bonusDaysAdded} дн.</b> реферальный бонус)\n` : `\n`) +
       `• Действует до: <b>${formatDateRu(sub.expire)}</b>\n` +
       `• Трафик: <b>безлимитный</b>\n` +
       `• Ссылка подписки:\n<code>${subUrl}</code>`,
@@ -1336,13 +1506,15 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
   const days = randomIntInclusive(promo.minDays, promo.maxDays);
   await kv.put(usedKey, JSON.stringify({ days, at: Date.now() }));
 
-  const { sub, subUrl } = await issueSubscription(env, userId, days, origin, "promo");
+  const { sub, subUrl, bonusDaysAdded } = await issueSubscription(env, userId, days, origin, "promo");
+  const totalDaysGranted = days + (bonusDaysAdded || 0);
 
   return sendSingleMessage(botToken, env, chatId, {
     parse_mode: "HTML",
     text:
       `<b>🎉 Промокод <code>${promo.code}</code> активирован!</b>\n\n` +
-      `• Начислено: <b>${days} дн.</b> бесплатной подписки\n` +
+      `• Начислено: <b>${totalDaysGranted} дн.</b> бесплатной подписки` +
+      (bonusDaysAdded > 0 ? ` (${days} дн. промокод + <b>+${bonusDaysAdded} дн.</b> реферальный бонус)\n` : `\n`) +
       `• Действует до: <b>${formatDateRu(sub.expire)}</b>\n` +
       `• Трафик: <b>безлимитный</b>\n` +
       `• Ссылка подписки:\n<code>${subUrl}</code>`,
@@ -1595,7 +1767,11 @@ export async function handleTelegramUpdate(env, update, origin) {
         return;
       }
 
-      if (text === "/start") {
+      const refId = parseStartReferralId(text);
+      if (text === "/start" || refId) {
+        if (refId) {
+          await recordPendingReferral(env, userId, refId);
+        }
         await store(env).delete(promoStateKey(userId));
         await showLegalConsent(botToken, env, chatId, incomingMsgId, true);
         return;
@@ -1608,9 +1784,16 @@ export async function handleTelegramUpdate(env, update, origin) {
         return;
       }
 
+      await processConfirmedReferralReward(botToken, env, userId, origin);
+
       if (text === "/menu") {
         await store(env).delete(promoStateKey(userId));
         await showMainMenu(botToken, env, chatId, userId, incomingMsgId);
+        return;
+      }
+      if (text === "/referral" || text === "/ref") {
+        await store(env).delete(promoStateKey(userId));
+        await showReferralProgram(botToken, env, chatId, userId, incomingMsgId);
         return;
       }
       if (text === "/status") {
@@ -1763,7 +1946,11 @@ export async function handleTelegramUpdate(env, update, origin) {
           await showSubscribeRequired(botToken, env, chatId, subCheck.channel, messageId, subCheck.reason);
           return;
         }
-        await showMainMenu(botToken, env, chatId, userId, messageId);
+        const reward = await processConfirmedReferralReward(botToken, env, userId, origin);
+        const note = reward
+          ? `🎉 Реферальный бонус <b>+${reward.friendBonusDays} дней</b> добавлен к вашей следующей активации подписки!`
+          : "";
+        await showMainMenu(botToken, env, chatId, userId, messageId, note);
         return;
       }
       if (data === "accept_terms") {
@@ -1773,7 +1960,16 @@ export async function handleTelegramUpdate(env, update, origin) {
           await showSubscribeRequired(botToken, env, chatId, subCheck.channel, messageId, subCheck.reason);
           return;
         }
-        await showMainMenu(botToken, env, chatId, userId, messageId);
+        const reward = await processConfirmedReferralReward(botToken, env, userId, origin);
+        const note = reward
+          ? `🎉 Реферальный бонус <b>+${reward.friendBonusDays} дней</b> добавлен к вашей следующей активации подписки!`
+          : "";
+        await showMainMenu(botToken, env, chatId, userId, messageId, note);
+        return;
+      }
+      if (data === "referral") {
+        await store(env).delete(promoStateKey(userId));
+        await showReferralProgram(botToken, env, chatId, userId, messageId);
         return;
       }
       if (data === "menu") {
