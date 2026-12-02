@@ -1,10 +1,3 @@
-```javascript
-/**
- * Полный массив конфигураций серверов (SERVERS) для WLVPN.
- * Каждая конфигурация содержит `remarks` и `meta: { serverDescription: "WLVPN" }`,
- * а также корректные блоки `inbounds`, `outbounds` и `routing`.
- */
-
 const BASE_INBOUNDS = [
   {
     tag: "socks-in",
@@ -900,4 +893,3 @@ export function getFullServerConfigs(options = {}) {
       }
     }));
 }
-```
