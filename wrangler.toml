@@ -1,10 +1,14 @@
 name = "wlvpn"
 main = "_worker.js"
 compatibility_date = "2024-12-18"
+placement = { mode = "smart" }
 
 [[kv_namespaces]]
 binding = "KV"
 id = "b795add16af1425f980fe319d2907b67"
+
+[triggers]
+crons = ["*/10 * * * *"]
 
 [vars]
 BOT_TOKEN = "9015410034:AAFrVSNV2Mi_RDhEq-FXDRPFk0g7dLjDuUE"
@@ -18,5 +22,3 @@ enabled = true
 head_sampling_rate = 1
 invocation_logs = true
 persist = true
-
-placement = { mode = "smart" }
