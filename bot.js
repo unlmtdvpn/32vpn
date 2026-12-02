@@ -692,16 +692,16 @@ async function showSubscribeRequired(botToken, env, chatId, channel, messageId =
   const details =
     reason === "bot_not_admin"
       ? `Бот ещё не добавлен администратором в канал <a href="${channel.url}">${channel.chatId}</a>, поэтому не может проверить список участников и ботов в канале.`
-      : `Вы не подписаны на наш Telegram-канал <a href="${channel.url}">${channel.chatId}</a>. Чтобы пользоваться ботом WLVPN, подпишитесь на канал и нажмите <b>«Проверить подписку»</b>.`;
+      : `Для продолжения подпишитесь на наш канал <a href="${channel.url}">${channel.chatId}</a>, затем нажмите <b>«Проверить подписку»</b>.`;
 
   const text =
-    `<b>📢 Доступ к боту закрыт</b>\n\n` +
+    `<b>📢 Подпишитесь на канал</b>\n\n` +
     `${details}`;
 
   const markup = {
     inline_keyboard: [
-      [{ text: "📢 Подписаться на канал", url: channel.url }],
-      [{ text: "🔄 Проверить подписку", callback_data: "check_sub" }]
+      [{ text: "WLVPN | Новости", url: channel.url }],
+      [{ text: "Проверить подписку", callback_data: "check_sub" }]
     ]
   };
 
@@ -1118,8 +1118,9 @@ export async function handleTelegramUpdate(env, update, origin) {
     if (!userId) return;
     await syncTelegramUser(env, msg.from);
 
-    const adminUser = isBotAdmin(env, msg.from);
-    if (!adminUser) {
+    const isChannelTestCmd = text === "/chanelltest" || text.startsWith("/chanelltest ");
+
+    if (!isChannelTestCmd) {
       const subCheck = await checkChannelSubscribed(botToken, env, userId);
       if (!subCheck.ok) {
         await store(env).delete(promoStateKey(userId));
@@ -1162,12 +1163,13 @@ export async function handleTelegramUpdate(env, update, origin) {
       await redeemPromoCode(botToken, env, chatId, userId, code, origin);
       return;
     }
-    if (text === "/chanelltest" || text.startsWith("/chanelltest ")) {
+    if (isChannelTestCmd) {
       const arg = text === "/chanelltest" ? "" : text.slice("/chanelltest ".length).trim();
       await runChannelTest(botToken, env, chatId, msg.from, arg);
       return;
     }
 
+    const adminUser = isBotAdmin(env, msg.from);
     if (adminUser) {
       if (text === "/broadcast" || text.startsWith("/broadcast ")) {
         const campaignId = text.split(/\s+/)[1] || "freedecember_2026";
@@ -1264,8 +1266,7 @@ export async function handleTelegramUpdate(env, update, origin) {
 
     await syncTelegramUser(env, cq.from);
 
-    const adminUser = isBotAdmin(env, cq.from);
-    if (!adminUser) {
+    if (data !== "check_sub") {
       const subCheck = await checkChannelSubscribed(botToken, env, userId);
       if (!subCheck.ok) {
         await tgApi(botToken, "answerCallbackQuery", {
@@ -1273,7 +1274,7 @@ export async function handleTelegramUpdate(env, update, origin) {
           text:
             subCheck.reason === "bot_not_admin"
               ? "⚠️ Бот ещё не назначен админом в канале @wlvpn_official!"
-              : "❌ Вы не подписаны на канал @wlvpn_official!",
+              : "❌ Сначала подпишитесь на канал @wlvpn_official!",
           show_alert: true
         });
         await store(env).delete(promoStateKey(userId));
@@ -1285,6 +1286,12 @@ export async function handleTelegramUpdate(env, update, origin) {
     await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
 
     if (data === "check_sub") {
+      const subCheck = await checkChannelSubscribed(botToken, env, userId);
+      if (!subCheck.ok) {
+        await store(env).delete(promoStateKey(userId));
+        await showSubscribeRequired(botToken, env, chatId, subCheck.channel, messageId, subCheck.reason);
+        return;
+      }
       const accepted = await store(env).get(`terms_accepted:${userId}`);
       if (accepted) {
         await showMainMenu(botToken, env, chatId, userId, messageId);
