@@ -1,3 +1,5 @@
+import { handleGroupChatMessage } from "./group-ai.js";
+
 const DEFAULT_DEVICE_LIMIT = 6;
 const TRIAL_DAYS = 7;
 const EXTRA_DEVICE_PRICE_RUB_PER_MONTH = 20;
@@ -2526,6 +2528,16 @@ export async function handleTelegramUpdate(env, update, origin) {
   const botToken = getBotToken(env);
 
   if (update.message) {
+    const handledInGroup = await handleGroupChatMessage(
+      env,
+      update.message,
+      tgApi,
+      getUserSubByUserId
+    );
+    if (handledInGroup) {
+      return;
+    }
+
     const msg = update.message;
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
