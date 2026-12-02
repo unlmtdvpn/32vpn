@@ -1,3 +1,9 @@
+/**
+ * Полный массив конфигураций серверов (SERVERS) для WLVPN.
+ * Каждая конфигурация содержит `remarks` и `meta: { serverDescription: "WLVPN" }`,
+ * а также корректные блоки `inbounds`, `outbounds` и `routing`.
+ */
+
 const BASE_INBOUNDS = [
   {
     tag: "socks-in",
@@ -26,17 +32,136 @@ const BASE_INBOUNDS = [
   }
 ];
 
-const DIRECT_OUTBOUND = {
-  tag: "direct",
-  protocol: "freedom",
-  settings: {}
+// Глубокое клонирование (structuredClone с фолбэком)
+const deepClone = (obj) => {
+  if (typeof structuredClone === "function") {
+    try {
+      return structuredClone(obj);
+    } catch (_) {}
+  }
+  return JSON.parse(JSON.stringify(obj));
 };
 
-const BLOCK_OUTBOUND = {
-  tag: "block",
-  protocol: "blackhole",
-  settings: {}
-};
+// Фабрики вместо общих ссылок
+const makeBaseInbounds = () => deepClone(BASE_INBOUNDS);
+const makeDirectOutbound = () => ({ tag: "direct", protocol: "freedom", settings: {} });
+const makeBlockOutbound = () => ({ tag: "block", protocol: "blackhole", settings: {} });
+
+/**
+ * Собирает из всех серверов уникальные прокси-аутбаунды,
+ * помечая приоритетные теги белого списка префиксом `wl-prio-`.
+ */
+function buildAutoSelectorOutbounds() {
+  const proxyOutbounds = [];
+  const seenTags = new Set(["direct", "block", "to-t5res"]);
+  const whitelistSelectors = [];
+  const otherSelectors = [];
+
+  for (const srv of SERVERS) {
+    if (!srv || !Array.isArray(srv.outbounds)) continue;
+    const isWhitelistSrv = String(srv.remarks || srv.name || "").includes("Белый список");
+
+    for (const ob of srv.outbounds) {
+      if (!ob || typeof ob !== "object") continue;
+      if (!ob.tag || seenTags.has(ob.tag)) continue;
+      if (ob.protocol === "freedom" || ob.protocol === "blackhole" || ob.protocol === "loopback") continue;
+
+      const clonedOb = deepClone(ob);
+      const isWhitelistNode = isWhitelistSrv || String(clonedOb.tag).startsWith("whitelist-");
+
+      if (isWhitelistNode) {
+        const prioTag = `wl-prio-${clonedOb.tag}`;
+        clonedOb.tag = prioTag;
+        seenTags.add(prioTag);
+        proxyOutbounds.push(clonedOb);
+        whitelistSelectors.push(prioTag);
+      } else {
+        seenTags.add(clonedOb.tag);
+        proxyOutbounds.push(clonedOb);
+        otherSelectors.push(clonedOb.tag);
+      }
+    }
+  }
+
+  return {
+    proxyOutbounds,
+    whitelistSelectors,
+    otherSelectors,
+    allSelectors: [...whitelistSelectors, ...otherSelectors]
+  };
+}
+
+function createAutoSelectServerConfig() {
+  const { proxyOutbounds, whitelistSelectors, otherSelectors, allSelectors } = buildAutoSelectorOutbounds();
+  const balancers = [
+    {
+      tag: "balancer-auto-whitelist",
+      selector: whitelistSelectors.length ? whitelistSelectors : allSelectors,
+      strategy: { type: "leastPing" }
+    }
+  ];
+
+  if (otherSelectors.length > 0) {
+    balancers.push({
+      tag: "balancer-auto-all",
+      selector: allSelectors,
+      strategy: { type: "leastPing" }
+    });
+  }
+
+  const rules = [
+    { type: "field", ip: ["geoip:private"], outboundTag: "direct" },
+    { type: "field", network: "tcp,udp", balancerTag: "balancer-auto-whitelist" }
+  ];
+
+  if (otherSelectors.length > 0) {
+    rules.push({ type: "field", network: "tcp,udp", balancerTag: "balancer-auto-all" });
+  }
+
+  const firstProxy = proxyOutbounds[0] || {};
+  const firstVnext = firstProxy?.settings?.vnext?.[0] || null;
+
+  return {
+    remarks: "⚡ Авто-выбор",
+    name: "⚡ Авто-выбор",
+    address: firstVnext?.address || firstProxy?.settings?.address || "46.8.21.89",
+    port: Number(firstVnext?.port || firstProxy?.settings?.port || 12443) || 12443,
+    protocol: firstProxy?.protocol || "vless",
+    meta: {
+      serverDescription: "WLVPN",
+      serverName: "⚡ Авто-выбор",
+      name: "⚡ Авто-выбор"
+    },
+    log: { loglevel: "warning" },
+    dns: {
+      hosts: {
+        "ads.x5.ru": "91.206.100.25",
+        "ligastavok.ru": "178.248.232.191",
+        "sub-edge-05-1g.whitenw.net": "185.86.145.223",
+        "sub-edge-08-1g.xrent.cloud": "87.242.94.254"
+      },
+      servers: ["1.1.1.1", "1.0.0.1"],
+      queryStrategy: "UseIP"
+    },
+    inbounds: makeBaseInbounds(),
+    observatory: {
+      subjectSelector: allSelectors,
+      probeURL: "https://www.gstatic.com/generate_204",
+      probeInterval: "1m",
+      enableConcurrency: true
+    },
+    routing: {
+      domainStrategy: "AsIs",
+      balancers,
+      rules
+    },
+    outbounds: [
+      ...proxyOutbounds,
+      makeDirectOutbound(),
+      makeBlockOutbound()
+    ]
+  };
+}
 
 export const SERVERS = [
   // 🇫🇮 Финляндия
@@ -52,7 +177,7 @@ export const SERVERS = [
       servers: ["1.1.1.1", "1.0.0.1"],
       queryStrategy: "UseIP"
     },
-    inbounds: BASE_INBOUNDS,
+    inbounds: makeBaseInbounds(),
     observatory: {
       subjectSelector: ["fi-"],
       probeURL: "https://www.gstatic.com/generate_204",
@@ -131,8 +256,8 @@ export const SERVERS = [
         },
         tag: "fi-2"
       },
-      DIRECT_OUTBOUND,
-      BLOCK_OUTBOUND
+      makeDirectOutbound(),
+      makeBlockOutbound()
     ]
   },
 
@@ -149,7 +274,7 @@ export const SERVERS = [
       servers: ["1.1.1.1", "1.0.0.1"],
       queryStrategy: "UseIP"
     },
-    inbounds: BASE_INBOUNDS,
+    inbounds: makeBaseInbounds(),
     observatory: {
       subjectSelector: ["nl-"],
       probeURL: "https://www.gstatic.com/generate_204",
@@ -228,8 +353,8 @@ export const SERVERS = [
         },
         tag: "nl-2"
       },
-      DIRECT_OUTBOUND,
-      BLOCK_OUTBOUND
+      makeDirectOutbound(),
+      makeBlockOutbound()
     ]
   },
 
@@ -246,7 +371,7 @@ export const SERVERS = [
       servers: ["1.1.1.1", "1.0.0.1"],
       queryStrategy: "UseIP"
     },
-    inbounds: BASE_INBOUNDS,
+    inbounds: makeBaseInbounds(),
     observatory: {
       subjectSelector: ["de-"],
       probeURL: "https://www.gstatic.com/generate_204",
@@ -325,8 +450,8 @@ export const SERVERS = [
         },
         tag: "de-2"
       },
-      DIRECT_OUTBOUND,
-      BLOCK_OUTBOUND
+      makeDirectOutbound(),
+      makeBlockOutbound()
     ]
   },
 
@@ -343,7 +468,7 @@ export const SERVERS = [
       servers: ["1.1.1.1", "1.0.0.1"],
       queryStrategy: "UseIP"
     },
-    inbounds: BASE_INBOUNDS,
+    inbounds: makeBaseInbounds(),
     routing: {
       domainStrategy: "AsIs",
       rules: [
@@ -385,8 +510,8 @@ export const SERVERS = [
         },
         tag: "pl-1"
       },
-      DIRECT_OUTBOUND,
-      BLOCK_OUTBOUND
+      makeDirectOutbound(),
+      makeBlockOutbound()
     ]
   },
 
@@ -403,7 +528,7 @@ export const SERVERS = [
       servers: ["1.1.1.1", "1.0.0.1"],
       queryStrategy: "UseIP"
     },
-    inbounds: BASE_INBOUNDS,
+    inbounds: makeBaseInbounds(),
     observatory: {
       subjectSelector: ["es-"],
       probeURL: "https://www.gstatic.com/generate_204",
@@ -482,8 +607,8 @@ export const SERVERS = [
         },
         tag: "es-2"
       },
-      DIRECT_OUTBOUND,
-      BLOCK_OUTBOUND
+      makeDirectOutbound(),
+      makeBlockOutbound()
     ]
   },
 
@@ -494,8 +619,8 @@ export const SERVERS = [
     address: "46.8.21.89",
     port: 12443,
     protocol: "vless",
-    meta: { serverDescription: "WLVPN", serverName: "🇷🇺 Белый список #1", name: "🇷🇺 Белый список #1" },
     log: { loglevel: "warning" },
+    meta: { serverDescription: "WLVPN", serverName: "🇷🇺 Белый список #1", name: "🇷🇺 Белый список #1" },
     burstObservatory: {
       pingConfig: {
         connectivity: "",
@@ -835,8 +960,8 @@ export const SERVERS = [
           }
         }
       },
-      DIRECT_OUTBOUND,
-      BLOCK_OUTBOUND,
+      makeDirectOutbound(),
+      makeBlockOutbound(),
       {
         tag: "to-t5res",
         protocol: "loopback",
@@ -848,13 +973,46 @@ export const SERVERS = [
   }
 ];
 
+SERVERS.unshift(createAutoSelectServerConfig());
+
 /**
  * Возвращает полный массив конфигураций серверов.
  * @returns {Array<Object>}
  */
 export function getServers() {
   try {
-    return Array.isArray(SERVERS) ? SERVERS : [];
+    if (!Array.isArray(SERVERS)) return [];
+    return SERVERS.map((cfg) => {
+      if (!cfg || typeof cfg !== "object") return null;
+      const cloned = deepClone(cfg);
+
+      cloned.remarks = cloned.remarks || cloned.name || "WLVPN";
+      cloned.name = cloned.name || cloned.remarks;
+      cloned.log = cloned.log || { loglevel: "warning" };
+      cloned.dns = cloned.dns || { servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP" };
+      cloned.inbounds = Array.isArray(cloned.inbounds) && cloned.inbounds.length ? cloned.inbounds : makeBaseInbounds();
+      cloned.outbounds = Array.isArray(cloned.outbounds) && cloned.outbounds.length ? cloned.outbounds : [];
+      cloned.routing = cloned.routing || {
+        domainStrategy: "AsIs",
+        rules: [
+          { type: "field", ip: ["geoip:private"], outboundTag: "direct" },
+          { type: "field", network: "tcp,udp", outboundTag: cloned.outbounds[0]?.tag || "direct" }
+        ]
+      };
+
+      const tags = new Set(cloned.outbounds.map((o) => o?.tag));
+      if (!tags.has("direct")) cloned.outbounds.push(makeDirectOutbound());
+      if (!tags.has("block")) cloned.outbounds.push(makeBlockOutbound());
+
+      cloned.meta = {
+        ...(cloned.meta && typeof cloned.meta === "object" ? cloned.meta : {}),
+        serverDescription: "WLVPN",
+        serverName: cloned.meta?.serverName || cloned.name,
+        name: cloned.meta?.name || cloned.name
+      };
+
+      return cloned;
+    }).filter(Boolean);
   } catch (_) {
     return [];
   }
@@ -874,7 +1032,6 @@ export function getFullServerConfigs(options = {}) {
 
   return list
     .filter((cfg) => {
-      if (!cfg || typeof cfg !== "object") return false;
       if (remarkFilter && !String(cfg.remarks || "").toLowerCase().includes(remarkFilter)) {
         return false;
       }
@@ -885,11 +1042,5 @@ export function getFullServerConfigs(options = {}) {
       }
       return true;
     })
-    .map((cfg) => ({
-      ...cfg,
-      meta: {
-        ...(cfg.meta && typeof cfg.meta === "object" ? cfg.meta : {}),
-        serverDescription: "WLVPN"
-      }
-    }));
+    .map((cfg) => cfg);
 }
