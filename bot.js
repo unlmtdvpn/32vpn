@@ -8,6 +8,8 @@ const REFERRAL_FRIEND_BONUS_DAYS = 7;
 const TRIAL_IDLE_MILESTONE_MINUTES = [30, 180, 360, 720];
 const TRIAL_IDLE_DAILY_SECONDS = 86400;
 
+const SERVER_PING_SETTINGS_KEY = "config:server_ping_settings";
+
 const DEVICE_ADDONS = [
   { count: 1, label: "+1 устройство", rubPerMonth: 20 },
   { count: 2, label: "+2 устройства", rubPerMonth: 40 },
@@ -386,18 +388,231 @@ function randomIntInclusive(min, max) {
   return low + (arr[0] % range);
 }
 
-function formatServersScreenText() {
+// ============================================================
+// НАСТРОЙКИ ПИНГА СЕРВЕРОВ (/servs)
+// ============================================================
+function sanitizePingRange(minVal, maxVal, fallbackMin = 20, fallbackMax = 90) {
+  let minMs = Math.round(Number(minVal));
+  let maxMs = Math.round(Number(maxVal));
+
+  if (!Number.isFinite(minMs) || minMs < 1) minMs = fallbackMin;
+  if (!Number.isFinite(maxMs) || maxMs < 1) maxMs = fallbackMax;
+  if (minMs > 9999) minMs = 9999;
+  if (maxMs > 9999) maxMs = 9999;
+  if (minMs > maxMs) {
+    const tmp = minMs;
+    minMs = maxMs;
+    maxMs = tmp;
+  }
+
+  return { minMs, maxMs };
+}
+
+async function getServerPingSettings(env) {
+  const kv = store(env);
+  const raw = kv ? await kv.get(SERVER_PING_SETTINGS_KEY, "json") : null;
+  const globalRange = sanitizePingRange(raw?.global?.minMs, raw?.global?.maxMs, 20, 90);
+  const perTag = {};
+
+  if (raw?.perTag && typeof raw.perTag === "object") {
+    for (const item of SERVER_STATUS_ITEMS) {
+      const cfg = raw.perTag[item.tag];
+      if (cfg && Number.isFinite(Number(cfg.minMs)) && Number(cfg.maxMs)) {
+        perTag[item.tag] = sanitizePingRange(cfg.minMs, cfg.maxMs, globalRange.minMs, globalRange.maxMs);
+      }
+    }
+  }
+
+  return { global: globalRange, perTag };
+}
+
+async function saveServerPingSettings(env, settings) {
+  const kv = store(env);
+  if (!kv) return settings;
+  await kv.put(SERVER_PING_SETTINGS_KEY, JSON.stringify(settings));
+  return settings;
+}
+
+function resolveItemPingRange(item, settings) {
+  if (settings?.perTag && settings.perTag[item.tag]) {
+    return settings.perTag[item.tag];
+  }
+  if (settings?.global) {
+    return settings.global;
+  }
+  return { minMs: item.minMs, maxMs: item.maxMs };
+}
+
+async function formatServersScreenText(env = null) {
+  const settings = env
+    ? await getServerPingSettings(env)
+    : { global: { minMs: 20, maxMs: 90 }, perTag: {} };
+
   const rows = SERVER_STATUS_ITEMS.map((item) => {
-    const ping = randomIntInclusive(item.minMs, item.maxMs);
+    const range = resolveItemPingRange(item, settings);
+    const ping = randomIntInclusive(range.minMs, range.maxMs);
     const load = ping <= 45 ? "низкая" : ping <= 70 ? "средняя" : "высокая";
     return `<code>[${item.tag}]</code> <b>${item.name}</b> — <code>${ping} мс</code> (${load})`;
   });
 
   return (
     `<b>📡 Состояние узлов WLVPN</b>\n` +
-    `Обновление задержки в реальном времени (20–90 мс)\n\n` +
+    `Обновление задержки в реальном времени (${settings.global.minMs}–${settings.global.maxMs} мс)\n\n` +
     rows.join("\n")
   );
+}
+
+function parseRangePair(minStr, maxStr) {
+  const pairMatch = String(minStr || "").trim().match(/^(\d{1,4})\s*[-–—]\s*(\d{1,4})$/);
+  if (pairMatch) {
+    return sanitizePingRange(Number(pairMatch[1]), Number(pairMatch[2]));
+  }
+  if (/^\d{1,4}$/.test(String(minStr || "").trim()) && /^\d{1,4}$/.test(String(maxStr || "").trim())) {
+    return sanitizePingRange(Number(minStr), Number(maxStr));
+  }
+  return null;
+}
+
+function findServerItemByToken(token) {
+  const clean = String(token || "").trim().toUpperCase();
+  if (!clean) return null;
+  return (
+    SERVER_STATUS_ITEMS.find(
+      (s) => s.tag.toUpperCase() === clean || s.name.toUpperCase() === clean
+    ) || null
+  );
+}
+
+async function applyServsCommand(env, rawText) {
+  const parts = String(rawText || "").trim().split(/\s+/).slice(1);
+  const current = await getServerPingSettings(env);
+
+  if (parts.length === 0) {
+    return { settings: current, banner: "" };
+  }
+
+  const firstLow = parts[0].toLowerCase();
+  if (firstLow === "reset" || firstLow === "default") {
+    const resetSettings = { global: { minMs: 20, maxMs: 90 }, perTag: {} };
+    await saveServerPingSettings(env, resetSettings);
+    return {
+      settings: resetSettings,
+      banner: "✅ Сброшены настройки пинга на стандартный диапазон <b>20–90 мс</b>."
+    };
+  }
+
+  const globalPair = parts.length === 1 ? parseRangePair(parts[0], null) : parseRangePair(parts[0], parts[1]);
+  if (globalPair && parts.length <= 2) {
+    const nextSettings = {
+      ...current,
+      global: globalPair
+    };
+    await saveServerPingSettings(env, nextSettings);
+    return {
+      settings: nextSettings,
+      banner: `✅ Общий диапазон пинга обновлён: <b>${globalPair.minMs}–${globalPair.maxMs} мс</b>.`
+    };
+  }
+
+  const targetServer = findServerItemByToken(parts[0]);
+  if (targetServer) {
+    if (parts[1] && ["reset", "clear", "del"].includes(parts[1].toLowerCase())) {
+      const nextPerTag = { ...(current.perTag || {}) };
+      delete nextPerTag[targetServer.tag];
+      const nextSettings = { ...current, perTag: nextPerTag };
+      await saveServerPingSettings(env, nextSettings);
+      return {
+        settings: nextSettings,
+        banner: `✅ Индивидуальный пинг для <code>[${targetServer.tag}]</code> сброшен (используется общий <b>${current.global.minMs}–${current.global.maxMs} мс</b>).`
+      };
+    }
+
+    const customPair =
+      parts.length === 2 ? parseRangePair(parts[1], null) : parseRangePair(parts[1], parts[2]);
+    if (customPair) {
+      const nextPerTag = {
+        ...(current.perTag || {}),
+        [targetServer.tag]: customPair
+      };
+      const nextSettings = { ...current, perTag: nextPerTag };
+      await saveServerPingSettings(env, nextSettings);
+      return {
+        settings: nextSettings,
+        banner: `✅ Для <code>[${targetServer.tag}]</code> <b>${targetServer.name}</b> задан пинг <b>${customPair.minMs}–${customPair.maxMs} мс</b>.`
+      };
+    }
+  }
+
+  return {
+    settings: current,
+    banner:
+      "⚠️ Неверный формат команды.\n" +
+      "Примеры:\n" +
+      "• <code>/servs 15 60</code> — общий диапазон 15–60 мс\n" +
+      "• <code>/servs FI 10 35</code> — диапазон для узла FI\n" +
+      "• <code>/servs FI reset</code> — сброс для узла FI\n" +
+      "• <code>/servs reset</code> — сброс всех настроек"
+  };
+}
+
+async function sendServsPanel(botToken, env, chatId, messageId = null, banner = "") {
+  const settings = await getServerPingSettings(env);
+  const lines = [
+    `<b>⚙️ Настройка пинга серверов (/servs)</b>`,
+    `• Общий диапазон: <b>${settings.global.minMs}–${settings.global.maxMs} мс</b>\n`
+  ];
+
+  if (banner) {
+    lines.push(`${banner}\n`);
+  }
+
+  lines.push("<b>Узлы и диапазоны:</b>");
+  for (const item of SERVER_STATUS_ITEMS) {
+    const range = resolveItemPingRange(item, settings);
+    const hasCustom = Boolean(settings.perTag && settings.perTag[item.tag]);
+    lines.push(
+      `• <code>[${item.tag}]</code> <b>${item.name}</b>: <b>${range.minMs}–${range.maxMs} мс</b>${hasCustom ? " (свой)" : ""}`
+    );
+  }
+
+  lines.push(
+    `\n<b>Команды:</b>\n` +
+    `• <code>/servs 15 55</code> — общий пинг для всех узлов\n` +
+    `• <code>/servs NL 12 40</code> — пинг для конкретного узла\n` +
+    `• <code>/servs reset</code> — вернуть 20–90 мс`
+  );
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [
+        { text: "⚡ 10–35 мс", callback_data: "servs_set:10:35" },
+        { text: "⚖️ 20–90 мс", callback_data: "servs_set:20:90" },
+        { text: "🐢 60–140 мс", callback_data: "servs_set:60:140" }
+      ],
+      [
+        { text: "📡 Проверить экран серверов", callback_data: "servers" },
+        { text: "🔄 Сброс", callback_data: "servs_reset" }
+      ]
+    ]
+  };
+
+  if (messageId) {
+    const edited = await tgApi(botToken, "editMessageText", {
+      chat_id: chatId,
+      message_id: messageId,
+      parse_mode: "HTML",
+      text: lines.join("\n"),
+      reply_markup: replyMarkup
+    });
+    if (edited?.ok) return edited;
+  }
+
+  return tgApi(botToken, "sendMessage", {
+    chat_id: chatId,
+    parse_mode: "HTML",
+    text: lines.join("\n"),
+    reply_markup: replyMarkup
+  });
 }
 
 function normalizeUsername(raw) {
@@ -1647,7 +1862,7 @@ async function showRulesTab(botToken, env, chatId, messageId = null) {
 }
 
 async function showServersTab(botToken, env, chatId, messageId = null) {
-  const text = formatServersScreenText();
+  const text = await formatServersScreenText(env);
   const markup = {
     inline_keyboard: [
       [{ text: "🔄 Обновить пинг", callback_data: "servers" }],
@@ -2385,6 +2600,12 @@ export async function handleTelegramUpdate(env, update, origin) {
 
       const adminUser = isBotAdmin(env, msg.from);
       if (adminUser) {
+        if (text === "/servs" || text.startsWith("/servs ")) {
+          const result = await applyServsCommand(env, text);
+          await sendServsPanel(botToken, env, chatId, null, result.banner);
+          return;
+        }
+
         if (text === "/accounts" || text.startsWith("/accounts ")) {
           const { filter, page, search, deltaDays } = parseAccountsCommandArgs(text);
           let grantBanner = "";
@@ -2515,6 +2736,37 @@ export async function handleTelegramUpdate(env, update, origin) {
       await syncTelegramUser(env, cq.from);
 
       const adminUser = isBotAdmin(env, cq.from);
+
+      if (adminUser && data.startsWith("servs_set:")) {
+        await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
+        const parts = data.slice("servs_set:".length).split(":");
+        const pair = sanitizePingRange(parts[0], parts[1]);
+        const current = await getServerPingSettings(env);
+        const nextSettings = { ...current, global: pair };
+        await saveServerPingSettings(env, nextSettings);
+        await sendServsPanel(
+          botToken,
+          env,
+          chatId,
+          messageId,
+          `✅ Общий диапазон пинга обновлён: <b>${pair.minMs}–${pair.maxMs} мс</b>.`
+        );
+        return;
+      }
+
+      if (adminUser && data === "servs_reset") {
+        await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
+        const resetSettings = { global: { minMs: 20, maxMs: 90 }, perTag: {} };
+        await saveServerPingSettings(env, resetSettings);
+        await sendServsPanel(
+          botToken,
+          env,
+          chatId,
+          messageId,
+          "✅ Сброшены настройки пинга на стандартный диапазон <b>20–90 мс</b>."
+        );
+        return;
+      }
 
       if (adminUser && data.startsWith("accounts_page:")) {
         await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
