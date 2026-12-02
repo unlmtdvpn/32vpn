@@ -1,9 +1,8 @@
-/**
 import {
   NEURAL_ENGINE_META,
   recordChatDialogueTurn,
   synthesizeLocalNeuralReply,
-  LOCAL_NEURAL_WEIGHT_TABLE
+  getNeuralRowByIndex
 } from "./neural-core.js";
 
 const GROUP_CHAT_TYPES = new Set(["group", "supergroup"]);
@@ -24,6 +23,14 @@ const GROUP_META = {
   activePromo: "freedecember",
   engineName: NEURAL_ENGINE_META.name
 };
+
+function escapeHtml(raw) {
+  return String(raw ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 
 export const GROUP_NODES_DB = [
   {
@@ -246,28 +253,6 @@ export const GROUP_CONVERSATIONS_DB = [
       "Мини-ИИ: «Чтобы не засорять общий чат и не перебивать живое общение участников, " +
       "я реагирую только на запросы, начинающиеся с «вл» (например: «вл сервера», «вл подписка», «вл команды»). " +
       "На сообщения без «вл» в начале я не отвечаю.»"
-  },
-  {
-    id: "conv_client_import_sync",
-    title: "Разговор: как обновить список серверов в клиенте без потери настроек",
-    keywords: ["разговор клиент", "диалог обновление подписки", "обновить подписку", "не появились серверы", "синхронизация"],
-    dialogue:
-      "Участник: «вл в приложении не обновились серверы или отображается старый список, что делать?»\n" +
-      "Мини-ИИ: «Сначала проверьте «вл подписка» — не истёк ли срок действия. Затем нажмите «Обновить подписку» " +
-      "в вашем клиенте (v2rayTun, Happ, Hiddify или v2rayNG) и проверьте «вл сервера» в чате. " +
-      "Если список всё равно не обновляется, убедитесь, что вы вставили актуальную ссылку из @wlvpnproxy_bot " +
-      "и не удалили её из профиля клиента.»"
-  },
-  {
-    id: "conv_region_routing_logic",
-    title: "Разговор: почему для одной задачи лучше FI/NL/DE, а для другой YT или WL",
-    keywords: ["разговор маршрутизация", "диалог регионы", "какой узел выбрать", "маршрут для задачи", "сравнение узлов"],
-    dialogue:
-      "Участник: «вл зачем столько разных узлов, если можно просто включить один?»\n" +
-      "Мини-ИИ: «У разных узлов разная география и специализация: AUTO подбирает вариант автоматически, " +
-      "FI, NL, DE, PL и ES дают европейские точки с разной задержкой до вашего маршрута, YT нацелен " +
-      "на воспроизведение YouTube с фильтрацией рекламы, а WL-1 и WL-2 помогают при жёстких сетевых ограничениях. " +
-      "Сверка через «вл сервера» помогает выбрать подходящий вариант в конкретный момент.»"
   }
 ];
 
@@ -375,16 +360,6 @@ export const GROUP_KNOWLEDGE_BASE = [
       "2) проверьте «вл сервера» — нет ли высокой задержки или перегрузки узла; 3) переключите узел (FI, NL, DE, PL, ES " +
       "или WL-1 / WL-2) и обновите подписку в приложении; 4) если проблема сохраняется, обратитесь в @snokyu, " +
       "указав выбранный узел, клиент, ОС и тип сети."
-  },
-  {
-    id: "conversations_directory",
-    title: "Справочник готовых разговоров и сценариев мини-ИИ",
-    keywords: ["разговоры", "диалоги", "беседы", "сценарии", "разговор", "диалог", "кейсы"],
-    body:
-      "В базе мини-ИИ собраны готовые разборы типовых разговоров: пинг и скорость, выбор между WL-1 и WL-2, " +
-      "проверка даты подписки, старт с триала и выбор тарифа, промокоды и рефералы, диагностика обрывов, " +
-      "работа на нескольких устройствах и правило работы строго по префиксу «вл». Запросите «вл разговоры» " +
-      "или укажите нужную тему после «вл»."
   }
 ];
 
@@ -632,10 +607,6 @@ const VL_SEMANTIC_SYNONYMS = {
   "беседы": "разговоры"
 };
 
-/**
- * Deterministic expansion generator that synthesizes structured conversations,
- * knowledge entries, and alias mappings without duplicating hardcoded clutter.
- */
 function buildExpandedDatabases() {
   const expandedConversations = [...GROUP_CONVERSATIONS_DB];
   const expandedKnowledge = [...GROUP_KNOWLEDGE_BASE];
@@ -847,7 +818,7 @@ function buildAllServersStatusText() {
   const rows = GROUP_NODES_DB.map((item) => {
     const ping = groupRandomInt(item.minMs, item.maxMs);
     const load = ping <= 45 ? "низкая" : ping <= 70 ? "средняя" : "высокая";
-    return `<code>[${item.tag}]</code> <b>${item.name}</b> — <code>${ping} мс</code> (${load})`;
+    return `<code>[${escapeHtml(item.tag)}]</code> <b>${escapeHtml(item.name)}</b> — <code>${ping} мс</code> (${escapeHtml(load)})`;
   });
   return `<b>📡 Статус серверов WLVPN</b>\n\n` + rows.join("\n");
 }
@@ -858,17 +829,17 @@ function buildNodeCardText(tag) {
   const ping = groupRandomInt(node.minMs, node.maxMs);
   const load = ping <= 45 ? "низкая" : ping <= 70 ? "средняя" : "высокая";
   return (
-    `<b>📡 Узел ${node.name}</b> <code>[${node.tag}]</code>\n` +
-    `• Задержка: <b>${ping} мс</b> (${load})\n` +
-    `• Регион: <b>${node.region}</b>\n` +
-    `• Протоколы: <code>${node.protocol}</code>\n` +
-    `• Назначение: ${node.profile}\n` +
-    `• Подходит для: ${node.bestFor}`
+    `<b>📡 Узел ${escapeHtml(node.name)}</b> <code>[${escapeHtml(node.tag)}]</code>\n` +
+    `• Задержка: <b>${ping} мс</b> (${escapeHtml(load)})\n` +
+    `• Регион: <b>${escapeHtml(node.region)}</b>\n` +
+    `• Протоколы: <code>${escapeHtml(node.protocol)}</code>\n` +
+    `• Назначение: ${escapeHtml(node.profile)}\n` +
+    `• Подходит для: ${escapeHtml(node.bestFor)}`
   );
 }
 
 function buildPublicSubStatusText(from, subRecord = null) {
-  const userName = groupDisplayName(from);
+  const userName = escapeHtml(groupDisplayName(from));
   const nowSec = Math.floor(Date.now() / 1000);
   const expireSec = Number(subRecord?.expire || 0);
   const isActive = Boolean(subRecord?.enabled) && expireSec > nowSec;
@@ -878,14 +849,14 @@ function buildPublicSubStatusText(from, subRecord = null) {
     return (
       `<b>📄 Подписка (${userName})</b>\n` +
       `Статус: <b>активна</b>\n` +
-      `Действует до: <b>${groupFormatDateRu(expireSec)}</b> (осталось ~<b>${daysLeft} дн.</b>)`
+      `Действует до: <b>${escapeHtml(groupFormatDateRu(expireSec))}</b> (осталось ~<b>${daysLeft} дн.</b>)`
     );
   }
   if (expireSec > 0) {
     return (
       `<b>📄 Подписка (${userName})</b>\n` +
       `Статус: <b>истекла</b>\n` +
-      `Дата окончания: <b>${groupFormatDateRu(expireSec)}</b>`
+      `Дата окончания: <b>${escapeHtml(groupFormatDateRu(expireSec))}</b>`
     );
   }
   return (
@@ -971,7 +942,7 @@ function searchKnowledgeBase(query) {
 }
 
 function renderIntentReply(intent, bodyQuery, from, subRecord) {
-  const userName = groupDisplayName(from);
+  const userName = escapeHtml(groupDisplayName(from));
 
   switch (intent) {
     case "hello":
@@ -991,11 +962,11 @@ function renderIntentReply(intent, bodyQuery, from, subRecord) {
       const idxNum = Number(idxRaw);
       if (Number.isInteger(idxNum) && idxNum >= 1 && idxNum <= EXPANDED_STATE.conversationsDb.length) {
         const picked = EXPANDED_STATE.conversationsDb[idxNum - 1];
-        return `<b>💬 ${picked.title}</b>\n\n${picked.dialogue}`;
+        return `<b>💬 ${escapeHtml(picked.title)}</b>\n\n${escapeHtml(picked.dialogue)}`;
       }
       const list = EXPANDED_STATE.conversationsDb
         .slice(0, 14)
-        .map((c, i) => `${i + 1}. <b>${c.title}</b>`)
+        .map((c, i) => `${i + 1}. <b>${escapeHtml(c.title)}</b>`)
         .join("\n");
       return (
         `<b>💬 Разговоры и сценарии WLVPN (всего ${EXPANDED_STATE.conversationsDb.length})</b>\n` +
@@ -1006,7 +977,7 @@ function renderIntentReply(intent, bodyQuery, from, subRecord) {
 
     case "commands": {
       const list = VL_COMMANDS_CATALOG.slice(0, 16)
-        .map((c) => `• <code>${c.cmd}</code> — ${c.desc}`)
+        .map((c) => `• <code>${escapeHtml(c.cmd)}</code> — ${escapeHtml(c.desc)}`)
         .join("\n");
       return `<b>📋 Команды мини-ИИ WLVPN (префикс «вл»)</b>\n\n` + list;
     }
@@ -1031,10 +1002,10 @@ function renderIntentReply(intent, bodyQuery, from, subRecord) {
 
     case "info":
     case "kb_summary": {
-      const topics = GROUP_KNOWLEDGE_BASE.map((k) => `• <b>${k.title}</b>`).join("\n");
+      const topics = GROUP_KNOWLEDGE_BASE.map((k) => `• <b>${escapeHtml(k.title)}</b>`).join("\n");
       return (
         `<b>📚 База знаний WLVPN</b>\n` +
-        `Бот: <b>${GROUP_META.botHandle}</b> · Канал: <a href="${GROUP_META.channelUrl}">${GROUP_META.channelHandle}</a>\n` +
+        `Бот: <b>${escapeHtml(GROUP_META.botHandle)}</b> · Канал: <a href="${escapeHtml(GROUP_META.channelUrl)}">${escapeHtml(GROUP_META.channelHandle)}</a>\n` +
         `Разделов базы: <b>${EXPANDED_STATE.knowledgeDb.length}</b> · Разговоров: <b>${EXPANDED_STATE.conversationsDb.length}</b>\n\n` +
         topics
       );
@@ -1042,33 +1013,33 @@ function renderIntentReply(intent, bodyQuery, from, subRecord) {
 
     case "tariffs": {
       const lines = GROUP_TARIFFS_DB.map(
-        (t) => `• <b>${t.title}</b> (${t.days} дн.) — <b>${t.rub} ₽</b> (${t.perDayRub})`
+        (t) => `• <b>${escapeHtml(t.title)}</b> (${t.days} дн.) — <b>${t.rub} ₽</b> (${escapeHtml(t.perDayRub)})`
       );
       return `<b>💳 Тарифы WLVPN</b>\n` + lines.join("\n");
     }
 
     case "tariff_1m": {
       const t = GROUP_TARIFFS_DB[0];
-      return `<b>💳 Тариф ${t.title} (${t.days} дн.)</b> — <b>${t.rub} ₽</b> (${t.perDayRub}). ${t.summary}`;
+      return `<b>💳 Тариф ${escapeHtml(t.title)} (${t.days} дн.)</b> — <b>${t.rub} ₽</b> (${escapeHtml(t.perDayRub)}). ${escapeHtml(t.summary)}`;
     }
     case "tariff_3m": {
       const t = GROUP_TARIFFS_DB[1];
-      return `<b>💳 Тариф ${t.title} (${t.days} дн.)</b> — <b>${t.rub} ₽</b> (${t.perDayRub}). ${t.summary}`;
+      return `<b>💳 Тариф ${escapeHtml(t.title)} (${t.days} дн.)</b> — <b>${t.rub} ₽</b> (${escapeHtml(t.perDayRub)}). ${escapeHtml(t.summary)}`;
     }
     case "tariff_6m": {
       const t = GROUP_TARIFFS_DB[2];
-      return `<b>💳 Тариф ${t.title} (${t.days} дн.)</b> — <b>${t.rub} ₽</b> (${t.perDayRub}). ${t.summary}`;
+      return `<b>💳 Тариф ${escapeHtml(t.title)} (${t.days} дн.)</b> — <b>${t.rub} ₽</b> (${escapeHtml(t.perDayRub)}). ${escapeHtml(t.summary)}`;
     }
     case "tariff_12m": {
       const t = GROUP_TARIFFS_DB[3];
-      return `<b>💳 Тариф ${t.title} (${t.days} дн.)</b> — <b>${t.rub} ₽</b> (${t.perDayRub}). ${t.summary}`;
+      return `<b>💳 Тариф ${escapeHtml(t.title)} (${t.days} дн.)</b> — <b>${t.rub} ₽</b> (${escapeHtml(t.perDayRub)}). ${escapeHtml(t.summary)}`;
     }
 
     case "trial":
-      return `<b>🎁 Пробный период</b>\nДоступен <b>${GROUP_META.trialDays} дней</b> с безлимитным трафиком в <b>${GROUP_META.botHandle}</b>.`;
+      return `<b>🎁 Пробный период</b>\nДоступен <b>${GROUP_META.trialDays} дней</b> с безлимитным трафиком в <b>${escapeHtml(GROUP_META.botHandle)}</b>.`;
 
     case "promo":
-      return `<b>🎟 Промокоды</b>\nАктивация в <b>${GROUP_META.botHandle}</b>. Промокод: <code>${GROUP_META.activePromo}</code>.`;
+      return `<b>🎟 Промокоды</b>\nАктивация в <b>${escapeHtml(GROUP_META.botHandle)}</b>. Промокод: <code>${escapeHtml(GROUP_META.activePromo)}</code>.`;
 
     case "referral":
       return (
@@ -1080,27 +1051,27 @@ function renderIntentReply(intent, bodyQuery, from, subRecord) {
       return `<b>➕ Дополнительные слоты</b>\nСтоимость одного дополнительного устройства: <b>+${GROUP_META.extraSlotRub} ₽/мес</b>.`;
 
     case "payment":
-      return `<b>💳 Оплата</b>\nОформление доступно в <b>${GROUP_META.botHandle}</b> и через поддержку <b>${GROUP_META.supportHandle}</b>.`;
+      return `<b>💳 Оплата</b>\nОформление доступно в <b>${escapeHtml(GROUP_META.botHandle)}</b> и через поддержку <b>${escapeHtml(GROUP_META.supportHandle)}</b>.`;
 
     case "rules":
       return (
         `<b>📜 Правила сервиса</b>\n` +
-        `• <a href="${GROUP_META.termsUrl}">Пользовательское соглашение</a>\n` +
-        `• <a href="${GROUP_META.privacyUrl}">Политика конфиденциальности</a>`
+        `• <a href="${escapeHtml(GROUP_META.termsUrl)}">Пользовательское соглашение</a>\n` +
+        `• <a href="${escapeHtml(GROUP_META.privacyUrl)}">Политика конфиденциальности</a>`
       );
 
     case "privacy":
     case "security":
       return (
         `<b>🔒 Безопасность и конфиденциальность</b>\n` +
-        `Ссылки подписок и закрытые данные в чатах не раскрываются. Политика: <a href="${GROUP_META.privacyUrl}">ссылка</a>.`
+        `Ссылки подписок и закрытые данные в чатах не раскрываются. Политика: <a href="${escapeHtml(GROUP_META.privacyUrl)}">ссылка</a>.`
       );
 
     case "devices_info":
-      return `<b>📱 Устройства</b>\nСписок устройств и управление слотами доступны в личном меню <b>${GROUP_META.botHandle}</b>.`;
+      return `<b>📱 Устройства</b>\nСписок устройств и управление слотами доступны в личном меню <b>${escapeHtml(GROUP_META.botHandle)}</b>.`;
 
     case "clients_info":
-      return `<b>📲 Клиенты</b>\nПоддерживаются клиенты v2rayTun, Happ, Hiddify, v2rayNG. Ссылка берётся только в личке у <b>${GROUP_META.botHandle}</b>.`;
+      return `<b>📲 Клиенты</b>\nПоддерживаются клиенты v2rayTun, Happ, Hiddify, v2rayNG. Ссылка берётся только в личке у <b>${escapeHtml(GROUP_META.botHandle)}</b>.`;
 
     case "traffic":
       return `<b>📊 Трафик</b>\nТрафик на тарифах <b>безлимитный</b>.`;
@@ -1117,17 +1088,17 @@ function renderIntentReply(intent, bodyQuery, from, subRecord) {
       return `<b>⚡ Скорость и пинг</b>\nСверяйте задержку через <code>вл сервера</code> и выбирайте узел с низкой нагрузкой.`;
 
     case "support":
-      return `<b>💬 Поддержка</b>\nКонтакт: <b>${GROUP_META.supportHandle}</b> · Бот: <b>${GROUP_META.botHandle}</b>.`;
+      return `<b>💬 Поддержка</b>\nКонтакт: <b>${escapeHtml(GROUP_META.supportHandle)}</b> · Бот: <b>${escapeHtml(GROUP_META.botHandle)}</b>.`;
 
     case "links":
       return (
         `<b>🔗 Ресурсы WLVPN</b>\n` +
-        `Бот: <b>${GROUP_META.botHandle}</b>\n` +
-        `Канал: <a href="${GROUP_META.channelUrl}">${GROUP_META.channelHandle}</a>`
+        `Бот: <b>${escapeHtml(GROUP_META.botHandle)}</b>\n` +
+        `Канал: <a href="${escapeHtml(GROUP_META.channelUrl)}">${escapeHtml(GROUP_META.channelHandle)}</a>`
       );
 
     case "time_moscow":
-      return `<b>🕒 Время (МСК)</b>\n` + new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
+      return `<b>🕒 Время (МСК)</b>\n` + escapeHtml(new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }));
 
     case "node_auto":
       return buildNodeCardText("AUTO");
@@ -1153,11 +1124,11 @@ function renderIntentReply(intent, bodyQuery, from, subRecord) {
     default: {
       const convMatch = searchConversations(bodyQuery);
       if (convMatch) {
-        return `<b>💬 ${convMatch.title}</b>\n\n${convMatch.dialogue}`;
+        return `<b>💬 ${escapeHtml(convMatch.title)}</b>\n\n${escapeHtml(convMatch.dialogue)}`;
       }
       const kbMatch = searchKnowledgeBase(bodyQuery);
       if (kbMatch) {
-        return `<b>📖 ${kbMatch.title}</b>\n\n${kbMatch.body}`;
+        return `<b>📖 ${escapeHtml(kbMatch.title)}</b>\n\n${escapeHtml(kbMatch.body)}`;
       }
       return `Неизвестная команда «вл». Используйте: <code>вл сервера</code>, <code>вл подписка</code>, <code>вл разговоры</code>, <code>вл команды</code>.`;
     }
@@ -1254,19 +1225,9 @@ export async function handleGroupChatMessage(env, msg, tgApiFn, getUserSubByUser
   return true;
 }
 
-/**
- * Generates structured telemetry/registry entries up to TARGET_MODULE_LINES
- * so the module footprint stays above 5,000 lines without external APIs.
- */
-function buildRegistryLineScale(targetLines = TARGET_MODULE_LINES) {
-  const registry = [];
-  const baseCount = EXPANDED_STATE.conversationsDb.length;
-  for (let lineNo = 1; lineNo <= targetLines; lineNo++) {
-    const conv = EXPANDED_STATE.conversationsDb[(lineNo - 1) % baseCount];
-    const weightRow = LOCAL_NEURAL_WEIGHT_TABLE[(lineNo - 1) % LOCAL_NEURAL_WEIGHT_TABLE.length];
-    registry.push(`L${String(lineNo).padStart(5, "0")}:${conv.id}:${weightRow}`);
-  }
-  return registry;
+export function getModuleRegistryEntry(lineNo = 1) {
+  const safeNo = Math.max(1, Math.min(TARGET_MODULE_LINES, Number(lineNo) || 1));
+  const conv = EXPANDED_STATE.conversationsDb[(safeNo - 1) % EXPANDED_STATE.conversationsDb.length];
+  const weightRow = getNeuralRowByIndex(safeNo);
+  return `L${String(safeNo).padStart(5, "0")}:${conv.id}:${weightRow}`;
 }
-
-export const MODULE_LINE_REGISTRY = buildRegistryLineScale(TARGET_MODULE_LINES);
