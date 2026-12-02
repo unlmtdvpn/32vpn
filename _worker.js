@@ -47,37 +47,19 @@ function jsonResponse(data, status = 200, extra = {}) {
 }
 
 function clientResponse(servers, userinfo, updateHours) {
-  const normalizedServers = (Array.isArray(servers) ? servers : []).map((srv, idx) => {
+  const cleanServers = (Array.isArray(servers) ? servers : []).map((srv, idx) => {
     const obj = srv && typeof srv === "object" ? srv : {};
-    const outbounds = Array.isArray(obj.outbounds) ? obj.outbounds : [];
-    const primaryOb = outbounds.find((o) => o && (o.protocol === "vless" || o.protocol === "hysteria" || o.protocol === "vmess" || o.protocol === "trojan" || o.protocol === "shadowsocks")) || outbounds[0] || {};
-    const vnextFirst = primaryOb?.settings?.vnext?.[0] || null;
-    const resolvedAddress = obj.address || vnextFirst?.address || primaryOb?.settings?.address || "127.0.0.1";
-    const resolvedPort = Number(obj.port || vnextFirst?.port || primaryOb?.settings?.port || 443) || 443;
-    const resolvedProtocol = obj.protocol || primaryOb?.protocol || "vless";
-    const fallbackRemark =
-      obj.remarks ||
-      obj.name ||
-      primaryOb?.tag ||
-      `Сервер #${idx + 1}`;
-
+    const remarkName = obj.remarks || `Сервер #${idx + 1}`;
     return {
       ...obj,
-      remarks: fallbackRemark,
-      name: obj.name || fallbackRemark,
-      address: resolvedAddress,
-      port: resolvedPort,
-      protocol: resolvedProtocol,
+      remarks: remarkName,
       meta: {
-        ...(obj.meta && typeof obj.meta === "object" ? obj.meta : {}),
-        serverDescription: "WLVPN",
-        serverName: obj.meta?.serverName || fallbackRemark,
-        name: obj.meta?.name || fallbackRemark
+        serverDescription: "wlvpn"
       }
     };
   });
 
-  return new Response(JSON.stringify(normalizedServers, null, 2), {
+  return new Response(JSON.stringify(cleanServers, null, 2), {
     status: 200,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
@@ -85,217 +67,6 @@ function clientResponse(servers, userinfo, updateHours) {
       "Profile-Update-Interval": String(updateHours),
       "Subscription-Userinfo": userinfo,
       "announce": "wlvpn — быстрый и стабильный VPN сервис. Получить бесплатные дни @snokyu",
-      "Cache-Control": "no-cache",
-      "Access-Control-Allow-Origin": "*"
-    }
-  });
-}
-
-async function fetchWithTimeout(url, options, timeout = 5000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } catch (_) {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function buildHeaders(ua) {
-  return {
-    "User-Agent": ua,
-    "Accept": "*/*",
-    "X-Hwid": HWID
-  };
-}
-
-async function fetchSubscription(url) {
-  for (const ua of USER_AGENTS) {
-    const res = await fetchWithTimeout(url, { headers: buildHeaders(ua), cf: { cacheTtl: 0 } }, 8000);
-    if (res && res.ok) {
-      const body = await res.text();
-      if (body && body.trim()) {
-        return {
-          body,
-          ua,
-          userinfo: res.headers.get("Subscription-Userinfo") || ""
-        };
-      }
-    }
-  }
-  return null;
-}
-
-function decodeBase64(str) {
-  const clean = str.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
-  const padded = clean + "=".repeat((4 - (clean.length % 4)) % 4);
-  const bin = atob(padded);
-  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
-}
-
-function extractConfigs(body) {
-  const text = body.trim();
-  if (text.startsWith("[") || text.startsWith("{")) {
-    try {
-      const json = JSON.parse(text);
-      return { type: "json", configs: Array.isArray(json) ? json : [json] };
-    } catch (_) {}
-  }
-
-  let plain = text;
-  if (!text.includes("://")) {
-    try {
-      plain = decodeBase64(text);
-    } catch (_) {}
-  }
-
-  const links = plain
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => LINK_RE.test(l));
-  return { type: "links", configs: links };
-}
-
-function parseVlessToJson(urlStr) {
-  try {
-    const parsed = new URL(urlStr);
-    const params = parsed.searchParams;
-    const remarkName = parsed.hash ? decodeURIComponent(parsed.hash.slice(1)).replace(/\+/g, " ") : "⚡ Сервер";
-
-    const ob = {
-      tag: "proxy",
-      protocol: "vless",
-      settings: {
-        vnext: [
-          {
-            address: parsed.hostname,
-            port: parseInt(parsed.port, 10) || 443,
-            users: [
-              {
-                id: parsed.username,
-                encryption: "none",
-                flow: params.get("flow") || ""
-              }
-            ]
-          }
-        ]
-      },
-      streamSettings: {
-        network: params.get("type") || "tcp",
-        security: params.get("security") || "reality",
-        realitySettings: {
-          serverName: params.get("sni") || parsed.hostname,
-          publicKey: params.get("pbk") || "",
-          shortId: params.get("sid") || "",
-          fingerprint: params.get("fp") || "chrome"
-        }
-      }
-    };
-
-    const netType = params.get("type") || "tcp";
-    if (netType === "xhttp") {
-      ob.streamSettings.xhttpSettings = {
-        mode: "auto",
-        path: params.get("path") || "/"
-      };
-    } else if (netType === "grpc") {
-      ob.streamSettings.grpcSettings = {
-        serviceName: params.get("serviceName") || "",
-        authority: "",
-        multiMode: false
-      };
-    }
-
-    return {
-      dns: { servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP" },
-      routing: { domainStrategy: "AsIs" },
-      inbounds: [
-        {
-          tag: "socks",
-          port: 10808,
-          listen: "127.0.0.1",
-          protocol: "socks",
-          settings: { udp: true, auth: "noauth" }
-        }
-      ],
-      outbounds: [ob],
-      remarks: remarkName
-    };
-  } catch (_) {
-    return null;
-  }
-}
-
-async function handleGet(url) {
-  const jsonHeaders = {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-cache",
-    "Access-Control-Allow-Origin": "*"
-  };
-
-  if (GET_TOKEN && url.searchParams.get("token") !== GET_TOKEN) {
-    return new Response(JSON.stringify({ error: "Forbidden" }), { status: 403, headers: jsonHeaders });
-  }
-
-  const custom = (url.searchParams.get("url") || "").trim();
-  if (custom && !/^https?:\/\//i.test(custom)) {
-    return new Response(JSON.stringify({ error: "Нужна ссылка http(s)://..." }), { status: 400, headers: jsonHeaders });
-  }
-
-  const sub = await fetchSubscription(custom || SOURCE_URL);
-  if (!sub) {
-    return new Response(JSON.stringify({ error: "Источник не отдал подписку" }), { status: 502, headers: jsonHeaders });
-  }
-
-  const { type, configs } = extractConfigs(sub.body);
-  const wantFull = url.searchParams.get("full") === "1" || url.searchParams.get("raw") === "1";
-  const remarkFilter = (url.searchParams.get("remark") || "").trim();
-  const tagFilter = (url.searchParams.get("tag") || "").trim();
-
-  if (wantFull || remarkFilter || tagFilter) {
-    const fullConfigs = getFullServerConfigs({ remark: remarkFilter, tag: tagFilter });
-    return new Response(
-      JSON.stringify(
-        {
-          count: fullConfigs.length,
-          configs: fullConfigs
-        },
-        null,
-        2
-      ),
-      { status: 200, headers: jsonHeaders }
-    );
-  }
-
-  if (url.searchParams.get("format") !== "text" || type === "json") {
-    const items =
-      type === "links"
-        ? configs.map((link) => ({ link, config: link.startsWith("vless://") ? parseVlessToJson(link) : null }))
-        : configs;
-
-    return new Response(
-      JSON.stringify(
-        {
-          userAgent: sub.ua,
-          userinfo: sub.userinfo,
-          type,
-          count: items.length,
-          configs: items
-        },
-        null,
-        2
-      ),
-      { status: 200, headers: jsonHeaders }
-    );
-  }
-
-  return new Response(configs.join("\n"), {
-    status: 200,
-    headers: {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Subscription-Userinfo": sub.userinfo,
       "Cache-Control": "no-cache",
       "Access-Control-Allow-Origin": "*"
     }
