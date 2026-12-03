@@ -10,6 +10,7 @@ export const DEFAULT_CHANNEL = {
   chatId: "@wlvpn_official",
   url: "https://t.me/wlvpn_official"
 };
+export const DEFAULT_LEGAL_URL = "https://telegra.ph/Polzovatelskoe-soglashenie-WLVPN-01-01";
 
 export const BANNERS = {
   menu: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/picture2.png?v=menu_pic2",
@@ -214,6 +215,10 @@ export function getRequiredChannel(env) {
     url = `https://t.me/${chatId.slice(1)}`;
   }
   return { chatId, url };
+}
+
+function getLegalUrl(env) {
+  return String(env?.LEGAL_URL || env?.TELEGRAPH_URL || DEFAULT_LEGAL_URL).trim() || DEFAULT_LEGAL_URL;
 }
 
 async function tgApi(botToken, method, payload = {}) {
@@ -710,15 +715,15 @@ export async function showServersTab(botToken, env, chatId, messageId = null) {
 }
 
 export async function showLegalConsent(botToken, env, chatId, messageId = null, replaceIncoming = false) {
+  const legalUrl = getLegalUrl(env);
   const text = [
     "<b>📜 Пользовательское соглашение WLVPN</b>",
     "",
-    "Для продолжения работы с ботом и сервисом WLVPN ознакомьтесь и примите пользовательское соглашение:",
+    "Для продолжения работы с ботом и сервисом WLVPN ознакомьтесь с пользовательским соглашением на Telegraph и примите его:",
     "",
-    "• Сервис предоставляется для личного защищённого доступа к сети.",
-    "• Запрещены DDoS, спам, сканирование, незаконные действия и публичный слив персональной ссылки подписки.",
-    "• Подписка начисляется на выбранный срок в днях; после активации подписки или бонуса возврат не производится.",
-    "• Обрабатываются только технические данные аккаунта (ID, имя/username, подписка, рефералы, промокоды).",
+    `• Полный текст: <a href="${escapeHtml(legalUrl)}">Открыть соглашение на Telegraph</a>`,
+    "• Запрещены DDoS, спам, сканирование, незаконные действия и публичный слив ссылки подписки.",
+    "• После активации подписки или бонуса возврат не производится.",
     "",
     `Вопросы и поддержка: ${escapeHtml(SUPPORT_HANDLE)}`
   ].join("\n");
@@ -736,7 +741,7 @@ export async function showLegalConsent(botToken, env, chatId, messageId = null, 
         inline_keyboard: [
           [{ text: "✅ Принять соглашение", callback_data: "accept_legal" }],
           [
-            { text: "📜 Правила сервиса", callback_data: "rules" },
+            { text: "📄 Соглашение (Telegra.ph)", url: legalUrl },
             { text: "💬 Поддержка", url: SUPPORT_URL }
           ]
         ]
@@ -748,13 +753,14 @@ export async function showLegalConsent(botToken, env, chatId, messageId = null, 
 }
 
 async function showRulesTab(botToken, env, chatId, messageId = null) {
+  const legalUrl = getLegalUrl(env);
   const text = [
     "<b>📜 Правила сервиса WLVPN</b>",
     "",
     "• Используйте подписку только на своих устройствах в клиентах <b>Happ</b> и <b>INCY</b>.",
     "• Не передавайте персональную ссылку подписки третьим лицам и не публикуйте её в открытом доступе.",
     "• Запрещены DDoS, рассылка спама, торренты и любые действия, нарушающие законодательство.",
-    "• Возможны плановые работы и обновление адресов серверов.",
+    `• Полное соглашение доступно на <a href="${escapeHtml(legalUrl)}">Telegra.ph</a>.`,
     "",
     `Поддержка: ${escapeHtml(SUPPORT_HANDLE)}`
   ].join("\n");
@@ -770,7 +776,7 @@ async function showRulesTab(botToken, env, chatId, messageId = null) {
       bannerKey: "legal",
       reply_markup: {
         inline_keyboard: [
-          [{ text: "✅ Принять соглашение", callback_data: "accept_legal" }],
+          [{ text: "📄 Соглашение (Telegra.ph)", url: legalUrl }],
           [{ text: "⬅️ Главное меню", callback_data: "menu" }]
         ]
       }
