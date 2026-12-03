@@ -37,6 +37,12 @@ const PROMOS = {
     maxDays: 30,
     expiresAt: Math.floor(new Date("2026-12-03T23:59:59+03:00").getTime() / 1000),
     description: "бесплатная подписка от 14 до 30 дней"
+  },
+  DECEMBER50: {
+    code: "DECEMBER50",
+    discountPercent: 50,
+    expiresAt: Math.floor(new Date("2026-12-31T23:59:59+03:00").getTime() / 1000),
+    description: "скидка 50% на покупку подписки"
   }
 };
 
@@ -1480,54 +1486,54 @@ async function sendBannerScreen(botToken, env, chatId, kind, caption, replyMarku
       await cleanupDuplicateWindows(botToken, env, chatId, messageId);
       await rememberWindowMessage(env, chatId, editRes, messageId);
       return editRes;
-    }
-  }
-  await cleanupDuplicateWindows(botToken, env, chatId, null, [messageId]);
-  const sendRes = await tgApi(botToken, "sendPhoto", { chat_id: chatId, photo, caption, parse_mode: "HTML", reply_markup: replyMarkup });
-  if (sendRes?.ok) {
-    await cacheBannerFileId(env, kind, sendRes);
-    await cleanupDuplicateWindows(botToken, env, chatId, sendRes.result?.message_id);
-    await rememberWindowMessage(env, chatId, sendRes);
-  }
-  return sendRes;
-}
-
-function mainMenuKeyboard(trialUsed, adminUsername) {
-  const rows = [
-    [{ text: "⚡ Купить подписку", callback_data: "tariffs" }],
-    [
-      { text: "📄 Моя подписка", callback_data: "status" },
-      { text: "📱 Устройства", callback_data: "devices" }
-    ],
-    [
-      { text: "👥 Рефералы", callback_data: "referral" },
-      { text: "🎟 Промокод", callback_data: "promo" }
-    ],
-    [
-      { text: "📡 Серверы", callback_data: "servers" },
-      { text: "📜 Правила", callback_data: "rules" }
-    ],
-    [{ text: "💬 Поддержка", url: `https://t.me/${adminUsername}` }]
-  ];
-  if (!trialUsed) rows.splice(1, 0, [{ text: "🎁 Пробный период (7 дней)", callback_data: "trial" }]);
-  return { inline_keyboard: rows };
-}
-
-function tariffsKeyboard(adminUsername) {
+function tariffsKeyboard(adminUsername, activePromo = null) {
   const rows = ["1m", "3m", "6m", "12m"].map((code) => {
     const t = TARIFFS[code];
-    return [{ text: `${t.title} — ${t.totalRub} ₽`, callback_data: `buy:${t.code}` }];
+    const finalRub = calcDiscountedRub(t.totalRub, activePromo);
+    const label = activePromo && finalRub !== t.totalRub
+      ? `${t.title} — ${finalRub} ₽ (было ${t.totalRub} ₽)`
+      : `${t.title} — ${t.totalRub} ₽`;
+    return [{ text: label, callback_data: `buy:${t.code}` }];
   });
+  rows.push([{ text: "🎟 Активировать промокод", callback_data: "promo:tariffs" }]);
   rows.push([{ text: "➕ Дополнительные услуги", callback_data: "addon_services" }]);
   rows.push([{ text: "💬 Поддержка / Оплата", url: `https://t.me/${adminUsername}` }]);
   rows.push([{ text: "⬅️ Главное меню", callback_data: "menu" }]);
   return { inline_keyboard: rows };
 }
 
-function buildCardPayUrl(tariff, adminUsername) {
+function calcDiscountedRub(baseRub, promo) {
+  const price = Number(baseRub) || 0;
+  const pct = Number(promo?.discountPercent || 0);
+  if (!pct || pct <= 0) return price;
+  const discounted = Math.round(price * (1 - pct / 100));
+  return Math.max(1, discounted);
+}
+
+function activeDiscountPromoKey(userId) {
+  return `active_discount_promo:${userId}`;
+}
+
+async function getActiveDiscountPromo(env, userId) {
+  const kv = store(env);
+  if (!kv) return null;
+  const raw = await kv.get(activeDiscountPromoKey(userId), "json").catch(() => null);
+  if (!raw || !raw.code) return null;
+  const promo = PROMOS[String(raw.code).toUpperCase()];
+  if (!promo || !promo.discountPercent) return null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (promo.expiresAt && nowSec > promo.expiresAt) return null;
+  return promo;
+}
+
+function buildCardPayUrl(tariff, adminUsername, finalRub = null, activePromo = null) {
   const nowSec = Math.floor(Date.now() / 1000);
   const dateStr = formatDateRu(nowSec + Number(tariff.days) * 86400);
-  const text = `Хочу оплатить подписку WLVPN "${dateStr}" "${tariff.totalRub} ₽"`;
+  const priceToShow = finalRub !== null ? finalRub : tariff.totalRub;
+  let text = `Хочу оплатить подписку WLVPN "${dateStr}" "${priceToShow} ₽"`;
+  if (activePromo?.code) {
+    text += `\nпромокод: ${activePromo.code}`;
+  }
   return `https://t.me/${adminUsername}?text=${encodeURIComponent(text)}`;
 }
 
@@ -1643,29 +1649,29 @@ async function showMainMenu(botToken, env, chatId, userId, messageId = null, ext
   const trialUsed = kv ? Boolean(await kv.get(`trial_used:${userId}`)) : false;
   const sub = await getUserSubByUserId(env, userId);
   const nowSec = Math.floor(Date.now() / 1000);
-  const active = Boolean(sub.enabled) && (!sub.expire || sub.expire > nowSec);
-
-  const caption =
-    `<b>⚡ WLVPN</b>\n\n` +
-    `• Трафик: <b>безлимитный</b>\n` +
-    `• Подписка: <b>${active ? (sub.expire ? `активна до ${formatDateRu(sub.expire)}` : "активна") : "не активна"}</b>\n` +
-    `• Устройства: <b>${sub.devices.length} / ${sub.deviceLimit}</b>` +
-    (extraBannerNote ? `\n\n${extraBannerNote}` : "");
-
-  return sendBannerScreen(botToken, env, chatId, "menu", caption, mainMenuKeyboard(trialUsed, adminUsername), messageId);
-}
-
-async function showTariffs(botToken, env, chatId, messageId = null) {
+async function showTariffs(botToken, env, chatId, messageId = null, userId = null) {
   const adminUsername = getAdminUsername(env);
+  const activePromo = userId ? await getActiveDiscountPromo(env, userId) : null;
+
+  const priceLines = ["1m", "3m", "6m", "12m"].map((code) => {
+    const t = TARIFFS[code];
+    const finalRub = calcDiscountedRub(t.totalRub, activePromo);
+    if (activePromo && finalRub !== t.totalRub) {
+      return `• ${t.title} — <b>${finalRub} ₽</b> <s>${t.totalRub} ₽</s> (-${activePromo.discountPercent}%)`;
+    }
+    return `• ${t.title} — <b>${t.totalRub} ₽</b>`;
+  });
+
+  const promoBlock = activePromo
+    ? `\n\n🎟 Активен промокод: <b><code>${activePromo.code}</code></b> (скидка ${activePromo.discountPercent}%)`
+    : "";
+
   const caption =
     `<b>⚡ Тарифы WLVPN</b>\n\n` +
-    `• 1 мес — <b>80 ₽</b>\n` +
-    `• 3 мес — <b>230 ₽</b>\n` +
-    `• 6 мес — <b>430 ₽</b>\n` +
-    `• 12 мес — <b>820 ₽</b>\n\n` +
+    `${priceLines.join("\n")}${promoBlock}\n\n` +
     `Дополнительные устройства: <b>+${EXTRA_DEVICE_PRICE_RUB_PER_MONTH} ₽/мес</b> за слот.`;
 
-  return sendBannerScreen(botToken, env, chatId, "tariffs", caption, tariffsKeyboard(adminUsername), messageId);
+  return sendBannerScreen(botToken, env, chatId, "tariffs", caption, tariffsKeyboard(adminUsername, activePromo), messageId);
 }
 
 async function showAddonServices(botToken, env, chatId, userId, messageId = null, noteText = "") {
@@ -1848,17 +1854,18 @@ function promoStateKey(userId) {
   return `await_promo:${userId}`;
 }
 
-async function showPromoPrompt(botToken, env, chatId, userId, messageId = null) {
+async function showPromoPrompt(botToken, env, chatId, userId, messageId = null, returnTo = "menu") {
   const kv = store(env);
-  if (kv) await kv.put(promoStateKey(userId), "1", { expirationTtl: 600 });
+  if (kv) await kv.put(promoStateKey(userId), returnTo || "menu", { expirationTtl: 600 });
+  const cancelCb = returnTo === "tariffs" ? "tariffs" : "cancel_promo";
   return sendSingleMessage(botToken, env, chatId, {
     parse_mode: "HTML",
-    text: `<b>🎟 Активация промокода</b>\n\nОтправьте промокод ответным сообщением в чат.`,
-    reply_markup: { inline_keyboard: [[{ text: "❌ Отмена", callback_data: "cancel_promo" }]] }
+    text: `<b>🎟 Активация промокода</b>\n\nОтправьте промокод (например, <code>DECEMBER50</code>) ответным сообщением в чат.`,
+    reply_markup: { inline_keyboard: [[{ text: "❌ Отмена", callback_data: cancelCb }]] }
   }, messageId);
 }
 
-async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, messageId = null) {
+async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, messageId = null, returnTo = "menu") {
   const kv = store(env);
   const adminUsername = getAdminUsername(env);
   if (kv) await kv.delete(promoStateKey(userId));
@@ -1888,6 +1895,26 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
       parse_mode: "HTML",
       text: `⚠️ Вы уже активировали промокод <code>${promo.code}</code> ранее.`,
       reply_markup: { inline_keyboard: [[{ text: "⬅️ Главное меню", callback_data: "menu" }]] }
+    }, messageId);
+  }
+
+  if (promo.discountPercent) {
+    if (kv) {
+      await kv.put(usedKey, JSON.stringify({ discountPercent: promo.discountPercent, at: Date.now() }));
+      await kv.put(activeDiscountPromoKey(userId), JSON.stringify({ code: promo.code, discountPercent: promo.discountPercent, at: Date.now() }));
+    }
+    return sendSingleMessage(botToken, env, chatId, {
+      parse_mode: "HTML",
+      text:
+        `<b>🎉 Промокод <code>${promo.code}</code> активирован!</b>\n\n` +
+        `• Скидка на покупку подписки: <b>${promo.discountPercent}%</b>\n` +
+        `• Цены в разделе покупки пересчитаны автоматически.`,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "⚡ Перейти к покупке", callback_data: "tariffs" }],
+          [{ text: "⬅️ Главное меню", callback_data: "menu" }]
+        ]
+      }
     }, messageId);
   }
 
@@ -2014,28 +2041,28 @@ async function runWebhookInfoCommand(botToken, chatId) {
   const lastErrTs = info.last_error_date ? formatDateRu(info.last_error_date) : "—";
   const text =
     `<b>📡 Статус вебхука (getWebhookInfo)</b>\n\n` +
-    `• URL: <code>${info.url || "не задан"}</code>\n` +
-    `• Ожидает апдейтов: <b>${Number(info.pending_update_count || 0)}</b>\n` +
-    `• Макс. соединений: <b>${Number(info.max_connections || 0)}</b>\n` +
-    `• Последняя ошибка: <code>${info.last_error_message || "нет"}</code>\n` +
-    `• Дата ошибки: <b>${lastErrTs}</b>`;
-
-  await tgApi(botToken, "sendMessage", {
-    chat_id: chatId,
-    parse_mode: "HTML",
-    text
-  });
-}
-
-async function sendCardPaymentOption(botToken, env, chatId, tariffCode, messageId = null) {
+async function sendCardPaymentOption(botToken, env, chatId, tariffCode, messageId = null, userId = null) {
   const tariff = TARIFFS[tariffCode] || TARIFFS["1m"];
   const adminUsername = getAdminUsername(env);
+  const activePromo = userId ? await getActiveDiscountPromo(env, userId) : null;
+  const finalRub = calcDiscountedRub(tariff.totalRub, activePromo);
+  const hasDiscount = Boolean(activePromo && finalRub !== tariff.totalRub);
+
+  const lines = [
+    hasDiscount
+      ? `<b>Оплата тарифа «${tariff.title}» — ${finalRub} ₽</b> <s>${tariff.totalRub} ₽</s>`
+      : `<b>Оплата тарифа «${tariff.title}» — ${tariff.totalRub} ₽</b>`
+  ];
+  if (hasDiscount) {
+    lines.push(`🎟 Промокод: <code>${activePromo.code}</code> (-${activePromo.discountPercent}%)`);
+  }
+
   return sendSingleMessage(botToken, env, chatId, {
     parse_mode: "HTML",
-    text: `<b>Оплата тарифа «${tariff.title}» — ${tariff.totalRub} ₽</b>`,
+    text: lines.join("\n"),
     reply_markup: {
       inline_keyboard: [
-        [{ text: `💳 Оплатить картой (РФ) · ${tariff.totalRub} ₽`, url: buildCardPayUrl(tariff, adminUsername) }],
+        [{ text: `💳 Оплатить картой (РФ) · ${finalRub} ₽`, url: buildCardPayUrl(tariff, adminUsername, finalRub, hasDiscount ? activePromo : null) }],
         [{ text: "💬 Поддержка", url: `https://t.me/${adminUsername}` }],
         [{ text: "⬅️ Другой тариф", callback_data: "tariffs" }],
         [{ text: "❌ Отмена", callback_data: "cancel_pay" }]
@@ -2090,9 +2117,9 @@ export async function handleTelegramUpdate(env, update, origin) {
       if (text === "/referral" || text === "/ref") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showReferralProgram(botToken, env, chatId, userId, incomingMsgId); return; }
       if (text === "/status") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showStatus(botToken, env, chatId, userId, origin, incomingMsgId); return; }
       if (text === "/devices") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showDevices(botToken, env, chatId, userId, incomingMsgId); return; }
-      if (text === "/tariffs" || text === "/buy") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showTariffs(botToken, env, chatId, incomingMsgId); return; }
-      if (text === "/promo") { await showPromoPrompt(botToken, env, chatId, userId, incomingMsgId); return; }
-      if (text.startsWith("/promo ")) { await redeemPromoCode(botToken, env, chatId, userId, text.slice(7).trim(), origin, incomingMsgId); return; }
+      if (text === "/tariffs" || text === "/buy") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showTariffs(botToken, env, chatId, incomingMsgId, userId); return; }
+      if (text === "/promo") { await showPromoPrompt(botToken, env, chatId, userId, incomingMsgId, "menu"); return; }
+      if (text.startsWith("/promo ")) { await redeemPromoCode(botToken, env, chatId, userId, text.slice(7).trim(), origin, incomingMsgId, "menu"); return; }
 
       const parsedAdmin = parseAdminCommandWithPass(text);
       const adminCommandSet = new Set([
@@ -2359,8 +2386,11 @@ export async function handleTelegramUpdate(env, update, origin) {
       }
 
       const kv = store(env);
-      if (text && !text.startsWith("/") && kv && (await kv.get(promoStateKey(userId)))) {
-        await redeemPromoCode(botToken, env, chatId, userId, text, origin, incomingMsgId);
+      if (text && !text.startsWith("/") && kv) {
+        const awaitMode = await kv.get(promoStateKey(userId));
+        if (awaitMode) {
+          await redeemPromoCode(botToken, env, chatId, userId, text, origin, incomingMsgId, awaitMode);
+        }
       }
     });
     return;
@@ -2575,9 +2605,10 @@ export async function handleTelegramUpdate(env, update, origin) {
       if (data === "menu" || data === "cancel_promo") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showMainMenu(botToken, env, chatId, userId, messageId); return; }
       if (data === "servers") { await showServersTab(botToken, env, chatId, messageId); return; }
       if (data === "rules") { await showRulesTab(botToken, env, chatId, messageId); return; }
-      if (data === "promo") { await showPromoPrompt(botToken, env, chatId, userId, messageId); return; }
-      if (data.startsWith("redeem:")) { await redeemPromoCode(botToken, env, chatId, userId, data.slice(7), origin, messageId); return; }
-      if (data === "tariffs") { await showTariffs(botToken, env, chatId, messageId); return; }
+      if (data === "promo") { await showPromoPrompt(botToken, env, chatId, userId, messageId, "menu"); return; }
+      if (data === "promo:tariffs") { await showPromoPrompt(botToken, env, chatId, userId, messageId, "tariffs"); return; }
+      if (data.startsWith("redeem:")) { await redeemPromoCode(botToken, env, chatId, userId, data.slice(7), origin, messageId, "menu"); return; }
+      if (data === "tariffs") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showTariffs(botToken, env, chatId, messageId, userId); return; }
       if (data === "addon_services") { await showAddonServices(botToken, env, chatId, userId, messageId); return; }
       if (data === "status") { await showStatus(botToken, env, chatId, userId, origin, messageId); return; }
       if (data === "devices") { await showDevices(botToken, env, chatId, userId, messageId); return; }
@@ -2624,7 +2655,7 @@ export async function handleTelegramUpdate(env, update, origin) {
         return;
       }
       if (data === "trial") { await activateTrial(botToken, env, chatId, userId, origin, messageId); return; }
-      if (data.startsWith("buy:")) { await sendCardPaymentOption(botToken, env, chatId, data.slice(4), messageId); return; }
+      if (data.startsWith("buy:")) { await sendCardPaymentOption(botToken, env, chatId, data.slice(4), messageId, userId); return; }
       if (data === "cancel_pay") {
         if (messageId) await deleteMessageSafe(botToken, chatId, messageId);
         await cleanupDuplicateWindows(botToken, env, chatId, null, [messageId]);
