@@ -1,7 +1,3 @@
-// ============================================================
-// САЙТ — ЧЁРНО-БЕЛО-КРАСНАЯ ТЕМА (лендинг, /get, подписка)
-// ============================================================
-
 export const TG_URL = "https://t.me/snokyu";
 export const TG_NAME = "@snokyu";
 export const PRICE = "80 ₽";
@@ -318,7 +314,7 @@ h2{font-size:clamp(26px,4vw,38px);margin:0 0 8px;letter-spacing:-.5px}
     <div class="card feat"><div class="ic">⚡</div><h3>Автовыбор сервера</h3><p>Балансировщик по пингу сам подключает к самому быстрому серверу из доступных.</p></div>
     <div class="card feat"><div class="ic">🧱</div><h3>Белые списки</h3><p>Отдельный режим для работы, когда обычные VPN блокируются.</p></div>
     <div class="card feat"><div class="ic">🛰</div><h3>VLESS, REALITY, Hysteria2</h3><p>Современные протоколы, которые трудно распознать и заблокировать.</p></div>
-    <div class="card feat"><div class="ic">▶</div><h3>YouTube без рекламы</h3><p>Отдельные серверы для комфортного просмотра видео.</p></div>
+    <div class="card feat"><div class="ic">▶</div><h3>Россия</h3><p>Отдельные серверы для комфортного доступа.</p></div>
   </div>
 </section>
 
@@ -331,7 +327,7 @@ h2{font-size:clamp(26px,4vw,38px);margin:0 0 8px;letter-spacing:-.5px}
     <span>🇩🇪 Германия</span>
     <span>🇵🇱 Польша</span>
     <span>🇪🇸 Испания</span>
-    <span>🇷🇺 YouTube без рекламы</span>
+    <span>🇷🇺 Россия</span>
     <span>🇪🇺 Белый список</span>
   </div>
 </section>
