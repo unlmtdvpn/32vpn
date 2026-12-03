@@ -1,34 +1,19 @@
 // ==================== ЛОКАЦИИ ====================
 export const LOCATIONS = [
   {
-    remarks: "🇦🇹 Австрия",
-    prefix: "at",
-    priority: true,
+    remarks: "🇦🇹 Австрия", prefix: "at", priority: true,
     nodes: [
       {
         protocol: "vless",
-        settings: {
-          vnext: [{
-            address: "at1.example.com",   // ← ЗАМЕНИ
-            port: 443,                     // ← ЗАМЕНИ
-            users: [{ id: "REPLACE-UUID", encryption: "none", flow: "" }] // ← ЗАМЕНИ
-          }]
-        },
+        settings: { vnext: [{ address: "at1.example.com", port: 443, users: [{ id: "REPLACE-UUID", encryption: "none", flow: "" }] }] },
         streamSettings: {
-          network: "xhttp",
-          security: "reality",
-          realitySettings: {
-            serverName: "at1.example.com",
-            publicKey: "REPLACE_PUBKEY",
-            shortId: "REPLACE_SHORTID",
-            fingerprint: "firefox"
-          },
+          network: "xhttp", security: "reality",
+          realitySettings: { serverName: "at1.example.com", publicKey: "REPLACE_PUBKEY", shortId: "REPLACE_SHORTID", fingerprint: "firefox" },
           xhttpSettings: { mode: "auto", path: "/" }
         }
       }
     ]
   },
-  // ==== остальные локации как у тебя ====
   {
     remarks: "🇫🇮 Финляндия", prefix: "fi",
     nodes: [
@@ -72,32 +57,37 @@ export const LOCATIONS = [
   }
 ];
 
-// ==================== СБОРКА ====================
-const BASE = {
-  meta: { serverDescription: "wlvpn" },
-  log: { loglevel: "warning" },
-  dns: { servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP" },
-  inbounds: [
-    { tag: "socks-in", port: 10808, listen: "127.0.0.1", protocol: "socks", settings: { auth: "noauth", udp: true }, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] } },
-    { tag: "http-in", port: 10809, listen: "127.0.0.1", protocol: "http", settings: {}, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] } }
-  ],
-  tail: [
-    { tag: "direct", protocol: "freedom", settings: {} },
-    { tag: "block", protocol: "blackhole", settings: {} }
-  ]
-};
+// ==================== БАЗА (только валидные поля, без tail) ====================
+const INBOUNDS = [
+  { tag: "socks-in", port: 10808, listen: "127.0.0.1", protocol: "socks", settings: { auth: "noauth", udp: true }, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] } },
+  { tag: "http-in", port: 10809, listen: "127.0.0.1", protocol: "http", settings: {}, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] } }
+];
 
-// Один конфиг на локацию: клиент сам мерит пинг через leastPing
+const DNS = { servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP" };
+const TAIL = [
+  { tag: "direct", protocol: "freedom", settings: {} },
+  { tag: "block", protocol: "blackhole", settings: {} }
+];
+
+function common(remarks) {
+  return {
+    remarks,
+    meta: { serverDescription: "wlvpn" },
+    log: { loglevel: "warning" },
+    dns: DNS,
+    inbounds: INBOUNDS
+  };
+}
+
+// ==================== СБОРКА ЛОКАЦИИ ====================
 function buildLocation(loc) {
   const sel = loc.prefix + "-";
   const balancerTag = "balancer-" + loc.prefix;
   const outbounds = loc.nodes.map((n, i) => ({ ...n, tag: sel + (i + 1) }));
 
-  // один нод — прямой outbound, без балансира
   if (outbounds.length === 1) {
     return {
-      remarks: loc.remarks,
-      ...BASE,
+      ...common(loc.remarks),
       routing: {
         domainStrategy: "AsIs",
         rules: [
@@ -105,14 +95,12 @@ function buildLocation(loc) {
           { type: "field", network: "tcp,udp", outboundTag: outbounds[0].tag }
         ]
       },
-      outbounds: [...outbounds, ...BASE.tail]
+      outbounds: [...outbounds, ...TAIL]
     };
   }
 
-  // несколько нод — клиентский leastPing
   return {
-    remarks: loc.remarks,
-    ...BASE,
+    ...common(loc.remarks),
     observatory: {
       subjectSelector: [sel],
       probeURL: "https://www.gstatic.com/generate_204",
@@ -127,11 +115,11 @@ function buildLocation(loc) {
         { type: "field", network: "tcp,udp", balancerTag }
       ]
     },
-    outbounds: [...outbounds, ...BASE.tail]
+    outbounds: [...outbounds, ...TAIL]
   };
 }
 
-// «Авто»: приоритет AT через два балансира + fallbackTag
+// ==================== АВТО ====================
 export function buildAuto() {
   const allOutbounds = [];
   LOCATIONS.forEach((l) => l.nodes.forEach((n, i) => allOutbounds.push({ ...n, tag: l.prefix + "-" + (i + 1) })));
@@ -141,34 +129,18 @@ export function buildAuto() {
 
   const balancers = [];
   if (atSelectors.length) {
-    balancers.push({
-      tag: "balancer-at",
-      selector: atSelectors,
-      fallbackTag: "balancer-rest",
-      strategy: { type: "leastPing" }
-    });
+    balancers.push({ tag: "balancer-at", selector: atSelectors, fallbackTag: "balancer-rest", strategy: { type: "leastPing" } });
   }
-  balancers.push({
-    tag: "balancer-rest",
-    selector: otherSelectors,
-    strategy: { type: "leastPing" }
-  });
+  balancers.push({ tag: "balancer-rest", selector: otherSelectors, strategy: { type: "leastPing" } });
 
   return {
-    remarks: "🔁 Авто — Австрия приоритет, иначе самый быстрый",
-    ...BASE,
+    ...common("🔁 Авто — Австрия приоритет, иначе самый быстрый"),
     log: { loglevel: "none" },
     burstObservatory: {
-      pingConfig: {
-        connectivity: "",
-        destination: "https://www.gstatic.com/generate_204",
-        interval: "1m",
-        sampling: 1,
-        timeout: "5s"
-      },
+      pingConfig: { connectivity: "", destination: "https://www.gstatic.com/generate_204", interval: "1m", sampling: 1, timeout: "5s" },
       subjectSelector: [...atSelectors, ...otherSelectors]
     },
-    outbounds: [...allOutbounds, ...BASE.tail],
+    outbounds: [...allOutbounds, ...TAIL],
     routing: {
       domainMatcher: "hybrid",
       domainStrategy: "IPIfNonMatch",
@@ -183,46 +155,113 @@ export function buildAuto() {
   };
 }
 
-const WHITELIST_1 = { /* твой готовый конфиг «Белый список #1» — оставь как был */ };
-
-// ==================== РЕЕСТР КОНФИГОВ ====================
-export const CONFIGS = {
-  auto: buildAuto(),
-  ...Object.fromEntries(LOCATIONS.map((l) => [l.prefix, buildLocation(l)])),
-  whitelist: WHITELIST_1,
+// ==================== WHITELIST ====================
+const WHITELIST_1 = {
+  remarks: "🇷🇺 Белый список #1",
+  meta: { serverDescription: "wlvpn" },
+  log: { loglevel: "warning" },
+  burstObservatory: { pingConfig: { connectivity: "", destination: "https://www.gstatic.com/generate_204", interval: "5m", sampling: 1, timeout: "5s" }, subjectSelector: ["whitelist-"] },
+  inbounds: [
+    { tag: "socks-in", port: 10808, listen: "127.0.0.1", protocol: "socks", settings: { auth: "noauth", udp: true }, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"], routeOnly: false } },
+    { tag: "http-in", port: 10809, listen: "127.0.0.1", protocol: "http", settings: { allowTransparent: false }, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"], routeOnly: false } },
+    { tag: "in-t5res", port: 10829, listen: "127.0.0.1", protocol: "dokodemo-door", settings: { followRedirect: true, network: "tcp,udp" }, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"], routeOnly: true } }
+  ],
+  dns: {
+    hosts: { "ads.x5.ru": "91.206.100.25", "ligastavok.ru": "178.248.232.191", "sub-edge-05-1g.whitenw.net": "185.86.145.223", "sub-edge-08-1g.xrent.cloud": "87.242.94.254" },
+    servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP"
+  },
+  routing: {
+    domainMatcher: "hybrid", domainStrategy: "IPIfNonMatch",
+    balancers: [{ tag: "balancer-whitelist", selector: ["whitelist-"], fallbackTag: "to-t5res", strategy: { type: "leastLoad", settings: { baselines: ["400ms", "1s"], expected: 3, maxRTT: "2s", tolerance: 0.3 } } }],
+    rules: [
+      { type: "field", network: "udp", port: "443", outboundTag: "block" },
+      { type: "field", domain: ["geosite:private", "geosite:category-ru"], outboundTag: "direct" },
+      { type: "field", ip: ["geoip:private"], outboundTag: "direct" },
+      { type: "field", network: "tcp,udp", balancerTag: "balancer-whitelist" }
+    ]
+  },
+  outbounds: [
+    { tag: "whitelist-1", protocol: "vless", settings: { vnext: [{ address: "46.8.21.89", port: 12443, users: [{ id: "6c2f9546-1508-4d08-aa1d-c8871265899f", encryption: "none", flow: "" }] }] }, streamSettings: { network: "xhttp", security: "reality", realitySettings: { fingerprint: "chrome", publicKey: "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10", serverName: "ligastavok.ru", shortId: "f28145401b4f633a", spiderX: "/" }, xhttpSettings: { host: "", mode: "auto", path: "/" } } },
+    { tag: "whitelist-2", protocol: "vless", settings: { vnext: [{ address: "sub-edge-05-1g.whitenw.net", port: 20001, users: [{ id: "6c2f9546-1508-4d08-aa1d-c8871265899f", encryption: "none", flow: "" }] }] }, streamSettings: { network: "xhttp", security: "reality", realitySettings: { fingerprint: "chrome", publicKey: "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10", serverName: "ligastavok.ru", shortId: "f28145401b4f633a", spiderX: "/" }, sockopt: { domainStrategy: "UseIP" }, xhttpSettings: { host: "", mode: "auto", path: "/" } } },
+    { tag: "whitelist-3", protocol: "vless", settings: { vnext: [{ address: "sub-edge-08-1g.xrent.cloud", port: 10488, users: [{ id: "6c2f9546-1508-4d08-aa1d-c8871265899f", encryption: "none", flow: "" }] }] }, streamSettings: { network: "xhttp", security: "reality", realitySettings: { fingerprint: "chrome", publicKey: "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10", serverName: "ligastavok.ru", shortId: "f28145401b4f633a", spiderX: "/" }, sockopt: { domainStrategy: "UseIP" }, xhttpSettings: { host: "", mode: "auto", path: "/" } } },
+    { tag: "whitelist-4", protocol: "vless", settings: { vnext: [{ address: "sub-edge-08-1g.xrent.cloud", port: 10488, users: [{ id: "6c2f9546-1508-4d08-aa1d-c8871265899f", encryption: "none", flow: "" }] }] }, streamSettings: { finalmask: { tcp: [{ settings: { delay: "0", length: "10-20", packets: "tlshello" }, type: "fragment" }] }, network: "xhttp", security: "reality", realitySettings: { fingerprint: "firefox", publicKey: "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs", serverName: "ads.x5.ru", shortId: "ab465f2860d26fa9", spiderX: "/" }, sockopt: { domainStrategy: "UseIP" }, xhttpSettings: { host: "", mode: "auto", path: "/" } } },
+    { tag: "whitelist-5", protocol: "vless", settings: { vnext: [{ address: "sub-edge-05-1g.whitenw.net", port: 20001, users: [{ id: "6c2f9546-1508-4d08-aa1d-c8871265899f", encryption: "none", flow: "" }] }] }, streamSettings: { finalmask: { tcp: [{ settings: { delay: "0", length: "10-20", packets: "tlshello" }, type: "fragment" }] }, network: "xhttp", security: "reality", realitySettings: { fingerprint: "firefox", publicKey: "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs", serverName: "ads.x5.ru", shortId: "ab465f2860d26fa9", spiderX: "/" }, sockopt: { domainStrategy: "UseIP" }, xhttpSettings: { host: "", mode: "auto", path: "/" } } },
+    { tag: "whitelist-6", protocol: "vless", settings: { vnext: [{ address: "46.8.21.89", port: 12443, users: [{ id: "6c2f9546-1508-4d08-aa1d-c8871265899f", encryption: "none", flow: "" }] }] }, streamSettings: { network: "xhttp", security: "reality", realitySettings: { fingerprint: "chrome", publicKey: "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10", serverName: "ligastavok.ru", shortId: "f28145401b4f633a", spiderX: "/" }, xhttpSettings: { host: "", mode: "auto", path: "/" } } },
+    { tag: "direct", protocol: "freedom", settings: {} },
+    { tag: "block", protocol: "blackhole", settings: {} },
+    { tag: "to-t5res", protocol: "loopback", settings: { inboundTag: "in-t5res" } }
+  ]
 };
 
-// ==================== ВОРКЕР: только раздаёт конфиги ====================
+// ==================== ГЛАВНЫЙ МАССИВ (как твой SERVERS) ====================
+export const SERVERS = [
+  buildAuto(),                              // 0: auto
+  ...LOCATIONS.map((l) => buildLocation(l)),// 1..N: по локациям
+  WHITELIST_1                               // последний: whitelist
+];
+
+// индексы/имена для /config/<name>
+const NAMES = ["auto", ...LOCATIONS.map((l) => l.prefix), "whitelist"];
+export const CONFIGS = Object.fromEntries(NAMES.map((n, i) => [n, SERVERS[i]]));
+
+// ==================== ВОРКЕР ====================
 function json(data, status = 200, cache = 3600) {
   return new Response(JSON.stringify(data, null, 2), {
     status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': `public, max-age=${cache}`
-    }
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': `public, max-age=${cache}` }
   });
 }
 
 export default {
   async fetch(request) {
     const url = new URL(request.url);
-    const path = url.pathname;
+    const path = url.pathname.replace(/\/+$/, '') || '/';
 
-    if (path === '/' || path === '/configs') {
+    // корень — подсказка
+    if (path === '/') {
       return json({
-        configs: Object.keys(CONFIGS),
-        hint: 'GET /config/<name> — готовый JSON для Xray',
-        balance: 'пинг меряет клиент (observatory + leastPing)'
+        count: SERVERS.length,
+        names: NAMES,
+        endpoints: {
+          'GET /configs':        'массив полных конфигов (как SERVERS)',
+          'GET /configs/names':  'только имена: ["auto","at","fi",...]',
+          'GET /config/<name>':  'один конфиг по имени',
+          'GET /sub':            'base64 от JSON-массива (формат подписки)'
+        }
       });
     }
 
+    // === ГЛАВНОЕ: массив полных конфигов ===
+    if (path === '/configs' || path === '/json' || path === '/all') {
+      return json(SERVERS);
+    }
+
+    // только имена
+    if (path === '/configs/names' || path === '/names' || path === '/list') {
+      return json(NAMES);
+    }
+
+    // один конфиг
     if (path.startsWith('/config/')) {
       const name = path.slice('/config/'.length);
       const cfg = CONFIGS[name];
-      if (!cfg) return json({ error: 'not found', available: Object.keys(CONFIGS) }, 404, 60);
+      if (!cfg) return json({ error: 'not found', available: NAMES }, 404, 60);
       return json(cfg);
     }
 
-    return json({ error: 'use /configs or /config/<name>' }, 404, 60);
+    // base64-подписка (некоторые клиенты хотят именно это)
+    if (path === '/sub' || path === '/base64') {
+      const raw = JSON.stringify(SERVERS);
+      // base64 в Workers: btoa не дружит с UTF-8, кодируем через TextEncoder
+      const bytes = new TextEncoder().encode(raw);
+      let bin = '';
+      for (const b of bytes) bin += String.fromCharCode(b);
+      const b64 = btoa(bin);
+      return new Response(b64, {
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' }
+      });
+    }
+
+    return json({ error: 'not found', hint: 'try /' }, 404, 60);
   }
 };
