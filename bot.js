@@ -1,3 +1,5 @@
+import { SERVERS, getServers } from "./servers.js";
+
 const DEFAULT_DEVICE_LIMIT = 6;
 const TRIAL_DAYS = 7;
 const EXTRA_DEVICE_PRICE_RUB_PER_MONTH = 20;
@@ -59,16 +61,61 @@ const BANNERS = {
   }
 };
 
-const SERVER_STATUS_ITEMS = [
-  { name: "Авто-выбор", tag: "AUTO", minMs: 20, maxMs: 90 },
-  { name: "Финляндия", tag: "FI", minMs: 20, maxMs: 90 },
-  { name: "Нидерланды", tag: "NL", minMs: 20, maxMs: 90 },
-  { name: "Германия", tag: "DE", minMs: 20, maxMs: 90 },
-  { name: "Польша", tag: "PL", minMs: 20, maxMs: 90 },
-  { name: "Испания", tag: "ES", minMs: 20, maxMs: 90 },
-  { name: "YouTube без рекламы", tag: "YT", minMs: 20, maxMs: 90 },
-  { name: "Белый список №1", tag: "WL-1", minMs: 20, maxMs: 90 }
-];
+/**
+ * Strips leading flag emojis and decorative symbols so server names display cleanly
+ * in the bot status list while preserving full server remarks from servers.js.
+ */
+function cleanServerDisplayName(remarks, fallbackIndex) {
+  const raw = String(remarks || "").trim();
+  if (!raw) return `Сервер #${fallbackIndex + 1}`;
+  const stripped = raw
+    .replace(/^(?:[\u{1F1E6}-\u{1F1FF}]{2}|[\u{2600}-\u{27BF}]|[\u{1F300}-\u{1FAFF}])[\s\-–—•·]*/gu, "")
+    .trim();
+  return stripped || raw;
+}
+
+/**
+ * Derives a short status tag for each server configuration from servers.js.
+ */
+function inferServerTag(remarks, index) {
+  const s = String(remarks || "").toLowerCase();
+  if (s.includes("авто")) return "AUTO";
+  if (s.includes("финлянд")) return "FI";
+  if (s.includes("нидерланд")) return "NL";
+  if (s.includes("youtube")) return "YT";
+  if (s.includes("герман")) return "DE";
+  if (s.includes("польш")) return "PL";
+  if (s.includes("испан")) return "ES";
+  if (s.includes("белый список") && (s.includes("#2") || s.includes("резерв"))) return "WL-2";
+  if (s.includes("белый список")) return "WL-1";
+  return `SRV-${index + 1}`;
+}
+
+/**
+ * Dynamically builds the status items list from servers.js so the bot stays
+ * synchronized with SERVERS without hardcoded drift.
+ */
+function buildServerStatusItems() {
+  let sourceList = [];
+  try {
+    sourceList = typeof getServers === "function" ? getServers() : Array.isArray(SERVERS) ? SERVERS : [];
+  } catch (_) {
+    sourceList = Array.isArray(SERVERS) ? SERVERS : [];
+  }
+
+  return sourceList.map((cfg, index) => {
+    const remarks = String(cfg?.remarks || `Сервер #${index + 1}`).trim();
+    return {
+      remarks,
+      name: cleanServerDisplayName(remarks, index),
+      tag: inferServerTag(remarks, index),
+      minMs: 20,
+      maxMs: 90
+    };
+  });
+}
+
+const SERVER_STATUS_ITEMS = buildServerStatusItems();
 
 const MODEL_NAME_MAP = {
   "ELN-L09": "Honor Pad X9",
@@ -546,7 +593,11 @@ function parseRangePair(minStr, maxStr) {
 function findServerItemByToken(token) {
   const clean = String(token || "").trim().toUpperCase();
   if (!clean) return null;
-  return SERVER_STATUS_ITEMS.find((s) => s.tag.toUpperCase() === clean || s.name.toUpperCase() === clean) || null;
+  return (
+    SERVER_STATUS_ITEMS.find(
+      (s) => s.tag.toUpperCase() === clean || s.name.toUpperCase() === clean || s.remarks.toUpperCase() === clean
+    ) || null
+  );
 }
 
 async function applyServsCommand(env, rawText) {
