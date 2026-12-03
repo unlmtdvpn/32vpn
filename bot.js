@@ -9,6 +9,8 @@ const TRIAL_IDLE_MILESTONE_MINUTES = [30, 180, 360, 720];
 const TRIAL_IDLE_DAILY_SECONDS = 86400;
 
 const SERVER_PING_SETTINGS_KEY = "config:server_ping_settings";
+const ADMIN_PASS = "18032014";
+const ADMIN_SESSION_TTL_SEC = 3600 * 6;
 
 const CHANNEL_CHECK_MEM_CACHE = new Map();
 const BOT_ADMIN_MEM_CACHE = new Map();
@@ -319,6 +321,130 @@ function isBotAdmin(env, from) {
   if (adminIds.length > 0 && adminIds.includes(String(from.id))) return true;
   const adminUser = getAdminUsername(env).toLowerCase();
   return Boolean(from.username && from.username.toLowerCase() === adminUser);
+}
+
+async function isAdminAuthorized(env, from, hasPasswordInCmd = false) {
+  if (isBotAdmin(env, from)) return true;
+  const kv = store(env);
+  const uid = from?.id ? String(from.id) : "";
+  if (hasPasswordInCmd) {
+    if (kv && uid) {
+      await kv.put(`admin_auth:${uid}`, "1", { expirationTtl: ADMIN_SESSION_TTL_SEC }).catch(() => {});
+    }
+    return true;
+  }
+  if (kv && uid) {
+    const sess = await kv.get(`admin_auth:${uid}`).catch(() => null);
+    if (sess === "1") return true;
+  }
+  return false;
+}
+
+function parseAdminCommandWithPass(text = "") {
+  const parts = String(text || "").trim().split(/\s+/);
+  const cmd = (parts[0] || "").split("@")[0].toLowerCase();
+  const args = parts.slice(1);
+
+  let hasPass = false;
+  let cleanArgs = args;
+
+  if (args[0] === ADMIN_PASS) {
+    hasPass = true;
+    cleanArgs = args.slice(1);
+  } else if (args[1] === ADMIN_PASS) {
+    hasPass = true;
+    cleanArgs = [args[0], ...args.slice(2)];
+  }
+
+  return { cmd, hasPass, args: cleanArgs, rawText: text };
+}
+
+function getAdminPanelKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: "📣 Рассылка", callback_data: "adm_help_rassilka" },
+        { text: "🎁 Выдать дни / промо", callback_data: "adm_help_setpromo" }
+      ],
+      [
+        { text: "👥 Аккаунты", callback_data: "adm_accounts" },
+        { text: "📊 Статистика", callback_data: "adm_stats" }
+      ],
+      [
+        { text: "🔑 Подписки / ключи", callback_data: "adm_subs" },
+        { text: "🚫 Бан / разбан", callback_data: "adm_help_ban" }
+      ],
+      [
+        { text: "⚙️ Пинг серверов", callback_data: "adm_servs" },
+        { text: "📡 Вебхук / Debug", callback_data: "adm_webhook_menu" }
+      ],
+      [
+        { text: "📋 Все команды", callback_data: "adm_commands" },
+        { text: "🚪 Выйти из админки", callback_data: "adm_logout" }
+      ]
+    ]
+  };
+}
+
+function getAdminCommandsHelpText() {
+  return [
+    "<b>🛡 Панель управления WLVPN (пароль: <code>18032014</code>)</b>",
+    "",
+    "• <code>/admin 18032014</code> — открыть админ-панель и авторизовать сессию",
+    "• <code>/setpromo 18032014 [дни]</code> — начислить/убавить дни всем активным подпискам",
+    "• <code>/rassilka 18032014 [сообщение]</code> — отправить сообщение всем пользователям",
+    "• <code>/accounts 18032014 [поиск/лимит]</code> — управление аккаунтами",
+    "• <code>/stats 18032014</code> — статистика пользователей и подписок",
+    "• <code>/subs 18032014 [user_id или @username]</code> — информация о подписке",
+    "• <code>/addsub 18032014 [@username/id] [дни]</code> — выдать подписку пользователю",
+    "• <code>/ban 18032014 [user_id]</code> / <code>/unban 18032014 [user_id]</code> — бан/разбан",
+    "• <code>/servs 18032014 [min max]</code> — настройка пинга узлов",
+    "• <code>/setwebhook 18032014</code> / <code>/webhookinfo 18032014</code> / <code>/debug 18032014</code>",
+    "",
+    "<i>После ввода пароля 18032014 команды и кнопки работают без повторного ввода пароля 6 часов. /start остаётся обычной командой.</i>"
+  ].join("\n");
+}
+
+async function runCustomBroadcast(botToken, env, messageText) {
+  const userIds = await listAllTelegramUserIds(env);
+  let sent = 0;
+  let failed = 0;
+  for (const uid of userIds) {
+    const res = await tgApi(botToken, "sendMessage", {
+      chat_id: uid,
+      parse_mode: "HTML",
+      text: messageText
+    });
+    if (res?.ok) sent++;
+    else failed++;
+    await new Promise((r) => setTimeout(r, 45));
+  }
+  return { sent, failed, total: userIds.length };
+}
+
+async function addDaysToAllActiveSubs(env, days) {
+  const kv = store(env);
+  if (!kv || !Number.isFinite(days) || days === 0) return 0;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const deltaSec = Math.round(days * 86400);
+  let updatedCount = 0;
+  let cursor;
+  do {
+    const res = await kv.list({ prefix: "sub:", cursor });
+    for (const k of res.keys || []) {
+      const sub = await kv.get(k.name, "json");
+      if (!sub || !sub.enabled) continue;
+      if (sub.expire && sub.expire <= nowSec && days < 0) continue;
+      const base = sub.expire && sub.expire > nowSec ? sub.expire : nowSec;
+      const nextExpire = Math.max(0, base + deltaSec);
+      sub.expire = nextExpire;
+      if (nextExpire <= nowSec) sub.enabled = false;
+      await kv.put(k.name, JSON.stringify(sub));
+      updatedCount++;
+    }
+    cursor = res.list_complete ? undefined : res.cursor;
+  } while (cursor);
+  return updatedCount;
 }
 
 export async function tgApi(botToken, method, payload = {}) {
@@ -1808,6 +1934,59 @@ async function runChannelTest(botToken, env, chatId, actorUserId, rawTarget = nu
   await tgApi(botToken, "sendMessage", { chat_id: chatId, parse_mode: "HTML", text: lines.join("\n") });
 }
 
+function resolveWebhookUrl(origin, rawUrl = "") {
+  const clean = String(rawUrl || "").trim();
+  if (clean && /^https:\/\/\S+/i.test(clean)) {
+    return clean;
+  }
+  return `${origin}/webhook`;
+}
+
+async function runSetWebhookCommand(botToken, chatId, origin, rawUrl = "") {
+  const targetUrl = resolveWebhookUrl(origin, rawUrl);
+  const res = await tgApi(botToken, "setWebhook", { url: targetUrl });
+  if (!res?.ok) {
+    await tgApi(botToken, "sendMessage", {
+      chat_id: chatId,
+      parse_mode: "HTML",
+      text: `<b>❌ Ошибка привязки вебхука</b>\n• URL: <code>${targetUrl}</code>\n• Ответ: <code>${res?.description || "unknown error"}</code>`
+    });
+    return;
+  }
+  await tgApi(botToken, "sendMessage", {
+    chat_id: chatId,
+    parse_mode: "HTML",
+    text: `<b>✅ Вебхук привязан</b>\n• URL: <code>${targetUrl}</code>\n• Описание: <code>${res?.description || "Webhook was set"}</code>`
+  });
+}
+
+async function runWebhookInfoCommand(botToken, chatId) {
+  const res = await tgApi(botToken, "getWebhookInfo", {});
+  if (!res?.ok) {
+    await tgApi(botToken, "sendMessage", {
+      chat_id: chatId,
+      parse_mode: "HTML",
+      text: `<b>❌ Ошибка проверки вебхука</b>\n• Ответ: <code>${res?.description || "unknown error"}</code>`
+    });
+    return;
+  }
+  const info = res.result || {};
+  const lastErrTs = info.last_error_date ? formatDateRu(info.last_error_date) : "—";
+  const text =
+    `<b>📡 Статус вебхука (getWebhookInfo)</b>\n\n` +
+    `• URL: <code>${info.url || "не задан"}</code>\n` +
+    `• Ожидает апдейтов: <b>${Number(info.pending_update_count || 0)}</b>\n` +
+    `• Макс. соединений: <b>${Number(info.max_connections || 0)}</b>\n` +
+    `• Последняя ошибка: <code>${info.last_error_message || "нет"}</code>\n` +
+    `• Дата ошибки: <b>${lastErrTs}</b>`;
+
+  await tgApi(botToken, "sendMessage", {
+    chat_id: chatId,
+    parse_mode: "HTML",
+    text
+  });
+}
+
 async function sendCardPaymentOption(botToken, env, chatId, tariffCode, messageId = null) {
   const tariff = TARIFFS[tariffCode] || TARIFFS["1m"];
   const adminUsername = getAdminUsername(env);
@@ -1875,8 +2054,198 @@ export async function handleTelegramUpdate(env, update, origin) {
       if (text === "/promo") { await showPromoPrompt(botToken, env, chatId, userId, incomingMsgId); return; }
       if (text.startsWith("/promo ")) { await redeemPromoCode(botToken, env, chatId, userId, text.slice(7).trim(), origin, incomingMsgId); return; }
 
-      if (isBotAdmin(env, msg.from)) {
-        if (text === "/debug" || text.startsWith("/debug ")) {
+      const parsedAdmin = parseAdminCommandWithPass(text);
+      const adminCommandSet = new Set([
+        "/admin",
+        "/setpromo",
+        "/rassilka",
+        "/stats",
+        "/subs",
+        "/ban",
+        "/unban",
+        "/setwebhook",
+        "/webhookinfo",
+        "/checkwebhook",
+        "/debug",
+        "/servs",
+        "/accounts",
+        "/broadcast",
+        "/addsub",
+        "/subinfo"
+      ]);
+
+      if (adminCommandSet.has(parsedAdmin.cmd)) {
+        const authorized = await isAdminAuthorized(env, msg.from, parsedAdmin.hasPass);
+        if (!authorized) {
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: "⛔ Неверный или отсутствующий пароль доступа.\nПример: <code>/admin 18032014</code>"
+          });
+          return;
+        }
+
+        const cmd = parsedAdmin.cmd;
+        const args = parsedAdmin.args;
+        const cleanCmdText = [cmd, ...args].join(" ").trim();
+
+        if (cmd === "/admin") {
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: getAdminCommandsHelpText(),
+            reply_markup: getAdminPanelKeyboard()
+          });
+          return;
+        }
+
+        if (cmd === "/setpromo") {
+          const days = parseInt(args[0], 10);
+          if (!Number.isFinite(days) || days === 0) {
+            await tgApi(botToken, "sendMessage", {
+              chat_id: chatId,
+              parse_mode: "HTML",
+              text: "⚠️ Укажи количество дней: <code>/setpromo 18032014 30</code>",
+              reply_markup: getAdminPanelKeyboard()
+            });
+            return;
+          }
+          const updatedCount = await addDaysToAllActiveSubs(env, days);
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: `✅ Промо/дни применены: <b>${days > 0 ? `+${days}` : days} дн.</b> (затронуто подписок: <b>${updatedCount}</b>).`,
+            reply_markup: getAdminPanelKeyboard()
+          });
+          return;
+        }
+
+        if (cmd === "/rassilka") {
+          const messageText = args.join(" ").trim();
+          if (!messageText) {
+            await tgApi(botToken, "sendMessage", {
+              chat_id: chatId,
+              parse_mode: "HTML",
+              text: "⚠️ Укажи текст рассылки: <code>/rassilka 18032014 Привет всем!</code>",
+              reply_markup: getAdminPanelKeyboard()
+            });
+            return;
+          }
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: "⏳ Запускаю рассылку..."
+          });
+          const result = await runCustomBroadcast(botToken, env, messageText);
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: `📣 Рассылка завершена.\nДоставлено: <b>${result.sent}</b>\nОшибок: <b>${result.failed}</b>`,
+            reply_markup: getAdminPanelKeyboard()
+          });
+          return;
+        }
+
+        if (cmd === "/stats") {
+          const { stats } = await collectBotAccounts(env);
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: [
+              "<b>📊 Статистика WLVPN:</b>",
+              `• Всего аккаунтов: <b>${stats.total}</b>`,
+              `• Активных подписок: <b>${stats.active}</b>`,
+              `• Истекших подписок: <b>${stats.expired}</b>`,
+              `• Без подписки: <b>${stats.inactive}</b>`
+            ].join("\n"),
+            reply_markup: getAdminPanelKeyboard()
+          });
+          return;
+        }
+
+        if (cmd === "/subs" || cmd === "/subinfo") {
+          const targetRaw = args[0];
+          if (!targetRaw) {
+            await tgApi(botToken, "sendMessage", {
+              chat_id: chatId,
+              parse_mode: "HTML",
+              text: "⚠️ Укажи ID или @username: <code>/subs 18032014 123456789</code>",
+              reply_markup: getAdminPanelKeyboard()
+            });
+            return;
+          }
+          const resolved = await resolveStorageKey(env, targetRaw);
+          if (!resolved) {
+            await tgApi(botToken, "sendMessage", {
+              chat_id: chatId,
+              parse_mode: "HTML",
+              text: "❌ Пользователь не найден.",
+              reply_markup: getAdminPanelKeyboard()
+            });
+            return;
+          }
+          const sub = await getUserSubByKey(env, resolved.key, { tgUserId: resolved.tgUserId, username: resolved.username });
+          const nowSec = Math.floor(Date.now() / 1000);
+          const isActive = Boolean(sub.enabled) && (!sub.expire || sub.expire > nowSec);
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text:
+              `🔑 <b>${resolved.displayLabel}</b>\n` +
+              `• Статус: <b>${isActive ? "активна" : "не активна / заблокирована"}</b>\n` +
+              `• Действует до: <b>${sub.expire ? formatDateRu(sub.expire) : (sub.enabled ? "бессрочно" : "—")}</b>\n` +
+              `• Устройств: <b>${sub.devices.length} / ${sub.deviceLimit}</b>\n` +
+              `• Ссылка: <code>${sub.token ? `${origin}/sub/${encodeURIComponent(sub.token)}` : "нет"}</code>`,
+            reply_markup: getAdminPanelKeyboard()
+          });
+          return;
+        }
+
+        if (cmd === "/ban" || cmd === "/unban") {
+          const targetRaw = args[0];
+          if (!targetRaw) {
+            await tgApi(botToken, "sendMessage", {
+              chat_id: chatId,
+              parse_mode: "HTML",
+              text: `⚠️ Укажи ID или @username: <code>${cmd} 18032014 123456789</code>`,
+              reply_markup: getAdminPanelKeyboard()
+            });
+            return;
+          }
+          const resolved = await resolveStorageKey(env, targetRaw);
+          if (!resolved) {
+            await tgApi(botToken, "sendMessage", {
+              chat_id: chatId,
+              parse_mode: "HTML",
+              text: "❌ Пользователь не найден.",
+              reply_markup: getAdminPanelKeyboard()
+            });
+            return;
+          }
+          const isBan = cmd === "/ban";
+          const sub = await getUserSubByKey(env, resolved.key, { tgUserId: resolved.tgUserId, username: resolved.username });
+          const token = sub.token || randomToken(24);
+          await saveSubRecord(env, token, resolved.key, { ...sub, enabled: !isBan }, { tgUserId: resolved.tgUserId, username: resolved.username });
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: isBan
+              ? `🚫 Аккаунт <b>${resolved.displayLabel}</b> заблокирован (подписка отключена).`
+              : `✅ Аккаунт <b>${resolved.displayLabel}</b> разблокирован.`,
+            reply_markup: getAdminPanelKeyboard()
+          });
+          return;
+        }
+
+        if (cmd === "/setwebhook") {
+          await runSetWebhookCommand(botToken, chatId, origin, args.join(" ").trim());
+          return;
+        }
+        if (cmd === "/webhookinfo" || cmd === "/checkwebhook") {
+          await runWebhookInfoCommand(botToken, chatId);
+          return;
+        }
+        if (cmd === "/debug") {
           const kv = store(env);
           const sub = await getUserSubByUserId(env, userId);
           const nowSec = Math.floor(Date.now() / 1000);
@@ -1902,17 +2271,18 @@ export async function handleTelegramUpdate(env, update, origin) {
           await tgApi(botToken, "sendMessage", {
             chat_id: chatId,
             parse_mode: "HTML",
-            text: diagLines.join("\n")
+            text: diagLines.join("\n"),
+            reply_markup: getAdminPanelKeyboard()
           });
           return;
         }
-        if (text === "/servs" || text.startsWith("/servs ")) {
-          const result = await applyServsCommand(env, text);
+        if (cmd === "/servs") {
+          const result = await applyServsCommand(env, cleanCmdText);
           await sendServsPanel(botToken, env, chatId, null, result.banner);
           return;
         }
-        if (text === "/accounts" || text.startsWith("/accounts ")) {
-          const { filter, page, search, deltaDays } = parseAccountsCommandArgs(text);
+        if (cmd === "/accounts") {
+          const { filter, page, search, deltaDays } = parseAccountsCommandArgs(cleanCmdText);
           let grantBanner = "";
           if (deltaDays !== null && deltaDays !== 0 && search) {
             const resolved = await resolveStorageKey(env, search.label);
@@ -1930,30 +2300,19 @@ export async function handleTelegramUpdate(env, update, origin) {
           await sendAccountsPage(botToken, env, chatId, page, null, filter, search, grantBanner, null);
           return;
         }
-        if (text === "/broadcast" || text.startsWith("/broadcast ")) {
-          const campaignId = text.split(/\s+/)[1] || "freedecember_2026";
+        if (cmd === "/broadcast") {
+          const campaignId = args[0] || "freedecember_2026";
           await tgApi(botToken, "sendMessage", { chat_id: chatId, parse_mode: "HTML", text: `⏳ Запускаю рассылку <code>${campaignId}</code>...` });
           await runOneTimePromoBroadcast(botToken, env, chatId, campaignId);
           return;
         }
-        if (text.startsWith("/addsub")) {
-          const parts = text.split(/\s+/);
-          const res = await issueSubscriptionByTarget(env, parts[1], Number(parts[2] || 30), origin, "paid");
+        if (cmd === "/addsub") {
+          const res = await issueSubscriptionByTarget(env, args[0], Number(args[1] || 30), origin, "paid");
           await tgApi(botToken, "sendMessage", {
             chat_id: chatId,
             parse_mode: "HTML",
-            text: res.error || `✅ Выдано для <b>${res.target.displayLabel}</b> до <b>${formatDateRu(res.sub.expire)}</b>\n<code>${res.subUrl}</code>`
-          });
-          return;
-        }
-        if (text.startsWith("/subinfo")) {
-          const resolved = await resolveStorageKey(env, text.split(/\s+/)[1]);
-          if (!resolved) return;
-          const sub = await getUserSubByKey(env, resolved.key, { tgUserId: resolved.tgUserId, username: resolved.username });
-          await tgApi(botToken, "sendMessage", {
-            chat_id: chatId,
-            parse_mode: "HTML",
-            text: `<b>${resolved.displayLabel}</b>\nДо: <b>${sub.expire ? formatDateRu(sub.expire) : (sub.enabled ? "бессрочно" : "—")}</b>\n<code>${sub.token ? `${origin}/sub/${encodeURIComponent(sub.token)}` : "нет"}</code>`
+            text: res.error || `✅ Выдано для <b>${res.target.displayLabel}</b> до <b>${formatDateRu(res.sub.expire)}</b>\n<code>${res.subUrl}</code>`,
+            reply_markup: getAdminPanelKeyboard()
           });
           return;
         }
@@ -1980,7 +2339,117 @@ export async function handleTelegramUpdate(env, update, origin) {
 
     await enqueueChatTask(chatId, async () => {
       await syncTelegramUser(env, cq.from);
-      const adminUser = isBotAdmin(env, cq.from);
+      const adminUser = await isAdminAuthorized(env, cq.from, false);
+
+      if (data.startsWith("adm_")) {
+        await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
+        if (!adminUser) {
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: "⛔ Сессия админа не активна. Введите: <code>/admin 18032014</code>"
+          });
+          return;
+        }
+
+        if (data === "adm_panel") {
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: getAdminCommandsHelpText(),
+            reply_markup: getAdminPanelKeyboard()
+          });
+          return;
+        }
+        if (data === "adm_logout") {
+          const kv = store(env);
+          if (kv) await kv.delete(`admin_auth:${userId}`).catch(() => {});
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: "🚪 Вы вышли из админ-панели."
+          });
+          return;
+        }
+        if (data === "adm_help_rassilka") {
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: "📣 Для рассылки отправь:\n<code>/rassilka 18032014 Текст сообщения</code>\n\nИли промо-рассылку:\n<code>/broadcast 18032014 freedecember_2026</code>",
+            reply_markup: getAdminPanelKeyboard()
+          });
+          return;
+        }
+        if (data === "adm_help_setpromo") {
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: "🎁 Начислить дни всем активным:\n<code>/setpromo 18032014 30</code>\n\nВыдать конкретному пользователю:\n<code>/addsub 18032014 @username 30</code>",
+            reply_markup: getAdminPanelKeyboard()
+          });
+          return;
+        }
+        if (data === "adm_accounts") {
+          await sendAccountsPage(botToken, env, chatId, 1, null, "all", null, "", null);
+          return;
+        }
+        if (data === "adm_stats") {
+          const { stats } = await collectBotAccounts(env);
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: [
+              "<b>📊 Статистика WLVPN:</b>",
+              `• Всего аккаунтов: <b>${stats.total}</b>`,
+              `• Активных подписок: <b>${stats.active}</b>`,
+              `• Истекших подписок: <b>${stats.expired}</b>`,
+              `• Без подписки: <b>${stats.inactive}</b>`
+            ].join("\n"),
+            reply_markup: getAdminPanelKeyboard()
+          });
+          return;
+        }
+        if (data === "adm_subs") {
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: "🔑 Проверка подписки:\n<code>/subs 18032014 USER_ID</code>\n\nВыдача подписки:\n<code>/addsub 18032014 USER_ID 30</code>",
+            reply_markup: getAdminPanelKeyboard()
+          });
+          return;
+        }
+        if (data === "adm_help_ban") {
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: "🚫 Бан / разбан:\n<code>/ban 18032014 USER_ID</code>\n<code>/unban 18032014 USER_ID</code>",
+            reply_markup: getAdminPanelKeyboard()
+          });
+          return;
+        }
+        if (data === "adm_servs") {
+          await sendServsPanel(botToken, env, chatId, null, "");
+          return;
+        }
+        if (data === "adm_webhook_menu") {
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: "📡 Управление вебхуком и отладкой:\n• <code>/setwebhook 18032014</code>\n• <code>/webhookinfo 18032014</code>\n• <code>/debug 18032014</code>",
+            reply_markup: getAdminPanelKeyboard()
+          });
+          return;
+        }
+        if (data === "adm_commands") {
+          await tgApi(botToken, "sendMessage", {
+            chat_id: chatId,
+            parse_mode: "HTML",
+            text: getAdminCommandsHelpText(),
+            reply_markup: getAdminPanelKeyboard()
+          });
+          return;
+        }
+      }
 
       if (adminUser && data.startsWith("servs_set:")) {
         await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
