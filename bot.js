@@ -10,6 +10,7 @@ const ADMIN_SESSION_TTL_SEC = 6 * 60 * 60;
 const SERVER_PING_SETTINGS_KEY = "config:server_ping_ranges_v1";
 const PROMOS_ENABLED_KEY = "config:promos_enabled_v1";
 const CUSTOM_PROMOS_INDEX_KEY = "config:custom_promos_index_v1";
+const BOT_RESTART_EPOCH_KEY = "config:bot_restart_epoch_v1";
 const TRIAL_IDLE_MILESTONE_MINUTES = [30, 180, 720];
 const TRIAL_IDLE_DAILY_SECONDS = 86400;
 
@@ -726,9 +727,10 @@ function getAdminPanelKeyboard() {
       ],
       [
         { text: "📡 Вебхук / Debug", callback_data: "adm_webhook_menu" },
-        { text: "📋 Все команды", callback_data: "adm_commands" }
+        { text: "🔄 Перезагрузить бота", callback_data: "adm_restart" }
       ],
       [
+        { text: "📋 Все команды", callback_data: "adm_commands" },
         { text: "🚪 Выйти из админки", callback_data: "adm_logout" }
       ]
     ]
@@ -740,6 +742,7 @@ function getAdminCommandsHelpText() {
     "<b>🛡 Панель управления WLVPN (пароль: <code>18032014</code>)</b>",
     "",
     "• <code>/admin 18032014</code> — открыть админ-панель и авторизовать сессию",
+    "• <code>/restart 18032014</code> — перезагрузить бота и сбросить кэши",
     "• <code>/promomenu 18032014</code> — меню включения/выключения промокодов",
     "• <code>/setpromo 18032014 [дни]</code> — начислить/убавить дни всем активным подпискам",
     "• <code>/rassilka 18032014 [сообщение]</code> — отправить сообщение всем пользователям",
@@ -1009,6 +1012,9 @@ async function sendPromosControlMenu(botToken, env, chatId, messageId = null, ba
     `• Общий статус: <b>${enabled ? "🟢 ВКЛЮЧЕНЫ (подбор доступен всем)" : "🔴 ВЫКЛЮЧЕНЫ"}</b>`,
     `• Лимит на промокод: до <b>${PROMO_MAX_ACTIVATIONS} активаций</b>`
   ];
+  if (!enabled) {
+    lines.push("<i>⚠️ При выключенном общем статусе активация промокодов пользователями заблокирована, даже если отдельный код отмечен зелёным.</i>");
+  }
   if (banner) lines.push(`\n${banner}`);
   if (awaitingCreate) {
     lines.push(
@@ -1023,7 +1029,12 @@ async function sendPromosControlMenu(botToken, env, chatId, messageId = null, ba
     lines.push("• Промокодов пока нет.");
   } else {
     promosList.forEach((p, idx) => {
-      const statusBadge = p.disabled ? "🔴 откл." : "🟢 вкл.";
+      const effectiveActive = enabled && !p.disabled;
+      const statusBadge = p.disabled
+        ? "🔴 откл."
+        : effectiveActive
+          ? "🟢 вкл."
+          : "🟡 пауза (общие выкл.)";
       const discLabel = p.discountPercent ? `-${p.discountPercent}%` : "бонус";
       lines.push(
         `${idx + 1}. <code>${p.code}</code> (${discLabel}) · <b>${statusBadge}</b> · <b>${p.usedCount}/${p.maxActivations}</b>`
@@ -1046,35 +1057,35 @@ async function sendPromosControlMenu(botToken, env, chatId, messageId = null, ba
     keyboardRows.push([
       {
         text: p.disabled ? `🟢 Вкл ${p.code}` : `🔴 Откл ${p.code}`,
-        callback_data: `adm_promo_toggle:${p.code}`
-      },
-      {
-        text: `🗑 Удалить ${p.code}`,
-        callback_data: `adm_promo_del:${p.code}`
-      }
-    ]);
+async function restartBotInstance(botToken, env, chatId, origin) {
+  CHANNEL_CHECK_MEM_CACHE.clear();
+  BOT_ADMIN_MEM_CACHE.clear();
+  cachedBotUsername = null;
+  chatQueues.clear();
+
+  const kv = store(env);
+  const restartEpoch = Date.now();
+  if (kv) {
+    await kv.put(BOT_RESTART_EPOCH_KEY, String(restartEpoch)).catch(() => {});
   }
 
-  keyboardRows.push([{ text: "⬅️ Админ-панель", callback_data: "adm_panel" }]);
-
-  const replyMarkup = { inline_keyboard: keyboardRows };
-
-  if (messageId) {
-    const edited = await tgApi(botToken, "editMessageText", {
-      chat_id: chatId,
-      message_id: messageId,
-      parse_mode: "HTML",
-      text: lines.join("\n"),
-      reply_markup: replyMarkup
-    });
-    if (edited?.ok) return edited;
+  let webhookStatus = "не проверялся";
+  if (botToken && origin) {
+    const webhookUrl = `${origin}/webhook`;
+    const whRes = await tgApi(botToken, "setWebhook", { url: webhookUrl });
+    webhookStatus = whRes?.ok ? `обновлён (${webhookUrl})` : `ошибка (${whRes?.description || "unknown"})`;
   }
 
-  return tgApi(botToken, "sendMessage", {
+  await tgApi(botToken, "sendMessage", {
     chat_id: chatId,
     parse_mode: "HTML",
-    text: lines.join("\n"),
-    reply_markup: replyMarkup
+    text:
+      `<b>🔄 Бот перезагружен</b>\n\n` +
+      `• Кэши в памяти очищены\n` +
+      `• Очереди задач сброшены\n` +
+      `• Вебхук: <code>${webhookStatus}</code>\n` +
+      `• Время перезапуска: <code>${new Date(restartEpoch).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })}</code>`,
+    reply_markup: getAdminPanelKeyboard()
   });
 }
 
@@ -2701,6 +2712,7 @@ export async function handleTelegramUpdate(env, update, origin) {
       const parsedAdmin = parseAdminCommandWithPass(text);
       const adminCommandSet = new Set([
         "/admin",
+        "/restart",
         "/promomenu",
         "/setpromo",
         "/rassilka",
@@ -2743,6 +2755,11 @@ export async function handleTelegramUpdate(env, update, origin) {
             text: getAdminCommandsHelpText(),
             reply_markup: getAdminPanelKeyboard()
           });
+          return;
+        }
+
+        if (cmd === "/restart") {
+          await restartBotInstance(botToken, env, chatId, origin);
           return;
         }
 
@@ -3056,8 +3073,41 @@ export async function handleTelegramUpdate(env, update, origin) {
           });
           return;
         }
+        if (data === "adm_restart") {
+          await restartBotInstance(botToken, env, chatId, origin);
+          return;
+        }
         if (data === "adm_promos") {
           await sendPromosControlMenu(botToken, env, chatId, messageId, "");
+          return;
+        }
+        if (data === "adm_promos_on") {
+          await setPromosEnabled(env, true);
+          await sendPromosControlMenu(botToken, env, chatId, messageId, "✅ Промокоды включены — подбор и активация доступны всем.");
+          return;
+        }
+        if (data === "adm_promos_off") {
+          await setPromosEnabled(env, false);
+          await sendPromosControlMenu(botToken, env, chatId, messageId, "⛔ Промокоды выключены.");
+          return;
+        }
+        if (data === "adm_promo_create") {
+          const kv = store(env);
+          if (kv) await kv.put(adminPromoInputKey(userId), "create", { expirationTtl: 600 });
+          await sendPromosControlMenu(botToken, env, chatId, messageId, "", true);
+          return;
+        }
+        if (data.startsWith("adm_promo_toggle:")) {
+          const targetCode = data.slice("adm_promo_toggle:".length).trim().toUpperCase();
+          const currentlyDisabled = await isPromoIndividuallyDisabled(env, targetCode);
+          await setPromoIndividuallyDisabled(env, targetCode, !currentlyDisabled);
+          const globalEnabled = await isPromosEnabled(env);
+          const statusNote = !currentlyDisabled
+            ? `🔴 Промокод <code>${targetCode}</code> отключён.`
+            : globalEnabled
+              ? `🟢 Промокод <code>${targetCode}</code> включён.`
+              : `🟡 Промокод <code>${targetCode}</code> разблокирован, но общий статус промокодов сейчас <b>ВЫКЛЮЧЕН</b>.`;
+          await sendPromosControlMenu(botToken, env, chatId, messageId, statusNote);
           return;
         }
         if (data === "adm_promos_on") {
