@@ -61,10 +61,6 @@ const BANNERS = {
   }
 };
 
-/**
- * Strips leading flag emojis and decorative symbols so server names display cleanly
- * in the bot status list while preserving full server remarks from servers.js.
- */
 function cleanServerDisplayName(remarks, fallbackIndex) {
   const raw = String(remarks || "").trim();
   if (!raw) return `Сервер #${fallbackIndex + 1}`;
@@ -74,15 +70,12 @@ function cleanServerDisplayName(remarks, fallbackIndex) {
   return stripped || raw;
 }
 
-/**
- * Derives a short status tag for each server configuration from servers.js.
- */
 function inferServerTag(remarks, index) {
   const s = String(remarks || "").toLowerCase();
   if (s.includes("авто")) return "AUTO";
   if (s.includes("финлянд")) return "FI";
   if (s.includes("нидерланд")) return "NL";
-  if (s.includes("youtube")) return "YT";
+  if (s.includes("росси") || s.includes("youtube")) return "RU";
   if (s.includes("герман")) return "DE";
   if (s.includes("польш")) return "PL";
   if (s.includes("испан")) return "ES";
@@ -91,10 +84,6 @@ function inferServerTag(remarks, index) {
   return `SRV-${index + 1}`;
 }
 
-/**
- * Dynamically builds the status items list from servers.js so the bot stays
- * synchronized with SERVERS without hardcoded drift.
- */
 function buildServerStatusItems() {
   let sourceList = [];
   try {
