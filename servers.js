@@ -41,7 +41,6 @@ const makeWlInbounds    = () => deepClone(BASE_INBOUNDS_WL);
 const makeDirectOutbound = () => ({ tag: "direct", protocol: "freedom", settings: {} });
 const makeBlockOutbound  = () => ({ tag: "block", protocol: "blackhole", settings: {} });
 const makeToT5res        = () => ({ tag: "to-t5res", protocol: "loopback", settings: { inboundTag: "in-t5res" } });
-const rename = (ob, newTag) => ({ ...deepClone(ob), tag: newTag });
 
 const OUTBOUNDS_FI = [
   {
@@ -228,24 +227,70 @@ const OUTBOUNDS_WL = [
   }
 ];
 
-const OUTBOUND_WL_RES_1 = {
-  tag: "wl-res-1", protocol: "vless",
-  settings: {
-    vnext: [{
-      address: "87.228.32.195", port: 8443,
-      users: [{ id: "5aecea31-5891-40ab-9014-39becd480137", encryption: "none", level: 8, flow: "xtls-rprx-vision" }]
-    }]
-  },
-  streamSettings: {
-    network: "tcp", security: "reality",
-    realitySettings: {
-      show: false, fingerprint: "firefox", serverName: "www.rutube.ru",
-      shortId: "6de5bbcd91609d2f", spiderX: "/",
-      password: "1ybyzbrhLRTR6tVC9w3IrNSuAPQG7KUJpzfUztUnYTc",
-      publicKey: "1ybyzbrhLRTR6tVC9w3IrNSuAPQG7KUJpzfUztUnYTc"
+const ALL_STANDARD_OUTBOUND_GROUPS = [
+  OUTBOUNDS_FI,
+  OUTBOUNDS_NL,
+  OUTBOUNDS_YT,
+  OUTBOUNDS_DE,
+  OUTBOUNDS_PL,
+  OUTBOUNDS_ES
+];
+
+function buildAutoServerWithoutWhitelist(remarks, prefix, outboundGroups = ALL_STANDARD_OUTBOUND_GROUPS) {
+  const outbounds = [];
+  const selectors = [];
+
+  for (const group of outboundGroups) {
+    for (const ob of group || []) {
+      const cloned = deepClone(ob);
+      const nextTag = `${prefix}${cloned.tag}`;
+      cloned.tag = nextTag;
+      outbounds.push(cloned);
+      selectors.push(nextTag);
     }
   }
-};
+
+  outbounds.push(makeDirectOutbound(), makeBlockOutbound());
+
+  const balancerTag = `balancer-${prefix.replace(/-+$/, "")}-auto`;
+
+  return {
+    remarks,
+    meta: { serverDescription: "wlvpn" },
+    log: { loglevel: "warning" },
+    dns: { servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP" },
+    inbounds: makeBaseInbounds(),
+    observatory: {
+      subjectSelector: selectors,
+      probeURL: "https://www.gstatic.com/generate_204",
+      probeInterval: "1m",
+      enableConcurrency: true
+    },
+    routing: {
+      domainStrategy: "AsIs",
+      balancers: [
+        {
+          tag: balancerTag,
+          selector: selectors,
+          strategy: { type: "leastPing" }
+        }
+      ],
+      rules: [
+        { type: "field", ip: ["geoip:private"], outboundTag: "direct" },
+        { type: "field", network: "tcp,udp", balancerTag }
+      ]
+    },
+    outbounds
+  };
+}
+
+const AUTO_CONFIG = buildAutoServerWithoutWhitelist("🔁 Авто - самый быстрый", "auto-");
+const SERVER_FI = buildAutoServerWithoutWhitelist("🇫🇮 Финляндия", "fi-");
+const SERVER_NL = buildAutoServerWithoutWhitelist("🇳🇱 Нидерланды", "nl-");
+const SERVER_YT = buildAutoServerWithoutWhitelist("🇷🇺 Россия", "ru-");
+const SERVER_DE = buildAutoServerWithoutWhitelist("🇩🇪 Германия", "de-");
+const SERVER_PL = buildAutoServerWithoutWhitelist("🇵🇱 Польша", "pl-");
+const SERVER_ES = buildAutoServerWithoutWhitelist("🇪🇸 Испания", "es-");
 
 const SERVER_GERQIX = {
   remarks: "Белый список #2 (резерв)",
@@ -466,259 +511,6 @@ const SERVER_GERQIX = {
   },
   stats: {}
 };
-
-const AUTO_CONFIG = {
-  remarks: "🔁 Авто - самый быстрый",
-  meta: { serverDescription: "wlvpn" },
-  log: { loglevel: "none" },
-  burstObservatory: {
-    pingConfig: {
-      connectivity: "",
-      destination: "https://www.gstatic.com/generate_204",
-      interval: "5m", sampling: 1, timeout: "5s"
-    },
-    subjectSelector: ["whitelist-", "wl-res-1", "t1lte", "t5res", "fi-", "nl-", "yt-", "de-", "pl-", "es-"]
-  },
-  dns: {
-    hosts: {
-      "ads.x5.ru": "91.206.100.25",
-      "ligastavok.ru": "178.248.232.191",
-      "sub-edge-05-1g.whitenw.net": "185.86.145.223",
-      "sub-edge-08-1g.xrent.cloud": "87.242.94.254"
-    },
-    queryStrategy: "UseIP",
-    servers: ["1.1.1.1", "1.0.0.1"]
-  },
-  inbounds: [
-    { listen: "127.0.0.1", port: 10808, protocol: "socks", settings: { auth: "noauth", udp: true }, sniffing: { destOverride: ["http", "tls", "quic"], enabled: true, routeOnly: false }, tag: "socks" },
-    { listen: "127.0.0.1", port: 10809, protocol: "http", settings: { allowTransparent: false }, sniffing: { destOverride: ["http", "tls", "quic"], enabled: true, routeOnly: false }, tag: "http" },
-    { listen: "127.0.0.1", port: 10829, protocol: "dokodemo-door", settings: { followRedirect: true, network: "tcp,udp" }, sniffing: { destOverride: ["http", "tls", "quic"], enabled: true, routeOnly: true }, tag: "in-t5res" }
-  ],
-  outbounds: [
-    rename(OUTBOUNDS_WL[0], "t1lte"),
-    rename(OUTBOUNDS_WL[1], "t1lte-2"),
-    rename(OUTBOUNDS_WL[3], "t1lte-3"),
-    rename(OUTBOUNDS_WL[4], "t1lte-4"),
-    rename(OUTBOUNDS_WL[0], "t5res"),
-    rename(OUTBOUNDS_WL[0], "pingbr"),
-    ...deepClone(OUTBOUNDS_FI),
-    ...deepClone(OUTBOUNDS_NL),
-    ...deepClone(OUTBOUNDS_YT),
-    ...deepClone(OUTBOUNDS_DE),
-    ...deepClone(OUTBOUNDS_PL),
-    ...deepClone(OUTBOUNDS_ES),
-    ...deepClone(OUTBOUNDS_WL),
-    deepClone(OUTBOUND_WL_RES_1),
-    { tag: "direct", protocol: "freedom", streamSettings: { sockopt: { domainStrategy: "ForceIPv4", happyEyeballs: { tryDelayMs: 250 } } } },
-    { tag: "block", protocol: "blackhole" },
-    makeToT5res()
-  ],
-  routing: {
-    balancers: [
-      {
-        tag: "b-wl",
-        selector: ["whitelist-", "wl-res-1"],
-        fallbackTag: "b-fallback",
-        strategy: { type: "leastPing" }
-      },
-      {
-        tag: "b-fallback",
-        selector: ["t1lte", "t5res", "fi-", "nl-", "yt-", "de-", "pl-", "es-"],
-        fallbackTag: "pingbr",
-        strategy: { type: "leastLoad", settings: { baselines: ["400ms", "1s"], expected: 3, maxRTT: "2s", tolerance: 0.3 } }
-      }
-    ],
-    domainMatcher: "hybrid",
-    domainStrategy: "IPIfNonMatch",
-    rules: [
-      { type: "field", inboundTag: ["in-t5res"], balancerTag: "b-fallback" },
-      { type: "field", network: "udp", port: "443", outboundTag: "block" },
-      { type: "field", domain: ["geosite:private", "geosite:category-ru"], outboundTag: "direct" },
-      { type: "field", ip: ["geoip:private"], outboundTag: "direct" },
-      { type: "field", network: "tcp,udp", balancerTag: "b-wl" }
-    ]
-  }
-};
-
-function cloneWithPrefix(sourceConfig, remarks, prefix) {
-  const cfg = deepClone(sourceConfig);
-  cfg.remarks = remarks;
-  cfg.meta = {
-    ...(cfg.meta && typeof cfg.meta === "object" ? cfg.meta : {}),
-    serverDescription: "wlvpn"
-  };
-
-  const reservedTags = new Set(["direct", "block", "to-t5res"]);
-  const tagMap = new Map();
-
-  if (Array.isArray(cfg.outbounds)) {
-    for (const ob of cfg.outbounds) {
-      if (!ob || typeof ob.tag !== "string") continue;
-      if (reservedTags.has(ob.tag)) continue;
-      const nextTag = `${prefix}${ob.tag}`;
-      tagMap.set(ob.tag, nextTag);
-      ob.tag = nextTag;
-    }
-  }
-
-  const mapTag = (val) => {
-    if (typeof val !== "string") return val;
-    if (reservedTags.has(val)) return val;
-    return tagMap.get(val) || `${prefix}${val}`;
-  };
-
-  const mapSelector = (sel) => {
-    if (!Array.isArray(sel)) return sel;
-    return sel.map((item) => {
-      if (typeof item !== "string") return item;
-      if (tagMap.has(item)) return tagMap.get(item);
-      if (item.endsWith("-")) return `${prefix}${item}`;
-      return `${prefix}${item}`;
-    });
-  };
-
-  if (cfg.observatory && Array.isArray(cfg.observatory.subjectSelector)) {
-    cfg.observatory.subjectSelector = mapSelector(cfg.observatory.subjectSelector);
-  }
-
-  if (cfg.burstObservatory && Array.isArray(cfg.burstObservatory.subjectSelector)) {
-    cfg.burstObservatory.subjectSelector = mapSelector(cfg.burstObservatory.subjectSelector);
-  }
-
-  if (cfg.routing) {
-    if (Array.isArray(cfg.routing.balancers)) {
-      for (const bal of cfg.routing.balancers) {
-        if (!bal || typeof bal !== "object") continue;
-        if (typeof bal.tag === "string") bal.tag = `${prefix}${bal.tag}`;
-        if (Array.isArray(bal.selector)) bal.selector = mapSelector(bal.selector);
-        if (typeof bal.fallbackTag === "string" && bal.fallbackTag) {
-          bal.fallbackTag = reservedTags.has(bal.fallbackTag) ? bal.fallbackTag : `${prefix}${bal.fallbackTag}`;
-        }
-      }
-    }
-
-    if (Array.isArray(cfg.routing.rules)) {
-      for (const rule of cfg.routing.rules) {
-        if (!rule || typeof rule !== "object") continue;
-        if (typeof rule.outboundTag === "string" && rule.outboundTag) {
-          rule.outboundTag = mapTag(rule.outboundTag);
-        }
-        if (typeof rule.balancerTag === "string" && rule.balancerTag) {
-          rule.balancerTag = `${prefix}${rule.balancerTag}`;
-        }
-      }
-    }
-  }
-
-  return cfg;
-}
-
-function buildCountryAutoServer(remarks, prefix, outboundGroups) {
-  const outbounds = [];
-  const selectors = [];
-
-  for (const group of outboundGroups) {
-    for (const ob of group || []) {
-      const cloned = deepClone(ob);
-      const nextTag = `${prefix}${cloned.tag}`;
-      cloned.tag = nextTag;
-      outbounds.push(cloned);
-      selectors.push(nextTag);
-    }
-  }
-
-  outbounds.push(makeDirectOutbound(), makeBlockOutbound());
-
-  const balancerTag = `balancer-${prefix.replace(/-+$/, "")}-auto`;
-
-  return {
-    remarks,
-    meta: { serverDescription: "wlvpn" },
-    log: { loglevel: "warning" },
-    dns: { servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP" },
-    inbounds: makeBaseInbounds(),
-    observatory: {
-      subjectSelector: selectors,
-      probeURL: "https://www.gstatic.com/generate_204",
-      probeInterval: "1m",
-      enableConcurrency: true
-    },
-    routing: {
-      domainStrategy: "AsIs",
-      balancers: [
-        {
-          tag: balancerTag,
-          selector: selectors,
-          strategy: { type: "leastPing" }
-        }
-      ],
-      rules: [
-        { type: "field", ip: ["geoip:private"], outboundTag: "direct" },
-        { type: "field", network: "tcp,udp", balancerTag }
-      ]
-    },
-    outbounds
-  };
-}
-
-const SERVER_FI = {
-  remarks: "🇫🇮 Финляндия", meta: { serverDescription: "wlvpn" }, log: { loglevel: "warning" },
-  dns: { servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP" },
-  inbounds: makeBaseInbounds(),
-  observatory: { subjectSelector: ["fi-"], probeURL: "https://www.gstatic.com/generate_204", probeInterval: "1m", enableConcurrency: true },
-  routing: {
-    domainStrategy: "AsIs",
-    balancers: [{ tag: "balancer-fi", selector: ["fi-"], strategy: { type: "leastPing" } }],
-    rules: [
-      { type: "field", ip: ["geoip:private"], outboundTag: "direct" },
-      { type: "field", network: "tcp,udp", balancerTag: "balancer-fi" }
-    ]
-  },
-  outbounds: [...deepClone(OUTBOUNDS_FI), makeDirectOutbound(), makeBlockOutbound()]
-};
-
-const SERVER_NL = {
-  remarks: "🇳🇱 Нидерланды", meta: { serverDescription: "wlvpn" }, log: { loglevel: "warning" },
-  dns: { servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP" },
-  inbounds: makeBaseInbounds(),
-  observatory: { subjectSelector: ["nl-"], probeURL: "https://www.gstatic.com/generate_204", probeInterval: "1m", enableConcurrency: true },
-  routing: {
-    domainStrategy: "AsIs",
-    balancers: [{ tag: "balancer-nl", selector: ["nl-"], strategy: { type: "leastPing" } }],
-    rules: [
-      { type: "field", ip: ["geoip:private"], outboundTag: "direct" },
-      { type: "field", network: "tcp,udp", balancerTag: "balancer-nl" }
-    ]
-  },
-  outbounds: [...deepClone(OUTBOUNDS_NL), makeDirectOutbound(), makeBlockOutbound()]
-};
-
-const SERVER_YT = cloneWithPrefix(AUTO_CONFIG, "🇷🇺 Россия", "yt-auto-");
-
-const SERVER_DE = cloneWithPrefix(SERVER_NL, "🇩🇪 Германия", "de-");
-
-const SERVER_PL = {
-  remarks: "🇵🇱 Польша", meta: { serverDescription: "wlvpn" }, log: { loglevel: "warning" },
-  dns: { servers: ["1.1.1.1", "1.0.0.1"], queryStrategy: "UseIP" },
-  inbounds: makeBaseInbounds(),
-  routing: {
-    domainStrategy: "AsIs",
-    rules: [
-      { type: "field", ip: ["geoip:private"], outboundTag: "direct" },
-      { type: "field", network: "tcp,udp", outboundTag: "pl-1" }
-    ]
-  },
-  outbounds: [...deepClone(OUTBOUNDS_PL), makeDirectOutbound(), makeBlockOutbound()]
-};
-
-const SERVER_ES = buildCountryAutoServer("🇪🇸 Испания", "es-", [
-  OUTBOUNDS_FI,
-  OUTBOUNDS_NL,
-  OUTBOUNDS_YT,
-  OUTBOUNDS_DE,
-  OUTBOUNDS_PL,
-  OUTBOUNDS_ES
-]);
 
 const SERVER_WL = {
   remarks: "Белый список #1", meta: { serverDescription: "wlvpn" }, log: { loglevel: "warning" },
