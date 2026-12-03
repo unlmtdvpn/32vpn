@@ -950,6 +950,56 @@ async function applyServsCommand(env, rawText) {
 async function sendServsPanel(botToken, env, chatId, messageId = null, banner = "") {
   const settings = await getServerPingSettings(env);
   const lines = [
+    "<b>⚙️ Настройка пинга серверов (мс)</b>",
+    `• Общий диапазон: <b>${settings.global.minMs}–${settings.global.maxMs} мс</b>`
+  ];
+  if (banner) lines.push(`\n${banner}`);
+  lines.push("\n<b>Узлы:</b>");
+  for (const item of SERVER_STATUS_ITEMS) {
+    const r = resolveItemPingRange(item, settings);
+    const customMark = settings.perTag && settings.perTag[item.tag] ? " <i>(индив.)</i>" : "";
+    lines.push(`• <code>[${item.tag}]</code> <b>${item.name}</b>: <b>${r.minMs}–${r.maxMs} мс</b>${customMark}`);
+  }
+  lines.push(
+    "\n<b>Команды:</b>\n" +
+    "• <code>/servs 15 60</code> — общий пинг\n" +
+    "• <code>/servs FI 10 35</code> — пинг конкретного узла\n" +
+    "• <code>/servs reset</code> — сбросить всё к 20–90 мс"
+  );
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [
+        { text: "15–50 мс", callback_data: "servs_set:15:50" },
+        { text: "20–90 мс", callback_data: "servs_set:20:90" },
+        { text: "40–120 мс", callback_data: "servs_set:40:120" }
+      ],
+      [
+        { text: "♻️ Сбросить", callback_data: "servs_reset" },
+        { text: "⬅️ Админ-панель", callback_data: "adm_panel" }
+      ]
+    ]
+  };
+
+  if (messageId) {
+    const edited = await tgApi(botToken, "editMessageText", {
+      chat_id: chatId,
+      message_id: messageId,
+      parse_mode: "HTML",
+      text: lines.join("\n"),
+      reply_markup: replyMarkup
+    });
+    if (edited?.ok) return edited;
+  }
+
+  return tgApi(botToken, "sendMessage", {
+    chat_id: chatId,
+    parse_mode: "HTML",
+    text: lines.join("\n"),
+    reply_markup: replyMarkup
+  });
+}
+
 async function sendPromosControlMenu(botToken, env, chatId, messageId = null, banner = "", awaitingCreate = false) {
   const enabled = await isPromosEnabled(env);
   const promosList = await collectAllPromosForMenu(env);
