@@ -363,12 +363,20 @@ const DEFAULT_CHANNEL = {
 
 const BANNERS = {
   menu: {
-    url: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/file_00000000ab1082438e63e0c87cdbb97f.png",
-    kvKey: "config:menu_banner_file_id"
+    url: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/picture2.png",
+    kvKey: "config:menu_banner_file_id_v2"
   },
   tariffs: {
-    url: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/file_00000000a8c08243bed8d6a1427a525b.png",
-    kvKey: "config:tariffs_banner_file_id"
+    url: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/picture3.jpg",
+    kvKey: "config:tariffs_banner_file_id_v2"
+  },
+  referral: {
+    url: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/picture1.png",
+    kvKey: "config:referral_banner_file_id"
+  },
+  legal: {
+    url: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/picture4.png",
+    kvKey: "config:legal_banner_file_id"
   }
 };
 
@@ -2021,6 +2029,59 @@ function buildAddonPayUrl(addonCount, rubPerMonth, adminUsername) {
   return `https://t.me/${adminUsername}?text=${encodeURIComponent(text)}`;
 }
 
+async function showLegalConsent(botToken, env, chatId, messageId = null, replaceIncoming = false) {
+  const caption =
+    `<b>📜 Пользовательское соглашение WLVPN</b>\n\n` +
+    `Перед началом работы ознакомьтесь с документами сервиса:\n` +
+    `• <a href="${LEGAL_URLS.terms}">Пользовательское соглашение</a>\n` +
+    `• <a href="${LEGAL_URLS.privacy}">Политика конфиденциальности</a>\n\n` +
+    `Нажимая кнопку ниже, вы подтверждаете согласие с условиями использования.`;
+
+  return sendBannerScreen(
+    botToken,
+    env,
+    chatId,
+    "legal",
+    caption,
+    {
+      inline_keyboard: [
+        [
+          { text: "📄 Соглашение", url: LEGAL_URLS.terms },
+          { text: "🔒 Конфиденциальность", url: LEGAL_URLS.privacy }
+        ],
+        [{ text: "✅ Принимаю условия", callback_data: "accept_terms" }]
+      ]
+    },
+    messageId,
+    replaceIncoming
+  );
+}
+
+async function showRulesTab(botToken, env, chatId, messageId = null) {
+  const caption =
+    `<b>📜 Правила и документы WLVPN</b>\n\n` +
+    `• <a href="${LEGAL_URLS.terms}">Пользовательское соглашение</a>\n` +
+    `• <a href="${LEGAL_URLS.privacy}">Политика конфиденциальности</a>`;
+
+  return sendBannerScreen(
+    botToken,
+    env,
+    chatId,
+    "legal",
+    caption,
+    {
+      inline_keyboard: [
+        [
+          { text: "📄 Соглашение", url: LEGAL_URLS.terms },
+          { text: "🔒 Конфиденциальность", url: LEGAL_URLS.privacy }
+        ],
+        [{ text: "⬅️ Главное меню", callback_data: "menu" }]
+      ]
+    },
+    messageId
+  );
+}
+
 async function showReferralProgram(botToken, env, chatId, userId, messageId = null) {
   const refLink = await buildReferralLink(botToken, userId);
   const stats = await getReferralStats(env, userId);
@@ -2034,91 +2095,19 @@ async function showReferralProgram(botToken, env, chatId, userId, messageId = nu
     `<b>Твоя ссылка:</b> <code>${refLink}</code>\n` +
     `<b>Количество рефералов:</b> <b>${stats.invitedCount}</b>`;
 
-  return sendSingleMessage(botToken, env, chatId, {
-    text,
-    parse_mode: "HTML",
-    reply_markup: {
-      inline_keyboard: [
-        [{ text: "📤 Переслать другу", switch_inline_query: shareText }],
-        [{ text: "⬅️ Главное меню", callback_data: "menu" }]
-      ]
-    }
-  }, messageId);
-}
-
-async function showSubscribeRequired(botToken, env, chatId, channel, messageId = null, reason = "not_subscribed", replaceIncoming = false) {
-  const details =
-    reason === "bot_not_admin"
-      ? `Бот ещё не добавлен администратором в канал <a href="${channel.url}">${channel.chatId}</a>.`
-      : `Для доступа к боту подпишитесь на канал <a href="${channel.url}">${channel.chatId}</a> и нажмите <b>«Проверить подписку»</b>.`;
-
-  return sendSingleMessage(botToken, env, chatId, {
-    text: `<b>Подписка на канал</b>\n\n${details}`,
-    parse_mode: "HTML",
-    reply_markup: {
-      inline_keyboard: [
-        [{ text: "WLVPN | Новости", url: channel.url }],
-        [{ text: "Проверить подписку", callback_data: "check_sub" }]
-      ]
-    }
-  }, replaceIncoming ? messageId : null);
-}
-
-async function showRulesTab(botToken, env, chatId, messageId = null) {
-  return sendSingleMessage(botToken, env, chatId, {
-    text:
-      `<b>📜 Правила сервиса WLVPN</b>\n\n` +
-      `• <a href="${LEGAL_URLS.terms}">Пользовательское соглашение</a>\n` +
-      `• <a href="${LEGAL_URLS.privacy}">Политика конфиденциальности</a>`,
-    parse_mode: "HTML",
-    reply_markup: {
-      inline_keyboard: [
-        [{ text: "Пользовательское соглашение", url: LEGAL_URLS.terms }],
-        [{ text: "Политика конфиденциальности", url: LEGAL_URLS.privacy }],
-        [{ text: "⬅️ Главное меню", callback_data: "menu" }]
-      ]
-    }
-  }, messageId);
-}
-
-async function showServersTab(botToken, env, chatId, messageId = null) {
-  const text = await formatServersScreenText(env);
-  return sendSingleMessage(botToken, env, chatId, {
-    text,
-    parse_mode: "HTML",
-    reply_markup: {
-      inline_keyboard: [
-        [{ text: "🔄 Обновить пинг", callback_data: "servers" }],
-        [{ text: "⬅️ Главное меню", callback_data: "menu" }]
-      ]
-    }
-  }, messageId);
-}
-
-async function showLegalConsent(botToken, env, chatId, messageId = null, replaceIncoming = false) {
-  const caption =
-    `<b>⚡ Добро пожаловать в WLVPN!</b>\n\n` +
-    `• <a href="${LEGAL_URLS.terms}">Пользовательское соглашение</a>\n` +
-    `• <a href="${LEGAL_URLS.privacy}">Политика конфиденциальности</a>\n\n` +
-    `Нажимая кнопку <b>«Продолжить»</b>, вы подтверждаете согласие с условиями сервиса.`;
-
   return sendBannerScreen(
     botToken,
     env,
     chatId,
-    "menu",
-    caption,
+    "referral",
+    text,
     {
       inline_keyboard: [
-        [
-          { text: "📜 Соглашение", url: LEGAL_URLS.terms },
-          { text: "🔒 Конфиденциальность", url: LEGAL_URLS.privacy }
-        ],
-        [{ text: "✅ Продолжить", callback_data: "accept_terms" }]
+        [{ text: "📤 Переслать другу", switch_inline_query: shareText }],
+        [{ text: "⬅️ Главное меню", callback_data: "menu" }]
       ]
     },
-    messageId,
-    replaceIncoming
+    messageId
   );
 }
 
