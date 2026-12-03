@@ -9,6 +9,7 @@ const ADMIN_PASS = "18032014";
 const ADMIN_SESSION_TTL_SEC = 6 * 60 * 60;
 const SERVER_PING_SETTINGS_KEY = "config:server_ping_ranges_v1";
 const PROMOS_ENABLED_KEY = "config:promos_enabled_v1";
+const CUSTOM_PROMOS_INDEX_KEY = "config:custom_promos_index_v1";
 const TRIAL_IDLE_MILESTONE_MINUTES = [30, 180, 720];
 const TRIAL_IDLE_DAILY_SECONDS = 86400;
 
@@ -101,6 +102,174 @@ function parsePromoCodeDefinition(rawCode) {
   };
 }
 
+function customPromoRecordKey(code) {
+  return `custom_promo:${code}`;
+}
+
+function promoDisabledKey(code) {
+  return `promo_disabled:${code}`;
+}
+
+function adminPromoInputKey(userId) {
+  return `admin_promo_input:${userId}`;
+}
+
+async function listCustomPromoCodes(env) {
+  const kv = store(env);
+  if (!kv) return [];
+  const rawList = await kv.get(CUSTOM_PROMOS_INDEX_KEY, "json").catch(() => null);
+  const codes = Array.isArray(rawList) ? rawList : [];
+  const validCodes = [];
+  for (const raw of codes) {
+    const clean = String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+    if (!clean) continue;
+    const rec = await kv.get(customPromoRecordKey(clean), "json").catch(() => null);
+    if (rec && rec.code) validCodes.push(rec.code);
+  }
+  return Array.from(new Set(validCodes));
+}
+
+async function saveCustomPromoIndex(env, codes) {
+  const kv = store(env);
+  if (!kv) return;
+  const unique = Array.from(new Set((codes || []).map((c) => String(c || "").trim().toUpperCase()).filter(Boolean)));
+  await kv.put(CUSTOM_PROMOS_INDEX_KEY, JSON.stringify(unique)).catch(() => {});
+}
+
+async function createOrUpdateCustomPromo(env, rawCode, rawDiscountPercent, rawMaxActivations = PROMO_MAX_ACTIVATIONS) {
+  const kv = store(env);
+  if (!kv) return { ok: false, error: "KV-хранилище не подключено." };
+
+  const code = String(rawCode || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+  if (!code || code.length < 2 || code.length > 32) {
+    return { ok: false, error: "Некорректный код промокода (используйте латиницу, цифры, _ или -, от 2 до 32 символов)." };
+  }
+
+  const discountPercent = Number(rawDiscountPercent);
+  if (!Number.isFinite(discountPercent) || discountPercent < 1 || discountPercent > 100) {
+    return { ok: false, error: "Укажите скидку в процентах от 1 до 100." };
+  }
+
+  const maxActivations = Math.max(1, Math.min(50, Math.round(Number(rawMaxActivations) || PROMO_MAX_ACTIVATIONS)));
+  const monthMatch = code.match(/^(JANUARY|FEBRUARY|MARCH|APRIL|MAY|JUNE|JULY|AUGUST|SEPTEMBER|OCTOBER|NOVEMBER|DECEMBER)/);
+  const record = {
+    code,
+    discountPercent: Math.round(discountPercent),
+    monthNumber: monthMatch ? PROMO_MONTHS[monthMatch[1]] : null,
+    expiresAt: Math.floor(new Date("2026-12-31T23:59:59+03:00").getTime() / 1000),
+    maxActivations,
+    description: `скидка ${Math.round(discountPercent)}% на покупку подписки`,
+    createdAt: Date.now()
+  };
+
+  await kv.put(customPromoRecordKey(code), JSON.stringify(record));
+  await kv.delete(promoDisabledKey(code)).catch(() => {});
+
+  const indexCodes = await listCustomPromoCodes(env);
+  if (!indexCodes.includes(code)) {
+    indexCodes.push(code);
+    await saveCustomPromoIndex(env, indexCodes);
+  }
+
+  return { ok: true, promo: record };
+}
+
+async function deleteCustomPromo(env, rawCode) {
+  const kv = store(env);
+  if (!kv) return false;
+  const code = String(rawCode || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+  if (!code) return false;
+  await kv.delete(customPromoRecordKey(code)).catch(() => {});
+  await kv.delete(promoDisabledKey(code)).catch(() => {});
+  const indexCodes = await listCustomPromoCodes(env);
+  await saveCustomPromoIndex(env, indexCodes.filter((c) => c !== code));
+  return true;
+}
+
+async function isPromoIndividuallyDisabled(env, code) {
+  const kv = store(env);
+  if (!kv) return false;
+  const clean = String(code || "").trim().toUpperCase();
+  if (!clean) return false;
+  const val = await kv.get(promoDisabledKey(clean)).catch(() => null);
+  return val === "1" || val === "true";
+}
+
+async function setPromoIndividuallyDisabled(env, code, disabled) {
+  const kv = store(env);
+  if (!kv) return false;
+  const clean = String(code || "").trim().toUpperCase();
+  if (!clean) return false;
+  if (disabled) {
+    await kv.put(promoDisabledKey(clean), "1").catch(() => {});
+  } else {
+    await kv.delete(promoDisabledKey(clean)).catch(() => {});
+  }
+  return true;
+}
+
+async function resolvePromoForRedemption(env, rawCode) {
+  const code = String(rawCode || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+  if (!code) return null;
+
+  const kv = store(env);
+  if (kv) {
+    const customRec = await kv.get(customPromoRecordKey(code), "json").catch(() => null);
+    if (customRec && customRec.code) {
+      return {
+        ...customRec,
+        code,
+        maxActivations: Math.min(PROMO_MAX_ACTIVATIONS, Number(customRec.maxActivations || PROMO_MAX_ACTIVATIONS)),
+        isCustom: true
+      };
+    }
+  }
+
+  const builtIn = parsePromoCodeDefinition(code);
+  if (!builtIn) return null;
+  return { ...builtIn, isCustom: false };
+}
+
+async function collectAllPromosForMenu(env) {
+  const items = [];
+  const seen = new Set();
+
+  for (const code of Object.keys(PROMOS)) {
+    const p = PROMOS[code];
+    seen.add(code);
+    const usedCount = await getPromoActivationCount(env, code);
+    const disabled = await isPromoIndividuallyDisabled(env, code);
+    items.push({
+      code,
+      discountPercent: p.discountPercent || null,
+      maxActivations: p.maxActivations || PROMO_MAX_ACTIVATIONS,
+      usedCount,
+      disabled,
+      isCustom: false
+    });
+  }
+
+  const customCodes = await listCustomPromoCodes(env);
+  const kv = store(env);
+  for (const code of customCodes) {
+    if (seen.has(code)) continue;
+    seen.add(code);
+    const rec = kv ? await kv.get(customPromoRecordKey(code), "json").catch(() => null) : null;
+    const usedCount = await getPromoActivationCount(env, code);
+    const disabled = await isPromoIndividuallyDisabled(env, code);
+    items.push({
+      code,
+      discountPercent: rec?.discountPercent || null,
+      maxActivations: rec?.maxActivations || PROMO_MAX_ACTIVATIONS,
+      usedCount,
+      disabled,
+      isCustom: true
+    });
+  }
+
+  return items;
+}
+
 function getPromoActivationCountKey(promoCode) {
   return `promo_activations_count:${promoCode}`;
 }
@@ -165,14 +334,14 @@ function buildSeasonalOrGiftPromoBody(promoObj) {
   );
 }
 
-function buildDisappearingPromoText(code) {
+function buildDisappearingPromoText(code, promoObj = null) {
   const cleanCode = String(code || "").trim();
-  const promoObj = parsePromoCodeDefinition(cleanCode);
+  const resolvedPromo = promoObj || parsePromoCodeDefinition(cleanCode);
   const maskedCode =
     cleanCode.length <= 2
       ? "•".repeat(Math.max(2, cleanCode.length))
       : `${cleanCode.slice(0, 2)}${"•".repeat(Math.max(3, cleanCode.length - 3))}${cleanCode.slice(-1)}`;
-  const bodyText = buildSeasonalOrGiftPromoBody(promoObj);
+  const bodyText = buildSeasonalOrGiftPromoBody(resolvedPromo);
 
   return (
     `${bodyText}\n\n` +
@@ -781,64 +950,64 @@ async function applyServsCommand(env, rawText) {
 async function sendServsPanel(botToken, env, chatId, messageId = null, banner = "") {
   const settings = await getServerPingSettings(env);
   const lines = [
-    `<b>⚙️ Настройка пинга серверов (/servs)</b>`,
-    `• Общий диапазон: <b>${settings.global.minMs}–${settings.global.maxMs} мс</b>\n`
-  ];
-  if (banner) lines.push(`${banner}\n`);
-  lines.push("<b>Узлы и диапазоны:</b>");
-  for (const item of SERVER_STATUS_ITEMS) {
-    const range = resolveItemPingRange(item, settings);
-    const hasCustom = Boolean(settings.perTag && settings.perTag[item.tag]);
-    lines.push(`• <code>[${item.tag}]</code> <b>${item.name}</b>: <b>${range.minMs}–${range.maxMs} мс</b>${hasCustom ? " (свой)" : ""}`);
-  }
-  const replyMarkup = {
-    inline_keyboard: [
-      [
-        { text: "⚡ 10–35 мс", callback_data: "servs_set:10:35" },
-        { text: "⚖️ 20–90 мс", callback_data: "servs_set:20:90" },
-        { text: "🐢 60–140 мс", callback_data: "servs_set:60:140" }
-      ],
-      [
-        { text: "📡 Проверить экран серверов", callback_data: "servers" },
-        { text: "🔄 Сброс", callback_data: "servs_reset" }
-      ]
-    ]
-  };
-  if (messageId) {
-    const edited = await tgApi(botToken, "editMessageText", {
-      chat_id: chatId,
-      message_id: messageId,
-      parse_mode: "HTML",
-      text: lines.join("\n"),
-      reply_markup: replyMarkup
-    });
-    if (edited?.ok) return edited;
-  }
-  return tgApi(botToken, "sendMessage", { chat_id: chatId, parse_mode: "HTML", text: lines.join("\n"), reply_markup: replyMarkup });
-}
-
-async function sendPromosControlMenu(botToken, env, chatId, messageId = null, banner = "") {
+async function sendPromosControlMenu(botToken, env, chatId, messageId = null, banner = "", awaitingCreate = false) {
   const enabled = await isPromosEnabled(env);
+  const promosList = await collectAllPromosForMenu(env);
+
   const lines = [
     "<b>🎟 Меню промокодов</b>",
-    `• Статус активации: <b>${enabled ? "🟢 ВКЛЮЧЕНЫ (подбор доступен всем)" : "🔴 ВЫКЛЮЧЕНЫ"}</b>`,
-    "• Лимит на промокод: <b>50 активаций</b>",
-    "• Примеры кодов: <code>DECEMBER50</code>, <code>NOVEMBER20</code>, <code>FREEDECEMBER</code>"
+    `• Общий статус: <b>${enabled ? "🟢 ВКЛЮЧЕНЫ (подбор доступен всем)" : "🔴 ВЫКЛЮЧЕНЫ"}</b>`,
+    `• Лимит на промокод: до <b>${PROMO_MAX_ACTIVATIONS} активаций</b>`
   ];
   if (banner) lines.push(`\n${banner}`);
+  if (awaitingCreate) {
+    lines.push(
+      "\n<b>➕ Создание промокода</b>\n" +
+      "Отправьте одним сообщением: <code>КОД СКИДКА% [ЛИМИТ]</code>\n" +
+      "Например: <code>SUMMER25 25 50</code> или <code>VIP15 15</code>"
+    );
+  }
 
-  const replyMarkup = {
-    inline_keyboard: [
-      [
-        { text: "✅ Включить промокоды", callback_data: "adm_promos_on" },
-        { text: "⛔ Выключить промокоды", callback_data: "adm_promos_off" }
-      ],
-      [
-        { text: "📣 Рассылка промокода", callback_data: "adm_help_rassilka" },
-        { text: "⬅️ Админ-панель", callback_data: "adm_panel" }
-      ]
+  lines.push("\n<b>📋 Список промокодов:</b>");
+  if (promosList.length === 0) {
+    lines.push("• Промокодов пока нет.");
+  } else {
+    promosList.forEach((p, idx) => {
+      const statusBadge = p.disabled ? "🔴 откл." : "🟢 вкл.";
+      const discLabel = p.discountPercent ? `-${p.discountPercent}%` : "бонус";
+      lines.push(
+        `${idx + 1}. <code>${p.code}</code> (${discLabel}) · <b>${statusBadge}</b> · <b>${p.usedCount}/${p.maxActivations}</b>`
+      );
+    });
+  }
+
+  const keyboardRows = [
+    [
+      { text: "✅ Включить все", callback_data: "adm_promos_on" },
+      { text: "⛔ Выключить все", callback_data: "adm_promos_off" }
+    ],
+    [
+      { text: "➕ Создать промокод", callback_data: "adm_promo_create" },
+      { text: "📣 Рассылка промокода", callback_data: "adm_help_rassilka" }
     ]
-  };
+  ];
+
+  for (const p of promosList) {
+    keyboardRows.push([
+      {
+        text: p.disabled ? `🟢 Вкл ${p.code}` : `🔴 Откл ${p.code}`,
+        callback_data: `adm_promo_toggle:${p.code}`
+      },
+      {
+        text: `🗑 Удалить ${p.code}`,
+        callback_data: `adm_promo_del:${p.code}`
+      }
+    ]);
+  }
+
+  keyboardRows.push([{ text: "⬅️ Админ-панель", callback_data: "adm_panel" }]);
+
+  const replyMarkup = { inline_keyboard: keyboardRows };
 
   if (messageId) {
     const edited = await tgApi(botToken, "editMessageText", {
@@ -1720,8 +1889,9 @@ async function getActiveDiscountPromo(env, userId) {
   if (!kv) return null;
   const raw = await kv.get(activeDiscountPromoKey(userId), "json").catch(() => null);
   if (!raw || !raw.code) return null;
-  const promo = parsePromoCodeDefinition(raw.code);
+  const promo = await resolvePromoForRedemption(env, raw.code);
   if (!promo || !promo.discountPercent) return null;
+  if (await isPromoIndividuallyDisabled(env, promo.code)) return null;
   const nowSec = Math.floor(Date.now() / 1000);
   if (promo.expiresAt && nowSec > promo.expiresAt) return null;
   return promo;
@@ -2125,12 +2295,20 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
   }
 
   const code = String(rawCode || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
-  const promo = parsePromoCodeDefinition(code);
+  const promo = await resolvePromoForRedemption(env, code);
 
   if (!promo) {
     return sendSingleMessage(botToken, env, chatId, {
       parse_mode: "HTML",
       text: `❌ Промокод <code>${code || "—"}</code> не найден или недействителен.`,
+      reply_markup: { inline_keyboard: [[{ text: "⬅️ Главное меню", callback_data: "menu" }]] }
+    }, messageId);
+  }
+
+  if (await isPromoIndividuallyDisabled(env, promo.code)) {
+    return sendSingleMessage(botToken, env, chatId, {
+      parse_mode: "HTML",
+      text: `⛔ Промокод <code>${promo.code}</code> сейчас отключён.`,
       reply_markup: { inline_keyboard: [[{ text: "⬅️ Главное меню", callback_data: "menu" }]] }
     }, messageId);
   }
@@ -2228,7 +2406,7 @@ async function listAllTelegramUserIds(env) {
 }
 
 async function runPromoCodeBroadcast(botToken, env, adminChatId, rawPromoCode, campaignId = "") {
-  const promo = parsePromoCodeDefinition(rawPromoCode);
+  const promo = await resolvePromoForRedemption(env, rawPromoCode);
   if (!promo) {
     await tgApi(botToken, "sendMessage", {
       chat_id: adminChatId,
@@ -2251,7 +2429,7 @@ async function runPromoCodeBroadcast(botToken, env, adminChatId, rawPromoCode, c
     const res = await tgApi(botToken, "sendMessage", {
       chat_id: uid,
       parse_mode: "HTML",
-      text: buildDisappearingPromoText(promo.code),
+      text: buildDisappearingPromoText(promo.code, promo),
       reply_markup: {
         inline_keyboard: [[{ text: "🎁 Активировать промокод", callback_data: `redeem:${promo.code}` }]]
       }
@@ -2769,6 +2947,21 @@ export async function handleTelegramUpdate(env, update, origin) {
 
       const kv = store(env);
       if (text && !text.startsWith("/") && kv) {
+        const adminCreateMode = await kv.get(adminPromoInputKey(userId));
+        if (adminCreateMode && (await isAdminAuthorized(env, msg.from, false))) {
+          await kv.delete(adminPromoInputKey(userId)).catch(() => {});
+          const parts = text.trim().split(/\s+/);
+          const codeArg = parts[0] || "";
+          const discountArg = parts[1] || "";
+          const limitArg = parts[2] || PROMO_MAX_ACTIVATIONS;
+          const created = await createOrUpdateCustomPromo(env, codeArg, discountArg, limitArg);
+          const banner = created.ok
+            ? `✅ Промокод <code>${created.promo.code}</code> создан (-${created.promo.discountPercent}%, лимит ${created.promo.maxActivations}).`
+            : `⚠️ ${created.error}`;
+          await sendPromosControlMenu(botToken, env, chatId, null, banner, false);
+          return;
+        }
+
         const awaitMode = await kv.get(promoStateKey(userId));
         if (awaitMode) {
           await redeemPromoCode(botToken, env, chatId, userId, text, origin, incomingMsgId, awaitMode);
@@ -2825,6 +3018,34 @@ export async function handleTelegramUpdate(env, update, origin) {
         if (data === "adm_promos_off") {
           await setPromosEnabled(env, false);
           await sendPromosControlMenu(botToken, env, chatId, messageId, "⛔ Промокоды выключены.");
+          return;
+        }
+        if (data === "adm_promo_create") {
+          const kv = store(env);
+          if (kv) await kv.put(adminPromoInputKey(userId), "create", { expirationTtl: 600 });
+          await sendPromosControlMenu(botToken, env, chatId, messageId, "", true);
+          return;
+        }
+        if (data.startsWith("adm_promo_toggle:")) {
+          const targetCode = data.slice("adm_promo_toggle:".length).trim().toUpperCase();
+          const currentlyDisabled = await isPromoIndividuallyDisabled(env, targetCode);
+          await setPromoIndividuallyDisabled(env, targetCode, !currentlyDisabled);
+          await sendPromosControlMenu(
+            botToken,
+            env,
+            chatId,
+            messageId,
+            !currentlyDisabled
+              ? `🔴 Промокод <code>${targetCode}</code> отключён.`
+              : `🟢 Промокод <code>${targetCode}</code> включён.`
+          );
+          return;
+        }
+        if (data.startsWith("adm_promo_del:")) {
+          const targetCode = data.slice("adm_promo_del:".length).trim().toUpperCase();
+          await deleteCustomPromo(env, targetCode);
+          await setPromoIndividuallyDisabled(env, targetCode, true);
+          await sendPromosControlMenu(botToken, env, chatId, messageId, `🗑 Промокод <code>${targetCode}</code> удалён/отключён.`);
           return;
         }
         if (data === "adm_logout") {
