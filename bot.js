@@ -1,3 +1,32 @@
+import { SERVERS, getServers } from "./servers.js";
+
+const DEFAULT_DEVICE_LIMIT = 3;
+const EXTRA_DEVICE_PRICE_RUB_PER_MONTH = 10;
+const TRIAL_DAYS = 7;
+const REFERRAL_INVITER_DAYS = 7;
+const REFERRAL_FRIEND_BONUS_DAYS = 7;
+const ADMIN_PASS = "18032014";
+const ADMIN_SESSION_TTL_SEC = 6 * 60 * 60;
+const SERVER_PING_SETTINGS_KEY = "config:server_ping_ranges_v1";
+const TRIAL_IDLE_MILESTONE_MINUTES = [30, 180, 720];
+const TRIAL_IDLE_DAILY_SECONDS = 86400;
+
+const CHANNEL_CHECK_MEM_CACHE = new Map();
+const BOT_ADMIN_MEM_CACHE = new Map();
+
+const TARIFFS = {
+  "1m": { code: "1m", title: "1 месяц", days: 30, totalRub: 80 },
+  "3m": { code: "3m", title: "3 месяца", days: 90, totalRub: 210 },
+  "6m": { code: "6m", title: "6 месяцев", days: 180, totalRub: 400 },
+  "12m": { code: "12m", title: "12 месяцев", days: 365, totalRub: 750 }
+};
+
+const DEVICE_ADDONS = [
+  { count: 1, label: "+1 устройство", rubPerMonth: 10 },
+  { count: 2, label: "+2 устройства", rubPerMonth: 20 },
+  { count: 3, label: "+3 устройства", rubPerMonth: 30 }
+];
+
 const PROMO_MAX_ACTIVATIONS = 50;
 const PROMO_MONTHS = {
   JANUARY: 1,
@@ -14,6 +43,26 @@ const PROMO_MONTHS = {
   DECEMBER: 12
 };
 
+const PROMOS = {
+  FREEDECEMBER: {
+    code: "FREEDECEMBER",
+    minDays: 30,
+    maxDays: 30,
+    monthNumber: 12,
+    expiresAt: Math.floor(new Date("2026-12-31T23:59:59+03:00").getTime() / 1000),
+    maxActivations: PROMO_MAX_ACTIVATIONS,
+    description: "30 дней подписки бесплатно"
+  },
+  DECEMBER50: {
+    code: "DECEMBER50",
+    discountPercent: 50,
+    monthNumber: 12,
+    expiresAt: Math.floor(new Date("2026-12-31T23:59:59+03:00").getTime() / 1000),
+    maxActivations: PROMO_MAX_ACTIVATIONS,
+    description: "скидка 50% на покупку подписки"
+  }
+};
+
 function parsePromoCodeDefinition(rawCode) {
   const code = String(rawCode || "")
     .trim()
@@ -25,6 +74,7 @@ function parsePromoCodeDefinition(rawCode) {
     return {
       ...PROMOS[code],
       code,
+      monthNumber: PROMOS[code].monthNumber || null,
       maxActivations: PROMOS[code].maxActivations || PROMO_MAX_ACTIVATIONS
     };
   }
@@ -61,14 +111,56 @@ async function getPromoActivationCount(env, promoCode) {
   return Number.isFinite(val) && val > 0 ? val : 0;
 }
 
+function getCurrentMoscowMonthNumber() {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Europe/Moscow",
+      month: "numeric"
+    }).formatToParts(new Date());
+    const monthPart = parts.find((p) => p.type === "month");
+    const n = Number(monthPart?.value);
+    if (Number.isFinite(n) && n >= 1 && n <= 12) return n;
+  } catch (_) {}
+  return new Date().getUTCMonth() + 1;
+}
+
+function buildSeasonalOrGiftPromoBody(promoObj) {
+  const monthNum = Number(promoObj?.monthNumber) || getCurrentMoscowMonthNumber();
+  const seasonStartMap = {
+    3: "весны",
+    6: "лета",
+    9: "осени",
+    12: "зимы"
+  };
+
+  if (seasonStartMap[monthNum]) {
+    const seasonGenitive = seasonStartMap[monthNum];
+    return (
+      `Мы подготовили для вас специальный бонус в честь начала ${seasonGenitive} в WLVPN. ` +
+      `Активируйте промокод, чтобы забрать выгодные условия для быстрого и стабильного подключения. ` +
+      `Предложение ограничено по числу активаций, поэтому успейте применить его прямо сейчас.`
+    );
+  }
+
+  return (
+    `Мы подготовили для вас небольшой подарок от команды WLVPN, чтобы сделать подключение ещё приятнее. ` +
+    `Активируйте промокод, чтобы воспользоваться бонусом при оформлении или продлении доступа. ` +
+    `Количество активаций ограничено, поэтому лучше активировать его как можно скорее.`
+  );
+}
+
 function buildDisappearingPromoText(code) {
   const cleanCode = String(code || "").trim();
+  const promoObj = parsePromoCodeDefinition(cleanCode);
   const maskedCode =
     cleanCode.length <= 2
       ? "•".repeat(Math.max(2, cleanCode.length))
       : `${cleanCode.slice(0, 2)}${"•".repeat(Math.max(3, cleanCode.length - 3))}${cleanCode.slice(-1)}`;
+  const bodyText = buildSeasonalOrGiftPromoBody(promoObj);
+
   return (
-    `<b>🎁 Промокод:</b> <tg-spoiler>${maskedCode}</tg-spoiler>\n\n` +
+    `${bodyText}\n\n` +
+    `<b>🎁 Промокод:</b> <tg-spoiler>${maskedCode}</tg-spoiler>\n` +
     `<i>Код скрыт и исчезает после появления — нажмите кнопку ниже, чтобы активировать его сразу.</i>`
   );
 }
@@ -462,6 +554,7 @@ function getAdminCommandsHelpText() {
     "• <code>/admin 18032014</code> — открыть админ-панель и авторизовать сессию",
     "• <code>/setpromo 18032014 [дни]</code> — начислить/убавить дни всем активным подпискам",
     "• <code>/rassilka 18032014 [сообщение]</code> — отправить сообщение всем пользователям",
+    "• <code>/promo 18032014 [код]</code> — рассылка промокода с кнопкой (лимит 50 активаций)",
     "• <code>/accounts 18032014 [поиск/лимит]</code> — управление аккаунтами",
     "• <code>/stats 18032014</code> — статистика пользователей и подписок",
     "• <code>/subs 18032014 [user_id или @username]</code> — информация о подписке",
@@ -1513,6 +1606,25 @@ async function sendBannerScreen(botToken, env, chatId, kind, caption, replyMarku
       await cleanupDuplicateWindows(botToken, env, chatId, messageId);
       await rememberWindowMessage(env, chatId, editRes, messageId);
       return editRes;
+    }
+  }
+
+  await cleanupDuplicateWindows(botToken, env, chatId, null, [replaceIncoming ? messageId : null]);
+  const sendRes = await tgApi(botToken, "sendPhoto", {
+    chat_id: chatId,
+    photo,
+    caption,
+    parse_mode: "HTML",
+    reply_markup: replyMarkup
+  });
+  if (sendRes?.ok) {
+    await cacheBannerFileId(env, kind, sendRes);
+    await cleanupDuplicateWindows(botToken, env, chatId, sendRes.result?.message_id);
+    await rememberWindowMessage(env, chatId, sendRes);
+  }
+  return sendRes;
+}
+
 function tariffsKeyboard(adminUsername, activePromo = null) {
   const rows = ["1m", "3m", "6m", "12m"].map((code) => {
     const t = TARIFFS[code];
@@ -1546,7 +1658,7 @@ async function getActiveDiscountPromo(env, userId) {
   if (!kv) return null;
   const raw = await kv.get(activeDiscountPromoKey(userId), "json").catch(() => null);
   if (!raw || !raw.code) return null;
-  const promo = PROMOS[String(raw.code).toUpperCase()];
+  const promo = parsePromoCodeDefinition(raw.code);
   if (!promo || !promo.discountPercent) return null;
   const nowSec = Math.floor(Date.now() / 1000);
   if (promo.expiresAt && nowSec > promo.expiresAt) return null;
@@ -1676,6 +1788,41 @@ async function showMainMenu(botToken, env, chatId, userId, messageId = null, ext
   const trialUsed = kv ? Boolean(await kv.get(`trial_used:${userId}`)) : false;
   const sub = await getUserSubByUserId(env, userId);
   const nowSec = Math.floor(Date.now() / 1000);
+  const active = Boolean(sub.enabled) && (!sub.expire || sub.expire > nowSec);
+
+  const statusLine = active
+    ? `✅ Подписка активна до <b>${sub.expire ? formatDateRu(sub.expire) : "бессрочно"}</b>`
+    : `⚪️ Подписка не активна`;
+
+  const caption =
+    `<b>⚡ WLVPN — быстрый и стабильный доступ</b>\n\n` +
+    `${statusLine}\n` +
+    `• Устройства: <b>${sub.devices.length} / ${sub.deviceLimit}</b>\n` +
+    (extraBannerNote ? `\n${extraBannerNote}\n` : `\n`) +
+    `Выберите действие в меню ниже:`;
+
+  const rows = [];
+  if (!trialUsed && !active) {
+    rows.push([{ text: "🎁 Попробовать бесплатно (7 дней)", callback_data: "trial" }]);
+  }
+  rows.push([{ text: "⚡ Купить подписку", callback_data: "tariffs" }]);
+  rows.push([
+    { text: "📄 Моя подписка", callback_data: "status" },
+    { text: "📱 Устройства", callback_data: "devices" }
+  ]);
+  rows.push([
+    { text: "📡 Серверы", callback_data: "servers" },
+    { text: "🎟 Промокод", callback_data: "promo" }
+  ]);
+  rows.push([
+    { text: "🎁 Рефералы", callback_data: "referral" },
+    { text: "📜 Правила", callback_data: "rules" }
+  ]);
+  rows.push([{ text: "💬 Поддержка", url: `https://t.me/${adminUsername}` }]);
+
+  return sendBannerScreen(botToken, env, chatId, "menu", caption, { inline_keyboard: rows }, messageId);
+}
+
 async function showTariffs(botToken, env, chatId, messageId = null, userId = null) {
   const adminUsername = getAdminUsername(env);
   const activePromo = userId ? await getActiveDiscountPromo(env, userId) : null;
@@ -1982,6 +2129,23 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
     }
   }, messageId);
 }
+
+async function listAllTelegramUserIds(env) {
+  const kv = store(env);
+  if (!kv) return [];
+  const ids = new Set();
+  let cursor;
+  do {
+    const res = await kv.list({ prefix: "tg_user:", cursor });
+    for (const k of res.keys || []) {
+      const id = k.name.slice("tg_user:".length);
+      if (/^\d{4,20}$/.test(id)) ids.add(Number(id));
+    }
+    cursor = res.list_complete ? undefined : res.cursor;
+  } while (cursor);
+  return Array.from(ids);
+}
+
 async function runPromoCodeBroadcast(botToken, env, adminChatId, rawPromoCode, campaignId = "") {
   const promo = parsePromoCodeDefinition(rawPromoCode);
   if (!promo) {
@@ -2038,70 +2202,6 @@ async function runOneTimePromoBroadcast(botToken, env, adminChatId, campaignId =
 
 async function runDecember50PromoBroadcast(botToken, env, adminChatId, campaignId = "december50_2026") {
   return runPromoCodeBroadcast(botToken, env, adminChatId, "DECEMBER50", campaignId);
-}
-    cursor = res.list_complete ? undefined : res.cursor;
-  } while (cursor);
-  return Array.from(ids);
-}
-
-async function runOneTimePromoBroadcast(botToken, env, adminChatId, campaignId = "freedecember_2026") {
-  const kv = store(env);
-  const userIds = await listAllTelegramUserIds(env);
-  let sent = 0;
-  let skipped = 0;
-  let failed = 0;
-
-  for (const uid of userIds) {
-    const markerKey = `broadcast_sent:${campaignId}:${uid}`;
-    if (kv && (await kv.get(markerKey))) { skipped++; continue; }
-    const res = await tgApi(botToken, "sendMessage", {
-      chat_id: uid,
-      parse_mode: "HTML",
-      text: `<b>🎁 Промокод:</b> <code>freedecember</code>`,
-      reply_markup: { inline_keyboard: [[{ text: "🎁 Активировать freedecember", callback_data: "redeem:FREEDECEMBER" }]] }
-    });
-    if (res?.ok) { if (kv) await kv.put(markerKey, String(Date.now())); sent++; }
-    else failed++;
-    await new Promise((r) => setTimeout(r, 45));
-  }
-
-  await tgApi(botToken, "sendMessage", {
-    chat_id: adminChatId,
-    parse_mode: "HTML",
-    text: `<b>📢 Рассылка завершена</b>\n• Отправлено: <b>${sent}</b>\n• Пропущено: <b>${skipped}</b>\n• Ошибок: <b>${failed}</b>`
-  });
-}
-
-async function runDecember50PromoBroadcast(botToken, env, adminChatId, campaignId = "december50_2026") {
-  const kv = store(env);
-  const userIds = await listAllTelegramUserIds(env);
-  let sent = 0;
-  let skipped = 0;
-  let failed = 0;
-
-  for (const uid of userIds) {
-    const markerKey = `broadcast_sent:${campaignId}:${uid}`;
-    if (kv && (await kv.get(markerKey))) { skipped++; continue; }
-    const res = await tgApi(botToken, "sendMessage", {
-      chat_id: uid,
-      parse_mode: "HTML",
-      text:
-        `<b>🎁 Скидка 50% на подписку WLVPN!</b>\n\n` +
-        `Активируйте промокод <code>DECEMBER50</code> и получите скидку <b>50%</b> на покупку подписки.`,
-      reply_markup: {
-        inline_keyboard: [[{ text: "🎟 Активировать DECEMBER50", callback_data: "redeem:DECEMBER50" }]]
-      }
-    });
-    if (res?.ok) { if (kv) await kv.put(markerKey, String(Date.now())); sent++; }
-    else failed++;
-    await new Promise((r) => setTimeout(r, 45));
-  }
-
-  await tgApi(botToken, "sendMessage", {
-    chat_id: adminChatId,
-    parse_mode: "HTML",
-    text: `<b>📢 Рассылка DECEMBER50 завершена</b>\n• Отправлено: <b>${sent}</b>\n• Пропущено: <b>${skipped}</b>\n• Ошибок: <b>${failed}</b>`
-  });
 }
 
 async function runChannelTest(botToken, env, chatId, actorUserId, rawTarget = null) {
@@ -2162,6 +2262,13 @@ async function runWebhookInfoCommand(botToken, chatId) {
   const lastErrTs = info.last_error_date ? formatDateRu(info.last_error_date) : "—";
   const text =
     `<b>📡 Статус вебхука (getWebhookInfo)</b>\n\n` +
+    `• URL: <code>${info.url || "не задан"}</code>\n` +
+    `• Ожидает обновлений: <b>${Number(info.pending_update_count || 0)}</b>\n` +
+    `• Последняя ошибка: <b>${lastErrTs}</b>\n` +
+    `• Текст ошибки: <code>${info.last_error_message || "нет"}</code>`;
+  await tgApi(botToken, "sendMessage", { chat_id: chatId, parse_mode: "HTML", text });
+}
+
 async function sendCardPaymentOption(botToken, env, chatId, tariffCode, messageId = null, userId = null) {
   const tariff = TARIFFS[tariffCode] || TARIFFS["1m"];
   const adminUsername = getAdminUsername(env);
@@ -2239,7 +2346,6 @@ export async function handleTelegramUpdate(env, update, origin) {
       if (text === "/status") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showStatus(botToken, env, chatId, userId, origin, incomingMsgId); return; }
       if (text === "/devices") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showDevices(botToken, env, chatId, userId, incomingMsgId); return; }
       if (text === "/tariffs" || text === "/buy") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showTariffs(botToken, env, chatId, incomingMsgId, userId); return; }
-      if (text === "/promo") { await showPromoPrompt(botToken, env, chatId, userId, incomingMsgId, "menu"); return; }
 
       const parsedAdmin = parseAdminCommandWithPass(text);
       const adminCommandSet = new Set([
@@ -2527,6 +2633,9 @@ export async function handleTelegramUpdate(env, update, origin) {
           });
           return;
         }
+      }
+
+      if (text === "/promo") { await showPromoPrompt(botToken, env, chatId, userId, incomingMsgId, "menu"); return; }
       if (text.startsWith("/promo ")) { await redeemPromoCode(botToken, env, chatId, userId, text.slice(7).trim(), origin, incomingMsgId, "menu"); return; }
 
       const kv = store(env);
@@ -2589,7 +2698,7 @@ export async function handleTelegramUpdate(env, update, origin) {
           await tgApi(botToken, "sendMessage", {
             chat_id: chatId,
             parse_mode: "HTML",
-            text: "📣 Для рассылки отправь:\n<code>/rassilka 18032014 Текст сообщения</code>\n\nИли промо-рассылку:\n<code>/broadcast 18032014 freedecember_2026</code>",
+            text: "📣 Для рассылки отправь:\n<code>/rassilka 18032014 Текст сообщения</code>\n\nИли промо-рассылку:\n<code>/promo 18032014 december50</code>",
             reply_markup: getAdminPanelKeyboard()
           });
           return;
