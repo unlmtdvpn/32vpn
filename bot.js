@@ -196,7 +196,10 @@ function enqueueChatTask(chatId, taskFn) {
   const prev = chatQueues.get(key) || Promise.resolve();
   const next = prev
     .catch(() => {})
-    .then(taskFn)
+    .then(() => taskFn())
+    .catch((err) => {
+      console.error("chat task error", chatId, err);
+    })
     .finally(() => {
       if (chatQueues.get(key) === next) chatQueues.delete(key);
     });
@@ -210,6 +213,19 @@ function store(env) {
 
 function getBotToken(env) {
   return env?.BOT_TOKEN || "";
+}
+
+function getWebhookSecretToken(env) {
+  if (env?.WEBHOOK_SECRET) return String(env.WEBHOOK_SECRET).trim();
+  const token = getBotToken(env);
+  if (!token) return "";
+  // Детерминированный токен без лишних секретов в env (1..256 символов [A-Za-z0-9_-])
+  let hash = 2166136261;
+  for (let i = 0; i < token.length; i++) {
+    hash ^= token.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `wlvpn_wh_${(hash >>> 0).toString(16)}`;
 }
 
 function getAdminUsername(env) {
@@ -692,6 +708,69 @@ export async function issueSubscriptionByTarget(env, targetStr, days, origin, pl
   return { ...result, target: resolved };
 }
 
+async function handleSubscriptionRoute(request, env, token) {
+  const corsHeaders = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "GET, HEAD, OPTIONS",
+    "access-control-allow-headers": "Content-Type, Authorization, X-Device-Id, X-HWID"
+  };
+
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+
+  const cleanToken = String(token || "").trim();
+  if (!/^[a-zA-Z0-9_-]{8,64}$/.test(cleanToken)) {
+    return new Response("Invalid subscription token", { status: 400, headers: corsHeaders });
+  }
+
+  const kv = store(env);
+  if (!kv) {
+    return new Response("Subscription storage unavailable", { status: 503, headers: corsHeaders });
+  }
+
+  const sub = await kv.get(`sub:${cleanToken}`, "json");
+  if (!sub) {
+    return new Response("Subscription not found", { status: 404, headers: corsHeaders });
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expireSec = Number(sub.expire || 0);
+  const active = Boolean(sub.enabled) && expireSec > nowSec;
+
+  if (!active) {
+    return new Response("Subscription inactive or expired", {
+      status: 403,
+      headers: {
+        ...corsHeaders,
+        "content-type": "text/plain; charset=utf-8",
+        "subscription-userinfo": `upload=0; download=0; total=0; expire=${expireSec}`
+      }
+    });
+  }
+
+  // Если в KV сохранён готовый конфиг/список ссылок — отдаём его, иначе заглушку/список из env
+  const customBody = await kv.get(`sub_raw:${cleanToken}`);
+  const bodyText =
+    customBody ||
+    (typeof env?.SUB_TEMPLATE === "string" && env.SUB_TEMPLATE.trim()
+      ? env.SUB_TEMPLATE.trim()
+      : `# WLVPN Subscription (${sub.name || cleanToken})\n# Expires: ${formatDateRu(expireSec)}\n`);
+
+  const base64Body = btoa(unescape(encodeURIComponent(bodyText)));
+
+  return new Response(base64Body, {
+    status: 200,
+    headers: {
+      ...corsHeaders,
+      "content-type": "text/plain; charset=utf-8",
+      "profile-title": encodeURIComponent(sub.name || "WLVPN"),
+      "subscription-userinfo": `upload=0; download=${Number(sub.used || 0)}; total=${Number(sub.total || 0)}; expire=${expireSec}`,
+      "profile-update-interval": "12"
+    }
+  });
+}
+
 let cachedBotUsername = null;
 
 async function getBotUsername(botToken) {
@@ -978,6 +1057,26 @@ function matchesAccountQuery(acc, queryObj) {
   return cleanUser.includes(queryObj.value) || String(acc.id).includes(queryObj.value);
 }
 
+async function saveAdminSearchRef(env, chatId, searchLabel) {
+  const label = String(searchLabel || "").trim();
+  if (!label) return "";
+  const searchId = randomToken(8);
+  const kv = store(env);
+  if (kv) {
+    await kv.put(`admin_search:${chatId}:${searchId}`, label, { expirationTtl: 600 });
+  }
+  return searchId;
+}
+
+async function loadAdminSearchRef(env, chatId, searchId) {
+  const sid = String(searchId || "").trim();
+  if (!sid) return null;
+  const kv = store(env);
+  if (!kv) return null;
+  const label = await kv.get(`admin_search:${chatId}:${sid}`);
+  return label ? normalizeAccountSearchQuery(label) : null;
+}
+
 function parseSignedDaysToken(tokenStr) {
   const m = String(tokenStr || "").trim().match(/^([+-])(\d{1,4})d?$/i);
   if (!m) return null;
@@ -1042,7 +1141,7 @@ async function revokeSubscriptionDaysFromAccounts(env, targetId, days, origin) {
 async function sendAccountsPage(botToken, env, chatId, page = 1, messageId = null, filter = "all", search = null, grantBanner = "", pendingAction = null) {
   const safeFilter = filter === "active" ? "active" : "all";
   const normalizedSearch = typeof search === "string" ? normalizeAccountSearchQuery(search) : search || null;
-  const searchEncoded = normalizedSearch ? encodeURIComponent(normalizedSearch.label) : "";
+  const searchRef = normalizedSearch ? await saveAdminSearchRef(env, chatId, normalizedSearch.label) : "";
 
   const { accounts, stats } = await collectBotAccounts(env);
   const filtered = accounts.filter((acc) => {
@@ -1088,8 +1187,8 @@ async function sendAccountsPage(botToken, env, chatId, page = 1, messageId = nul
 
   const keyboardRows = [];
   const navRow = [];
-  if (safePage > 1) navRow.push({ text: "⬅️ Назад", callback_data: `accounts_page:${safeFilter}:${safePage - 1}:${searchEncoded}` });
-  if (safePage < totalPages) navRow.push({ text: "Далее ➡️", callback_data: `accounts_page:${safeFilter}:${safePage + 1}:${searchEncoded}` });
+  if (safePage > 1) navRow.push({ text: "⬅️ Назад", callback_data: `accounts_page:${safeFilter}:${safePage - 1}:${searchRef}` });
+  if (safePage < totalPages) navRow.push({ text: "Далее ➡️", callback_data: `accounts_page:${safeFilter}:${safePage + 1}:${searchRef}` });
   if (navRow.length > 0) keyboardRows.push(navRow);
 
   if (pendingAction && pendingAction.userId && pendingAction.days > 0) {
@@ -1098,31 +1197,31 @@ async function sendAccountsPage(botToken, env, chatId, page = 1, messageId = nul
       {
         text: isRevoke ? `✅ Списать -${pendingAction.days} дн.` : `✅ Подтвердить +${pendingAction.days} дн.`,
         callback_data: isRevoke
-          ? `acc_revoke_ok:${pendingAction.userId}:${pendingAction.days}:${safeFilter}:${safePage}:${searchEncoded}`
-          : `acc_grant_ok:${pendingAction.userId}:${pendingAction.days}:${safeFilter}:${safePage}:${searchEncoded}`
+          ? `acc_revoke_ok:${pendingAction.userId}:${pendingAction.days}:${safeFilter}:${safePage}:${searchRef}`
+          : `acc_grant_ok:${pendingAction.userId}:${pendingAction.days}:${safeFilter}:${safePage}:${searchRef}`
       },
-      { text: "❌ Отмена", callback_data: `acc_grant_cancel:${safeFilter}:${safePage}:${searchEncoded}` }
+      { text: "❌ Отмена", callback_data: `acc_grant_cancel:${safeFilter}:${safePage}:${searchRef}` }
     ]);
   } else {
     const quickTargetAcc = normalizedSearch && filtered.length === 1 ? filtered[0] : null;
     if (quickTargetAcc) {
       keyboardRows.push([
-        { text: "+7 дн.", callback_data: `acc_grant:${quickTargetAcc.id}:7:${safeFilter}:${safePage}:${searchEncoded}` },
-        { text: "+14 дн.", callback_data: `acc_grant:${quickTargetAcc.id}:14:${safeFilter}:${safePage}:${searchEncoded}` },
-        { text: "+30 дн.", callback_data: `acc_grant:${quickTargetAcc.id}:30:${safeFilter}:${safePage}:${searchEncoded}` }
+        { text: "+7 дн.", callback_data: `acc_grant:${quickTargetAcc.id}:7:${safeFilter}:${safePage}:${searchRef}` },
+        { text: "+14 дн.", callback_data: `acc_grant:${quickTargetAcc.id}:14:${safeFilter}:${safePage}:${searchRef}` },
+        { text: "+30 дн.", callback_data: `acc_grant:${quickTargetAcc.id}:30:${safeFilter}:${safePage}:${searchRef}` }
       ]);
       keyboardRows.push([
-        { text: "-7 дн.", callback_data: `acc_revoke:${quickTargetAcc.id}:7:${safeFilter}:${safePage}:${searchEncoded}` },
-        { text: "-14 дн.", callback_data: `acc_revoke:${quickTargetAcc.id}:14:${safeFilter}:${safePage}:${searchEncoded}` },
-        { text: "-30 дн.", callback_data: `acc_revoke:${quickTargetAcc.id}:30:${safeFilter}:${safePage}:${searchEncoded}` }
+        { text: "-7 дн.", callback_data: `acc_revoke:${quickTargetAcc.id}:7:${safeFilter}:${safePage}:${searchRef}` },
+        { text: "-14 дн.", callback_data: `acc_revoke:${quickTargetAcc.id}:14:${safeFilter}:${safePage}:${searchRef}` },
+        { text: "-30 дн.", callback_data: `acc_revoke:${quickTargetAcc.id}:30:${safeFilter}:${safePage}:${searchRef}` }
       ]);
     }
   }
 
   const actionRow = [
     safeFilter === "active"
-      ? { text: "👥 Все пользователи", callback_data: `accounts_page:all:1:${searchEncoded}` }
-      : { text: "🟢 Только активные", callback_data: `accounts_page:active:1:${searchEncoded}` }
+      ? { text: "👥 Все пользователи", callback_data: `accounts_page:all:1:${searchRef}` }
+      : { text: "🟢 Только активные", callback_data: `accounts_page:active:1:${searchRef}` }
   ];
   if (normalizedSearch) actionRow.push({ text: "❌ Сбросить поиск", callback_data: `accounts_page:${safeFilter}:1:` });
   keyboardRows.push(actionRow);
@@ -1290,8 +1389,21 @@ async function sendBannerScreen(botToken, env, chatId, kind, caption, replyMarku
     await cacheBannerFileId(env, kind, sendRes);
     await cleanupDuplicateWindows(botToken, env, chatId, sendRes.result?.message_id);
     await rememberWindowMessage(env, chatId, sendRes);
+    return sendRes;
   }
-  return sendRes;
+
+  // Fallback на текстовое сообщение, если баннер недоступен или вернул ошибку
+  const fallbackRes = await tgApi(botToken, "sendMessage", {
+    chat_id: chatId,
+    text: caption,
+    parse_mode: "HTML",
+    reply_markup: replyMarkup
+  });
+  if (fallbackRes?.ok) {
+    await cleanupDuplicateWindows(botToken, env, chatId, fallbackRes.result?.message_id);
+    await rememberWindowMessage(env, chatId, fallbackRes);
+  }
+  return fallbackRes;
 }
 
 function mainMenuKeyboard(trialUsed, adminUsername) {
@@ -1813,33 +1925,6 @@ export async function handleTelegramUpdate(env, update, origin) {
         return;
       }
 
-      const refId = parseStartReferralId(text);
-      if (text === "/start" || refId) {
-        if (refId) await recordPendingReferral(env, userId, refId);
-        const kv = store(env);
-        if (kv) await kv.delete(promoStateKey(userId));
-        await showLegalConsent(botToken, env, chatId, incomingMsgId, true);
-        return;
-      }
-
-      const subCheck = await checkChannelSubscribed(botToken, env, userId);
-      if (!subCheck.ok) {
-        const kv = store(env);
-        if (kv) await kv.delete(promoStateKey(userId));
-        await showSubscribeRequired(botToken, env, chatId, subCheck.channel, incomingMsgId, subCheck.reason, true);
-        return;
-      }
-
-      await processConfirmedReferralReward(botToken, env, userId, origin);
-
-      if (text === "/menu") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showMainMenu(botToken, env, chatId, userId, incomingMsgId); return; }
-      if (text === "/referral" || text === "/ref") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showReferralProgram(botToken, env, chatId, userId, incomingMsgId); return; }
-      if (text === "/status") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showStatus(botToken, env, chatId, userId, origin, incomingMsgId); return; }
-      if (text === "/devices") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showDevices(botToken, env, chatId, userId, incomingMsgId); return; }
-      if (text === "/tariffs" || text === "/buy") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showTariffs(botToken, env, chatId, incomingMsgId); return; }
-      if (text === "/promo") { await showPromoPrompt(botToken, env, chatId, userId, incomingMsgId); return; }
-      if (text.startsWith("/promo ")) { await redeemPromoCode(botToken, env, chatId, userId, text.slice(7).trim(), origin, incomingMsgId); return; }
-
       if (isBotAdmin(env, msg.from)) {
         if (text === "/debug" || text.startsWith("/debug ")) {
           const kv = store(env);
@@ -1916,6 +2001,33 @@ export async function handleTelegramUpdate(env, update, origin) {
         }
       }
 
+      const refId = parseStartReferralId(text);
+      if (text === "/start" || refId) {
+        if (refId) await recordPendingReferral(env, userId, refId);
+        const kv = store(env);
+        if (kv) await kv.delete(promoStateKey(userId));
+        await showLegalConsent(botToken, env, chatId, incomingMsgId, true);
+        return;
+      }
+
+      const subCheck = await checkChannelSubscribed(botToken, env, userId);
+      if (!subCheck.ok) {
+        const kv = store(env);
+        if (kv) await kv.delete(promoStateKey(userId));
+        await showSubscribeRequired(botToken, env, chatId, subCheck.channel, incomingMsgId, subCheck.reason, true);
+        return;
+      }
+
+      await processConfirmedReferralReward(botToken, env, userId, origin);
+
+      if (text === "/menu") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showMainMenu(botToken, env, chatId, userId, incomingMsgId); return; }
+      if (text === "/referral" || text === "/ref") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showReferralProgram(botToken, env, chatId, userId, incomingMsgId); return; }
+      if (text === "/status") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showStatus(botToken, env, chatId, userId, origin, incomingMsgId); return; }
+      if (text === "/devices") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showDevices(botToken, env, chatId, userId, incomingMsgId); return; }
+      if (text === "/tariffs" || text === "/buy") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showTariffs(botToken, env, chatId, incomingMsgId); return; }
+      if (text === "/promo") { await showPromoPrompt(botToken, env, chatId, userId, incomingMsgId); return; }
+      if (text.startsWith("/promo ")) { await redeemPromoCode(botToken, env, chatId, userId, text.slice(7).trim(), origin, incomingMsgId); return; }
+
       const kv = store(env);
       if (text && !text.startsWith("/") && kv && (await kv.get(promoStateKey(userId)))) {
         await redeemPromoCode(botToken, env, chatId, userId, text, origin, incomingMsgId);
@@ -1958,13 +2070,15 @@ export async function handleTelegramUpdate(env, update, origin) {
       if (adminUser && data.startsWith("accounts_page:")) {
         await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
         const parts = data.slice(14).split(":");
-        await sendAccountsPage(botToken, env, chatId, Number(parts[1] || 1), messageId, parts[0] === "active" ? "active" : "all", parts[2] ? decodeURIComponent(parts[2]) : null, "", null);
+        const searchObj = parts[2] ? await loadAdminSearchRef(env, chatId, parts[2]) : null;
+        await sendAccountsPage(botToken, env, chatId, Number(parts[1] || 1), messageId, parts[0] === "active" ? "active" : "all", searchObj, "", null);
         return;
       }
       if (adminUser && (data.startsWith("acc_grant:") || data.startsWith("acc_revoke:"))) {
         await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
         const isRev = data.startsWith("acc_revoke:");
         const parts = data.slice(isRev ? 11 : 10).split(":");
+        const searchObj = parts[4] ? await loadAdminSearchRef(env, chatId, parts[4]) : null;
         await sendAccountsPage(
           botToken,
           env,
@@ -1972,7 +2086,7 @@ export async function handleTelegramUpdate(env, update, origin) {
           Number(parts[3] || 1),
           messageId,
           parts[2] === "active" ? "active" : "all",
-          parts[4] ? decodeURIComponent(parts[4]) : null,
+          searchObj,
           "",
           { mode: isRev ? "revoke" : "grant", userId: parts[0], days: Number(parts[1] || 0) }
         );
@@ -1982,18 +2096,20 @@ export async function handleTelegramUpdate(env, update, origin) {
         await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
         const isRev = data.startsWith("acc_revoke_ok:");
         const parts = data.slice(isRev ? 14 : 13).split(":");
+        const searchObj = parts[4] ? await loadAdminSearchRef(env, chatId, parts[4]) : null;
         const banner = isRev
           ? `➖ Списано <b>-${parts[1]} дн.</b> у <code>${parts[0]}</code>`
           : `✅ Выдано <b>+${parts[1]} дн.</b> для <code>${parts[0]}</code>`;
         if (isRev) await revokeSubscriptionDaysFromAccounts(env, parts[0], Number(parts[1] || 0), origin);
         else await grantSubscriptionDaysFromAccounts(env, parts[0], Number(parts[1] || 0), origin);
-        await sendAccountsPage(botToken, env, chatId, Number(parts[3] || 1), messageId, parts[2] === "active" ? "active" : "all", parts[4] ? decodeURIComponent(parts[4]) : null, banner, null);
+        await sendAccountsPage(botToken, env, chatId, Number(parts[3] || 1), messageId, parts[2] === "active" ? "active" : "all", searchObj, banner, null);
         return;
       }
       if (adminUser && data.startsWith("acc_grant_cancel:")) {
         await tgApi(botToken, "answerCallbackQuery", { callback_query_id: cq.id });
         const parts = data.slice(17).split(":");
-        await sendAccountsPage(botToken, env, chatId, Number(parts[1] || 1), messageId, parts[0] === "active" ? "active" : "all", parts[2] ? decodeURIComponent(parts[2]) : null, "↩️ Отменено.", null);
+        const searchObj = parts[2] ? await loadAdminSearchRef(env, chatId, parts[2]) : null;
+        await sendAccountsPage(botToken, env, chatId, Number(parts[1] || 1), messageId, parts[0] === "active" ? "active" : "all", searchObj, "↩️ Отменено.", null);
         return;
       }
 
@@ -2096,10 +2212,36 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
-      return new Response("WLVPN bot is running", { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
+      const payload = {
+        ok: true,
+        service: "WLVPN bot",
+        kv: Boolean(store(env)),
+        botToken: Boolean(getBotToken(env)),
+        channel: getRequiredChannel(env),
+        webhookSecretConfigured: Boolean(getWebhookSecretToken(env))
+      };
+      return new Response(JSON.stringify(payload, null, 2), {
+        status: 200,
+        headers: { "content-type": "application/json; charset=utf-8" }
+      });
     }
 
-    if (request.method === "POST" && url.pathname === "/webhook") {
+    const subMatch = url.pathname.match(/^\/sub\/([a-zA-Z0-9_-]+)\/?$/);
+    if (subMatch) {
+      return handleSubscriptionRoute(request, env, subMatch[1]);
+    }
+
+    if (url.pathname === "/webhook") {
+      if (request.method !== "POST") {
+        return new Response("Method not allowed", { status: 405 });
+      }
+      const expectedSecret = getWebhookSecretToken(env);
+      if (expectedSecret) {
+        const actualSecret = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
+        if (actualSecret !== expectedSecret) {
+          return new Response("Unauthorized", { status: 401 });
+        }
+      }
       let update;
       try {
         update = await request.json();
@@ -2116,20 +2258,29 @@ export default {
     }
 
     if (request.method === "POST" && url.pathname === "/set-webhook") {
-      const token = env.BOT_TOKEN;
+      const token = getBotToken(env);
       if (!token) return new Response("BOT_TOKEN not set", { status: 500 });
       const hookUrl = `${url.origin}/webhook`;
-      const res = await fetch(`https://api.telegram.org/bot${token}/setWebhook?url=${encodeURIComponent(hookUrl)}`);
-      const json = await res.json().catch(() => ({}));
-      return new Response(JSON.stringify(json), { status: 200, headers: { "content-type": "application/json" } });
+      const secretToken = getWebhookSecretToken(env);
+      const res = await tgApi(token, "setWebhook", {
+        url: hookUrl,
+        ...(secretToken ? { secret_token: secretToken } : {})
+      });
+      return new Response(JSON.stringify(res, null, 2), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      });
     }
 
     if (request.method === "GET" && url.pathname === "/webhook-info") {
-      const token = env.BOT_TOKEN;
+      const token = getBotToken(env);
       if (!token) return new Response("BOT_TOKEN not set", { status: 500 });
       const res = await fetch(`https://api.telegram.org/bot${token}/getWebhookInfo`);
       const json = await res.json().catch(() => ({}));
-      return new Response(JSON.stringify(json, null, 2), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify(json, null, 2), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      });
     }
 
     return new Response("Not found", { status: 404 });
