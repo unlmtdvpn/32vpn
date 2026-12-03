@@ -247,6 +247,226 @@ const OUTBOUND_WL_RES_1 = {
   }
 };
 
+const SERVER_GERQIX = {
+  remarks: "⚡ Gerqix XHTTP",
+  meta: { serverDescription: "wlvpn" },
+  log: {
+    loglevel: "error"
+  },
+  inbounds: [
+    {
+      tag: "in-bkfujz",
+      port: 10808,
+      listen: "127.0.0.1",
+      protocol: "mixed",
+      settings: {
+        auth: "noauth",
+        udp: true
+      },
+      sniffing: {
+        enabled: true,
+        destOverride: [
+          "http",
+          "tls",
+          "quic"
+        ],
+        routeOnly: true
+      }
+    },
+    {
+      tag: "tun-in",
+      protocol: "tun",
+      settings: {
+        name: "wwan99",
+        mtu: 8500,
+        gateway: [
+          "198.18.0.1/16"
+        ],
+        dns: [
+          "1.1.1.1",
+          "8.8.8.8"
+        ]
+      },
+      sniffing: {
+        enabled: true,
+        destOverride: [
+          "http",
+          "tls",
+          "quic"
+        ],
+        routeOnly: true
+      }
+    }
+  ],
+  outbounds: [
+    {
+      tag: "proxy",
+      protocol: "vless",
+      settings: {
+        vnext: [
+          {
+            address: "formroom.gerqix.online",
+            port: 443,
+            users: [
+              {
+                id: "b2a8917d-0771-4b21-9a89-38bd57065c02",
+                encryption: "none",
+                level: 8
+              }
+            ]
+          }
+        ]
+      },
+      streamSettings: {
+        network: "xhttp",
+        security: "tls",
+        tlsSettings: {
+          serverName: "formroom.gerqix.online",
+          fingerprint: "firefox",
+          alpn: [
+            "h2",
+            "http/1.1"
+          ]
+        },
+        xhttpSettings: {
+          path: "/content/updates/",
+          host: "formroom.gerqix.online",
+          mode: "packet-up",
+          extra: {
+            seqKey: "part",
+            headers: {
+              Accept: "*/*",
+              Origin: "https://formroom.gerqix.online",
+              Referer: "https://formroom.gerqix.online/",
+              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",
+              "Cache-Control": "no-cache",
+              "Sec-Fetch-Dest": "empty",
+              "Sec-Fetch-Mode": "cors",
+              "Sec-Fetch-Site": "same-origin",
+              "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7"
+            },
+            xPaddingKey: "x_padding",
+            seqPlacement: "query",
+            sessionIDKey: "sid",
+            uplinkDataKey: "x_data",
+            xPaddingBytes: "128-256",
+            sessionIDTable: "Base62",
+            xPaddingHeader: "X-Padding",
+            sessionIDLength: "24-32",
+            uplinkChunkSize: "2048-2048",
+            uplinkHTTPMethod: "GET",
+            xPaddingObfsMode: true,
+            xPaddingPlacement: "cookie",
+            scMaxBufferedPosts: 100,
+            scMaxEachPostBytes: "1536-1536",
+            sessionIDPlacement: "query",
+            uplinkDataPlacement: "cookie",
+            scMinPostsIntervalMs: "60-75",
+            scStreamUpServerSecs: "75-210",
+            SessionIDKey: "sid",
+            SessionIDPlacement: "query"
+          }
+        }
+      }
+    },
+    {
+      tag: "direct",
+      protocol: "freedom",
+      settings: {
+        ipsBlocked: []
+      },
+      streamSettings: {
+        sockopt: {
+          domainStrategy: "ForceIP"
+        }
+      }
+    },
+    {
+      tag: "block",
+      protocol: "blackhole",
+      settings: {}
+    },
+    {
+      tag: "dns-out",
+      protocol: "dns"
+    },
+    {
+      tag: "incy-private-dns-block",
+      protocol: "blackhole"
+    }
+  ],
+  routing: {
+    domainStrategy: "AsIs",
+    rules: [
+      {
+        type: "field",
+        inboundTag: [
+          "in-bkfujz",
+          "tun-in"
+        ],
+        network: "tcp,udp",
+        port: "853",
+        outboundTag: "incy-private-dns-block"
+      },
+      {
+        inboundTag: [
+          "domestic_dns"
+        ],
+        outboundTag: "direct",
+        type: "field"
+      },
+      {
+        inboundTag: [
+          "wg_bootstrap_dns"
+        ],
+        outboundTag: "direct",
+        type: "field"
+      },
+      {
+        inboundTag: [
+          "dns"
+        ],
+        outboundTag: "proxy",
+        type: "field"
+      },
+      {
+        port: "53",
+        outboundTag: "dns-out",
+        type: "field"
+      }
+    ]
+  },
+  dns: {
+    queryStrategy: "UseIP",
+    tag: "dns",
+    servers: [
+      "1.1.1.1",
+      "8.8.8.8"
+    ]
+  },
+  policy: {
+    levels: {
+      "8": {
+        connIdle: 300,
+        downlinkOnly: 4,
+        handshake: 3,
+        uplinkOnly: 2,
+        bufferSize: 3,
+        statsUserDownlink: false,
+        statsUserUplink: false,
+        statsUserOnline: false
+      }
+    },
+    system: {
+      "statsInboundDownlink": true,
+      "statsInboundUplink": true,
+      "statsOutboundDownlink": true,
+      "statsOutboundUplink": true
+    }
+  },
+  stats: {}
+};
+
 const AUTO_CONFIG = {
   remarks: "🔁 Авто - самый быстрый",
   meta: { serverDescription: "wlvpn" },
@@ -422,7 +642,7 @@ const SERVER_WL = {
       destination: "https://www.gstatic.com/generate_204",
       interval: "5m", sampling: 1, timeout: "5s"
     },
-    subjectSelector: ["whitelist-"]
+    subjectSelector: ["whitelist-", "gerqix-wl"]
   },
   inbounds: makeWlInbounds(),
   dns: {
@@ -430,7 +650,8 @@ const SERVER_WL = {
       "ads.x5.ru": "91.206.100.25",
       "ligastavok.ru": "178.248.232.191",
       "sub-edge-05-1g.whitenw.net": "185.86.145.223",
-      "sub-edge-08-1g.xrent.cloud": "87.242.94.254"
+      "sub-edge-08-1g.xrent.cloud": "87.242.94.254",
+      "formroom.gerqix.online": "formroom.gerqix.online"
     },
     servers: ["1.1.1.1", "1.0.0.1"],
     queryStrategy: "UseIP"
@@ -440,7 +661,7 @@ const SERVER_WL = {
     domainStrategy: "IPIfNonMatch",
     balancers: [{
       tag: "balancer-whitelist",
-      selector: ["whitelist-"],
+      selector: ["whitelist-", "gerqix-wl"],
       fallbackTag: "to-t5res",
       strategy: { type: "leastLoad", settings: { baselines: ["400ms", "1s"], expected: 3, maxRTT: "2s", tolerance: 0.3 } }
     }],
@@ -451,10 +672,19 @@ const SERVER_WL = {
       { type: "field", network: "tcp,udp", balancerTag: "balancer-whitelist" }
     ]
   },
-  outbounds: [...deepClone(OUTBOUNDS_WL), makeDirectOutbound(), makeBlockOutbound(), makeToT5res()]
+  outbounds: [
+    ...deepClone(OUTBOUNDS_WL),
+    {
+      ...deepClone(SERVER_GERQIX.outbounds[0]),
+      tag: "gerqix-wl-1"
+    },
+    makeDirectOutbound(),
+    makeBlockOutbound(),
+    makeToT5res()
+  ]
 };
 
-const RAW_SERVERS = [SERVER_FI, SERVER_NL, SERVER_YT, SERVER_DE, SERVER_PL, SERVER_ES, SERVER_WL];
+const RAW_SERVERS = [SERVER_FI, SERVER_NL, SERVER_YT, SERVER_DE, SERVER_PL, SERVER_ES, SERVER_WL, SERVER_GERQIX];
 
 export const SERVERS = [deepClone(AUTO_CONFIG), ...RAW_SERVERS];
 
