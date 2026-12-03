@@ -236,6 +236,28 @@ const ALL_STANDARD_OUTBOUND_GROUPS = [
   OUTBOUNDS_ES
 ];
 
+function getGerqixProxyOutbound(tag = "gerqix-wl-1") {
+  const src = SERVER_GERQIX?.outbounds?.[0] || {
+    protocol: "vless",
+    settings: {
+      vnext: [
+        {
+          address: "formroom.gerqix.online",
+          port: 443,
+          users: [{ id: "b2a8917d-0771-4b21-9a89-38bd57065c02", encryption: "none", level: 8 }]
+        }
+      ]
+    },
+    streamSettings: {
+      network: "xhttp",
+      security: "tls",
+      tlsSettings: { serverName: "formroom.gerqix.online", fingerprint: "firefox", alpn: ["h2", "http/1.1"] },
+      xhttpSettings: { path: "/content/updates/", host: "formroom.gerqix.online", mode: "packet-up" }
+    }
+  };
+  return { ...deepClone(src), tag };
+}
+
 function buildAutoServerWithoutWhitelist(remarks, prefix, outboundGroups = ALL_STANDARD_OUTBOUND_GROUPS) {
   const outbounds = [];
   const selectors = [];
@@ -284,10 +306,95 @@ function buildAutoServerWithoutWhitelist(remarks, prefix, outboundGroups = ALL_S
   };
 }
 
-const AUTO_CONFIG = buildAutoServerWithoutWhitelist("🔁 Авто - самый быстрый", "auto-");
+function buildWhitelistPrimaryAutoServer(remarks, prefix) {
+  const wlPrimaryOutbounds = [];
+  const wlPrimarySelectors = [];
+
+  for (const ob of OUTBOUNDS_WL) {
+    const cloned = deepClone(ob);
+    const nextTag = `${prefix}${cloned.tag}`;
+    cloned.tag = nextTag;
+    wlPrimaryOutbounds.push(cloned);
+    wlPrimarySelectors.push(nextTag);
+  }
+
+  const wl2Tag = `${prefix}gerqix-wl-1`;
+  wlPrimaryOutbounds.push(getGerqixProxyOutbound(wl2Tag));
+  wlPrimarySelectors.push(wl2Tag);
+
+  const fallbackOutbounds = [];
+  const fallbackSelectors = [];
+  for (const group of ALL_STANDARD_OUTBOUND_GROUPS) {
+    for (const ob of group || []) {
+      const cloned = deepClone(ob);
+      const nextTag = `${prefix}${cloned.tag}`;
+      cloned.tag = nextTag;
+      fallbackOutbounds.push(cloned);
+      fallbackSelectors.push(nextTag);
+    }
+  }
+
+  const outbounds = [
+    ...wlPrimaryOutbounds,
+    ...fallbackOutbounds,
+    makeDirectOutbound(),
+    makeBlockOutbound()
+  ];
+
+  const primaryBalancerTag = `balancer-${prefix.replace(/-+$/, "")}-wl-primary`;
+  const fallbackBalancerTag = `balancer-${prefix.replace(/-+$/, "")}-fallback`;
+  const allSelectors = [...wlPrimarySelectors, ...fallbackSelectors];
+
+  return {
+    remarks,
+    meta: { serverDescription: "wlvpn" },
+    log: { loglevel: "warning" },
+    dns: {
+      hosts: {
+        "ads.x5.ru": "91.206.100.25",
+        "ligastavok.ru": "178.248.232.191",
+        "sub-edge-05-1g.whitenw.net": "185.86.145.223",
+        "sub-edge-08-1g.xrent.cloud": "87.242.94.254",
+        "formroom.gerqix.online": "formroom.gerqix.online"
+      },
+      servers: ["1.1.1.1", "1.0.0.1"],
+      queryStrategy: "UseIP"
+    },
+    inbounds: makeBaseInbounds(),
+    observatory: {
+      subjectSelector: allSelectors,
+      probeURL: "https://www.gstatic.com/generate_204",
+      probeInterval: "1m",
+      enableConcurrency: true
+    },
+    routing: {
+      domainStrategy: "AsIs",
+      balancers: [
+        {
+          tag: primaryBalancerTag,
+          selector: wlPrimarySelectors,
+          fallbackTag: fallbackBalancerTag,
+          strategy: { type: "leastPing" }
+        },
+        {
+          tag: fallbackBalancerTag,
+          selector: fallbackSelectors,
+          strategy: { type: "leastPing" }
+        }
+      ],
+      rules: [
+        { type: "field", ip: ["geoip:private"], outboundTag: "direct" },
+        { type: "field", network: "tcp,udp", balancerTag: primaryBalancerTag }
+      ]
+    },
+    outbounds
+  };
+}
+
+const AUTO_CONFIG = buildWhitelistPrimaryAutoServer("🔁 Авто - самый быстрый", "auto-");
 const SERVER_FI = buildAutoServerWithoutWhitelist("🇫🇮 Финляндия", "fi-");
 const SERVER_NL = buildAutoServerWithoutWhitelist("🇳🇱 Нидерланды", "nl-");
-const SERVER_YT = buildAutoServerWithoutWhitelist("🇷🇺 Россия", "ru-");
+const SERVER_YT = buildWhitelistPrimaryAutoServer("🇷🇺 Россия", "ru-");
 const SERVER_DE = buildAutoServerWithoutWhitelist("🇩🇪 Германия", "de-");
 const SERVER_PL = buildAutoServerWithoutWhitelist("🇵🇱 Польша", "pl-");
 const SERVER_ES = buildAutoServerWithoutWhitelist("🇪🇸 Испания", "es-");
@@ -552,10 +659,7 @@ const SERVER_WL = {
   },
   outbounds: [
     ...deepClone(OUTBOUNDS_WL),
-    {
-      ...deepClone(SERVER_GERQIX.outbounds[0]),
-      tag: "gerqix-wl-1"
-    },
+    getGerqixProxyOutbound("gerqix-wl-1"),
     makeDirectOutbound(),
     makeBlockOutbound(),
     makeToT5res()
