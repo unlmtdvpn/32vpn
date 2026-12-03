@@ -717,15 +717,11 @@ export async function showServersTab(botToken, env, chatId, messageId = null) {
 export async function showLegalConsent(botToken, env, chatId, messageId = null, replaceIncoming = false) {
   const legalUrl = getLegalUrl(env);
   const text = [
-    "<b>📜 Пользовательское соглашение WLVPN</b>",
+    "<b>📜 Пользовательское соглашение</b>",
     "",
-    "Для продолжения работы с ботом и сервисом WLVPN ознакомьтесь с пользовательским соглашением на Telegraph и примите его:",
+    `Ознакомиться с соглашением можно по ссылке: <a href="${escapeHtml(legalUrl)}">Telegra.ph</a>`,
     "",
-    `• Полный текст: <a href="${escapeHtml(legalUrl)}">Открыть соглашение на Telegraph</a>`,
-    "• Запрещены DDoS, спам, сканирование, незаконные действия и публичный слив ссылки подписки.",
-    "• После активации подписки или бонуса возврат не производится.",
-    "",
-    `Вопросы и поддержка: ${escapeHtml(SUPPORT_HANDLE)}`
+    "Нажмите кнопку ниже, чтобы принять условия и продолжить."
   ].join("\n");
 
   return sendSingleMessage(
@@ -740,10 +736,7 @@ export async function showLegalConsent(botToken, env, chatId, messageId = null, 
       reply_markup: {
         inline_keyboard: [
           [{ text: "✅ Принять соглашение", callback_data: "accept_legal" }],
-          [
-            { text: "📄 Соглашение (Telegra.ph)", url: legalUrl },
-            { text: "💬 Поддержка", url: SUPPORT_URL }
-          ]
+          [{ text: "📄 Открыть соглашение", url: legalUrl }]
         ]
       }
     },
