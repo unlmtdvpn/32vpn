@@ -2283,16 +2283,58 @@ async function sendCardPaymentOption(botToken, env, chatId, tariffCode, messageI
   ];
   if (hasDiscount) {
     lines.push(`🎟 Промокод: <code>${activePromo.code}</code> (-${activePromo.discountPercent}%)`);
+    lines.push(`<i>Промокод действует на одну оплату и спишется при нажатии «Оплатить».</i>`);
   }
+
+  const payButton = hasDiscount
+    ? { text: `💳 Оплатить · ${finalRub} ₽`, callback_data: `pay_card:${tariff.code}` }
+    : { text: `💳 Оплатить картой (РФ) · ${finalRub} ₽`, url: buildCardPayUrl(tariff, adminUsername, finalRub, null) };
 
   return sendSingleMessage(botToken, env, chatId, {
     parse_mode: "HTML",
     text: lines.join("\n"),
     reply_markup: {
       inline_keyboard: [
-        [{ text: `💳 Оплатить картой (РФ) · ${finalRub} ₽`, url: buildCardPayUrl(tariff, adminUsername, finalRub, hasDiscount ? activePromo : null) }],
+        [payButton],
         [{ text: "💬 Поддержка", url: `https://t.me/${adminUsername}` }],
         [{ text: "⬅️ Другой тариф", callback_data: "tariffs" }],
+        [{ text: "❌ Отмена", callback_data: "cancel_pay" }]
+      ]
+    }
+  }, messageId);
+}
+
+async function consumeAndBuildCardPayment(botToken, env, chatId, userId, tariffCode, messageId = null) {
+  const tariff = TARIFFS[tariffCode] || TARIFFS["1m"];
+  const adminUsername = getAdminUsername(env);
+  const kv = store(env);
+  const activePromo = userId ? await getActiveDiscountPromo(env, userId) : null;
+  const finalRub = calcDiscountedRub(tariff.totalRub, activePromo);
+  const hasDiscount = Boolean(activePromo && finalRub !== tariff.totalRub);
+
+  if (hasDiscount && kv && userId) {
+    await kv.delete(activeDiscountPromoKey(userId)).catch(() => {});
+  }
+
+  const payUrl = buildCardPayUrl(tariff, adminUsername, finalRub, hasDiscount ? activePromo : null);
+  const textLines = [
+    hasDiscount
+      ? `<b>Счёт сформирован — ${finalRub} ₽</b> <s>${tariff.totalRub} ₽</s>`
+      : `<b>Счёт сформирован — ${finalRub} ₽</b>`,
+    `• Тариф: <b>${tariff.title}</b>`
+  ];
+  if (hasDiscount) {
+    textLines.push(`• Применён и списан промокод: <code>${activePromo.code}</code> (-${activePromo.discountPercent}%)`);
+  }
+  textLines.push(`\nНажмите кнопку ниже, чтобы перейти в оплату с готовым сообщением.`);
+
+  return sendSingleMessage(botToken, env, chatId, {
+    parse_mode: "HTML",
+    text: textLines.join("\n"),
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: `💳 Перейти к оплате · ${finalRub} ₽`, url: payUrl }],
+        [{ text: "⬅️ К тарифам", callback_data: "tariffs" }],
         [{ text: "❌ Отмена", callback_data: "cancel_pay" }]
       ]
     }
@@ -2909,6 +2951,10 @@ export async function handleTelegramUpdate(env, update, origin) {
       }
       if (data === "trial") { await activateTrial(botToken, env, chatId, userId, origin, messageId); return; }
       if (data.startsWith("buy:")) { await sendCardPaymentOption(botToken, env, chatId, data.slice(4), messageId, userId); return; }
+      if (data.startsWith("pay_card:")) {
+        await consumeAndBuildCardPayment(botToken, env, chatId, userId, data.slice(9), messageId);
+        return;
+      }
       if (data === "cancel_pay") {
         if (messageId) await deleteMessageSafe(botToken, chatId, messageId);
         await cleanupDuplicateWindows(botToken, env, chatId, null, [messageId]);
