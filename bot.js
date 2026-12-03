@@ -745,7 +745,10 @@ export async function showLegalConsent(botToken, env, chatId, messageId = null, 
       reply_markup: {
         inline_keyboard: [
           [{ text: "✅ Принимаю соглашение", callback_data: "accept_legal" }],
-          [{ text: "💬 Поддержка", url: SUPPORT_URL }]
+          [
+            { text: "📖 Правила", callback_data: "rules" },
+            { text: "💬 Поддержка", url: SUPPORT_URL }
+          ]
         ]
       }
     },
