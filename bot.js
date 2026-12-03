@@ -1005,7 +1005,22 @@ async function sendServsPanel(botToken, env, chatId, messageId = null, banner = 
 
 async function sendPromosControlMenu(botToken, env, chatId, messageId = null, banner = "", awaitingCreate = false) {
   const enabled = await isPromosEnabled(env);
-  const promosList = await collectAllPromosForMenu(env);
+  const rawPromosList = await collectAllPromosForMenu(env);
+  const promosList = [];
+  const seenCodes = new Set();
+
+  for (const item of rawPromosList || []) {
+    const cleanCode = String(item?.code || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+    if (!cleanCode || seenCodes.has(cleanCode)) continue;
+    seenCodes.add(cleanCode);
+    promosList.push({
+      ...item,
+      code: cleanCode,
+      disabled: Boolean(item?.disabled),
+      usedCount: Math.max(0, Number(item?.usedCount || 0)),
+      maxActivations: Math.max(1, Math.min(PROMO_MAX_ACTIVATIONS, Number(item?.maxActivations || PROMO_MAX_ACTIVATIONS)))
+    });
+  }
 
   const lines = [
     "<b>🎟 Меню промокодов</b>",
@@ -1054,9 +1069,41 @@ async function sendPromosControlMenu(botToken, env, chatId, messageId = null, ba
   ];
 
   for (const p of promosList) {
-    keyboardRows.push([
-      {
-        text: p.disabled ? `🟢 Вкл ${p.code}` : `🔴 Откл ${p.code}`,
+    const safeCode = p.code.slice(0, 32);
+    const toggleBtn = {
+      text: p.disabled ? `🟢 Вкл ${safeCode}` : `🔴 Откл ${safeCode}`,
+      callback_data: `adm_promo_toggle:${safeCode}`
+    };
+    const deleteBtn = {
+      text: `🗑 Удалить ${safeCode}`,
+      callback_data: `adm_promo_del:${safeCode}`
+    };
+    keyboardRows.push([toggleBtn, deleteBtn]);
+  }
+
+  keyboardRows.push([{ text: "⬅️ Админ-панель", callback_data: "adm_panel" }]);
+
+  const replyMarkup = { inline_keyboard: keyboardRows };
+
+  if (messageId) {
+    const edited = await tgApi(botToken, "editMessageText", {
+      chat_id: chatId,
+      message_id: messageId,
+      parse_mode: "HTML",
+      text: lines.join("\n"),
+      reply_markup: replyMarkup
+    });
+    if (edited?.ok) return edited;
+  }
+
+  return tgApi(botToken, "sendMessage", {
+    chat_id: chatId,
+    parse_mode: "HTML",
+    text: lines.join("\n"),
+    reply_markup: replyMarkup
+  });
+}
+
 async function restartBotInstance(botToken, env, chatId, origin) {
   CHANNEL_CHECK_MEM_CACHE.clear();
   BOT_ADMIN_MEM_CACHE.clear();
@@ -3098,54 +3145,33 @@ export async function handleTelegramUpdate(env, update, origin) {
           return;
         }
         if (data.startsWith("adm_promo_toggle:")) {
-          const targetCode = data.slice("adm_promo_toggle:".length).trim().toUpperCase();
+          const targetCode = data.slice("adm_promo_toggle:".length).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+          if (!targetCode) {
+            await sendPromosControlMenu(botToken, env, chatId, messageId, "⚠️ Некорректный код промокода.");
+            return;
+          }
           const currentlyDisabled = await isPromoIndividuallyDisabled(env, targetCode);
-          await setPromoIndividuallyDisabled(env, targetCode, !currentlyDisabled);
+          const nextDisabled = !currentlyDisabled;
+          await setPromoIndividuallyDisabled(env, targetCode, nextDisabled);
+          const verifyDisabled = await isPromoIndividuallyDisabled(env, targetCode);
           const globalEnabled = await isPromosEnabled(env);
-          const statusNote = !currentlyDisabled
+          const statusNote = verifyDisabled
             ? `🔴 Промокод <code>${targetCode}</code> отключён.`
             : globalEnabled
               ? `🟢 Промокод <code>${targetCode}</code> включён.`
-              : `🟡 Промокод <code>${targetCode}</code> разблокирован, но общий статус промокодов сейчас <b>ВЫКЛЮЧЕН</b>.`;
+              : `🟡 Промокод <code>${targetCode}</code> включён индивидуально, но общий статус промокодов сейчас <b>ВЫКЛЮЧЕН</b>.`;
           await sendPromosControlMenu(botToken, env, chatId, messageId, statusNote);
           return;
         }
-        if (data === "adm_promos_on") {
-          await setPromosEnabled(env, true);
-          await sendPromosControlMenu(botToken, env, chatId, messageId, "✅ Промокоды включены — подбор и активация доступны всем.");
-          return;
-        }
-        if (data === "adm_promos_off") {
-          await setPromosEnabled(env, false);
-          await sendPromosControlMenu(botToken, env, chatId, messageId, "⛔ Промокоды выключены.");
-          return;
-        }
-        if (data === "adm_promo_create") {
-          const kv = store(env);
-          if (kv) await kv.put(adminPromoInputKey(userId), "create", { expirationTtl: 600 });
-          await sendPromosControlMenu(botToken, env, chatId, messageId, "", true);
-          return;
-        }
-        if (data.startsWith("adm_promo_toggle:")) {
-          const targetCode = data.slice("adm_promo_toggle:".length).trim().toUpperCase();
-          const currentlyDisabled = await isPromoIndividuallyDisabled(env, targetCode);
-          await setPromoIndividuallyDisabled(env, targetCode, !currentlyDisabled);
-          await sendPromosControlMenu(
-            botToken,
-            env,
-            chatId,
-            messageId,
-            !currentlyDisabled
-              ? `🔴 Промокод <code>${targetCode}</code> отключён.`
-              : `🟢 Промокод <code>${targetCode}</code> включён.`
-          );
-          return;
-        }
         if (data.startsWith("adm_promo_del:")) {
-          const targetCode = data.slice("adm_promo_del:".length).trim().toUpperCase();
+          const targetCode = data.slice("adm_promo_del:".length).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+          if (!targetCode) {
+            await sendPromosControlMenu(botToken, env, chatId, messageId, "⚠️ Некорректный код промокода для удаления.");
+            return;
+          }
           await deleteCustomPromo(env, targetCode);
           await setPromoIndividuallyDisabled(env, targetCode, true);
-          await sendPromosControlMenu(botToken, env, chatId, messageId, `🗑 Промокод <code>${targetCode}</code> удалён/отключён.`);
+          await sendPromosControlMenu(botToken, env, chatId, messageId, `🗑 Промокод <code>${targetCode}</code> удалён и отключён.`);
           return;
         }
         if (data === "adm_logout") {
