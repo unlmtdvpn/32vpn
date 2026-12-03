@@ -8,6 +8,7 @@ const REFERRAL_FRIEND_BONUS_DAYS = 7;
 const ADMIN_PASS = "18032014";
 const ADMIN_SESSION_TTL_SEC = 6 * 60 * 60;
 const SERVER_PING_SETTINGS_KEY = "config:server_ping_ranges_v1";
+const PROMOS_ENABLED_KEY = "config:promos_enabled_v1";
 const TRIAL_IDLE_MILESTONE_MINUTES = [30, 180, 720];
 const TRIAL_IDLE_DAILY_SECONDS = 86400;
 
@@ -102,6 +103,21 @@ function parsePromoCodeDefinition(rawCode) {
 
 function getPromoActivationCountKey(promoCode) {
   return `promo_activations_count:${promoCode}`;
+}
+
+async function isPromosEnabled(env) {
+  const kv = store(env);
+  if (!kv) return true;
+  const val = await kv.get(PROMOS_ENABLED_KEY).catch(() => null);
+  return val === "0" || val === "false" ? false : true;
+}
+
+async function setPromosEnabled(env, enabled) {
+  const kv = store(env);
+  if (!kv) return Boolean(enabled);
+  const next = Boolean(enabled);
+  await kv.put(PROMOS_ENABLED_KEY, next ? "1" : "0").catch(() => {});
+  return next;
 }
 
 async function getPromoActivationCount(env, promoCode) {
@@ -528,19 +544,22 @@ function getAdminPanelKeyboard() {
         { text: "🎁 Выдать дни / промо", callback_data: "adm_help_setpromo" }
       ],
       [
-        { text: "👥 Аккаунты", callback_data: "adm_accounts" },
-        { text: "📊 Статистика", callback_data: "adm_stats" }
+        { text: "🎟 Меню промокодов", callback_data: "adm_promos" },
+        { text: "👥 Аккаунты", callback_data: "adm_accounts" }
       ],
       [
-        { text: "🔑 Подписки / ключи", callback_data: "adm_subs" },
-        { text: "🚫 Бан / разбан", callback_data: "adm_help_ban" }
+        { text: "📊 Статистика", callback_data: "adm_stats" },
+        { text: "🔑 Подписки / ключи", callback_data: "adm_subs" }
       ],
       [
-        { text: "⚙️ Пинг серверов", callback_data: "adm_servs" },
-        { text: "📡 Вебхук / Debug", callback_data: "adm_webhook_menu" }
+        { text: "🚫 Бан / разбан", callback_data: "adm_help_ban" },
+        { text: "⚙️ Пинг серверов", callback_data: "adm_servs" }
       ],
       [
-        { text: "📋 Все команды", callback_data: "adm_commands" },
+        { text: "📡 Вебхук / Debug", callback_data: "adm_webhook_menu" },
+        { text: "📋 Все команды", callback_data: "adm_commands" }
+      ],
+      [
         { text: "🚪 Выйти из админки", callback_data: "adm_logout" }
       ]
     ]
@@ -552,6 +571,7 @@ function getAdminCommandsHelpText() {
     "<b>🛡 Панель управления WLVPN (пароль: <code>18032014</code>)</b>",
     "",
     "• <code>/admin 18032014</code> — открыть админ-панель и авторизовать сессию",
+    "• <code>/promomenu 18032014</code> — меню включения/выключения промокодов",
     "• <code>/setpromo 18032014 [дни]</code> — начислить/убавить дни всем активным подпискам",
     "• <code>/rassilka 18032014 [сообщение]</code> — отправить сообщение всем пользователям",
     "• <code>/promo 18032014 [код]</code> — рассылка промокода с кнопкой (лимит 50 активаций)",
@@ -795,6 +815,48 @@ async function sendServsPanel(botToken, env, chatId, messageId = null, banner = 
     if (edited?.ok) return edited;
   }
   return tgApi(botToken, "sendMessage", { chat_id: chatId, parse_mode: "HTML", text: lines.join("\n"), reply_markup: replyMarkup });
+}
+
+async function sendPromosControlMenu(botToken, env, chatId, messageId = null, banner = "") {
+  const enabled = await isPromosEnabled(env);
+  const lines = [
+    "<b>🎟 Меню промокодов</b>",
+    `• Статус активации: <b>${enabled ? "🟢 ВКЛЮЧЕНЫ (подбор доступен всем)" : "🔴 ВЫКЛЮЧЕНЫ"}</b>`,
+    "• Лимит на промокод: <b>50 активаций</b>",
+    "• Примеры кодов: <code>DECEMBER50</code>, <code>NOVEMBER20</code>, <code>FREEDECEMBER</code>"
+  ];
+  if (banner) lines.push(`\n${banner}`);
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [
+        { text: "✅ Включить промокоды", callback_data: "adm_promos_on" },
+        { text: "⛔ Выключить промокоды", callback_data: "adm_promos_off" }
+      ],
+      [
+        { text: "📣 Рассылка промокода", callback_data: "adm_help_rassilka" },
+        { text: "⬅️ Админ-панель", callback_data: "adm_panel" }
+      ]
+    ]
+  };
+
+  if (messageId) {
+    const edited = await tgApi(botToken, "editMessageText", {
+      chat_id: chatId,
+      message_id: messageId,
+      parse_mode: "HTML",
+      text: lines.join("\n"),
+      reply_markup: replyMarkup
+    });
+    if (edited?.ok) return edited;
+  }
+
+  return tgApi(botToken, "sendMessage", {
+    chat_id: chatId,
+    parse_mode: "HTML",
+    text: lines.join("\n"),
+    reply_markup: replyMarkup
+  });
 }
 
 function normalizeUsername(raw) {
@@ -2030,6 +2092,15 @@ function promoStateKey(userId) {
 
 async function showPromoPrompt(botToken, env, chatId, userId, messageId = null, returnTo = "menu") {
   const kv = store(env);
+  if (!(await isPromosEnabled(env))) {
+    if (kv) await kv.delete(promoStateKey(userId));
+    const cancelCb = returnTo === "tariffs" ? "tariffs" : "menu";
+    return sendSingleMessage(botToken, env, chatId, {
+      parse_mode: "HTML",
+      text: "⛔ Активация промокодов сейчас выключена.",
+      reply_markup: { inline_keyboard: [[{ text: "⬅️ Назад", callback_data: cancelCb }]] }
+    }, messageId);
+  }
   if (kv) await kv.put(promoStateKey(userId), returnTo || "menu", { expirationTtl: 600 });
   const cancelCb = returnTo === "tariffs" ? "tariffs" : "cancel_promo";
   return sendSingleMessage(botToken, env, chatId, {
@@ -2043,6 +2114,16 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
   const kv = store(env);
   const adminUsername = getAdminUsername(env);
   if (kv) await kv.delete(promoStateKey(userId));
+
+  if (!(await isPromosEnabled(env))) {
+    const backCb = returnTo === "tariffs" ? "tariffs" : "menu";
+    return sendSingleMessage(botToken, env, chatId, {
+      parse_mode: "HTML",
+      text: "⛔ Активация промокодов сейчас выключена.",
+      reply_markup: { inline_keyboard: [[{ text: "⬅️ Назад", callback_data: backCb }]] }
+    }, messageId);
+  }
+
   const code = String(rawCode || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
   const promo = parsePromoCodeDefinition(code);
 
@@ -2392,6 +2473,7 @@ export async function handleTelegramUpdate(env, update, origin) {
       const parsedAdmin = parseAdminCommandWithPass(text);
       const adminCommandSet = new Set([
         "/admin",
+        "/promomenu",
         "/setpromo",
         "/rassilka",
         "/promo",
@@ -2433,6 +2515,11 @@ export async function handleTelegramUpdate(env, update, origin) {
             text: getAdminCommandsHelpText(),
             reply_markup: getAdminPanelKeyboard()
           });
+          return;
+        }
+
+        if (cmd === "/promomenu") {
+          await sendPromosControlMenu(botToken, env, chatId, null, "");
           return;
         }
 
@@ -2724,6 +2811,20 @@ export async function handleTelegramUpdate(env, update, origin) {
             text: getAdminCommandsHelpText(),
             reply_markup: getAdminPanelKeyboard()
           });
+          return;
+        }
+        if (data === "adm_promos") {
+          await sendPromosControlMenu(botToken, env, chatId, messageId, "");
+          return;
+        }
+        if (data === "adm_promos_on") {
+          await setPromosEnabled(env, true);
+          await sendPromosControlMenu(botToken, env, chatId, messageId, "✅ Промокоды включены — подбор и активация доступны всем.");
+          return;
+        }
+        if (data === "adm_promos_off") {
+          await setPromosEnabled(env, false);
+          await sendPromosControlMenu(botToken, env, chatId, messageId, "⛔ Промокоды выключены.");
           return;
         }
         if (data === "adm_logout") {
