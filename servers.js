@@ -248,7 +248,7 @@ const OUTBOUND_WL_RES_1 = {
 };
 
 const SERVER_GERQIX = {
-  remarks: "⚡ Gerqix XHTTP",
+  remarks: "Белый список #2 (резерв)",
   meta: { serverDescription: "wlvpn" },
   log: {
     loglevel: "error"
@@ -635,7 +635,7 @@ const SERVER_ES = {
 };
 
 const SERVER_WL = {
-  remarks: "🇷🇺 Белый список #1", meta: { serverDescription: "wlvpn" }, log: { loglevel: "warning" },
+  remarks: "Белый список #1", meta: { serverDescription: "wlvpn" }, log: { loglevel: "warning" },
   burstObservatory: {
     pingConfig: {
       connectivity: "",
