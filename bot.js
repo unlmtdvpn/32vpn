@@ -713,24 +713,14 @@ export async function showLegalConsent(botToken, env, chatId, messageId = null, 
   const text = [
     "<b>📜 Пользовательское соглашение WLVPN</b>",
     "",
-    "Нажимая «✅ Принимаю соглашение», вы подтверждаете, что ознакомились и согласны со следующими условиями:",
+    "Для продолжения работы с ботом и сервисом WLVPN ознакомьтесь и примите пользовательское соглашение:",
     "",
-    "<b>1. Предмет соглашения</b>",
-    "Сервис WLVPN предоставляет доступ к защищённому сетевому подключению и конфигурациям подписки для личного использования.",
+    "• Сервис предоставляется для личного защищённого доступа к сети.",
+    "• Запрещены DDoS, спам, сканирование, незаконные действия и публичный слив персональной ссылки подписки.",
+    "• Подписка начисляется на выбранный срок в днях; после активации подписки или бонуса возврат не производится.",
+    "• Обрабатываются только технические данные аккаунта (ID, имя/username, подписка, рефералы, промокоды).",
     "",
-    "<b>2. Правила использования</b>",
-    "• Запрещается использовать мощности сервиса для DDoS-атак, рассылки спама, сканирования портов, фишинга, взлома и иной противоправной деятельности.",
-    "• Запрещается публичная перепродажа, массовый слив или передача персональной ссылки подписки третьим лицам.",
-    "",
-    "<b>3. Оплата, подписка и возвраты</b>",
-    "• Подписка активируется на выбранный срок в днях (включая промокоды, реферальные бонусы и тестовый период).",
-    "• После активации подписки или начисления бонусного периода средства за использованный или активированный доступ не возвращаются.",
-    "",
-    "<b>4. Данные и ответственность</b>",
-    "• В боте сохраняются технические данные аккаунта (Telegram ID, username/имя, статус подписки, рефералы и история промокодов) для работы сервиса.",
-    "• Сервис предоставляется «как есть» (as is): возможны кратковременные технические работы, смена адресов узлов или изменения маршрутизации.",
-    "",
-    `По всем вопросам и обращению в поддержку: ${escapeHtml(SUPPORT_HANDLE)}`
+    `Вопросы и поддержка: ${escapeHtml(SUPPORT_HANDLE)}`
   ].join("\n");
 
   return sendSingleMessage(
@@ -744,8 +734,11 @@ export async function showLegalConsent(botToken, env, chatId, messageId = null, 
       bannerKey: "legal",
       reply_markup: {
         inline_keyboard: [
-          [{ text: "✅ Принимаю соглашение", callback_data: "accept_legal" }],
-          [{ text: "💬 Поддержка", url: SUPPORT_URL }]
+          [{ text: "✅ Принять соглашение", callback_data: "accept_legal" }],
+          [
+            { text: "📜 Правила сервиса", callback_data: "rules" },
+            { text: "💬 Поддержка", url: SUPPORT_URL }
+          ]
         ]
       }
     },
@@ -756,18 +749,12 @@ export async function showLegalConsent(botToken, env, chatId, messageId = null, 
 
 async function showRulesTab(botToken, env, chatId, messageId = null) {
   const text = [
-    "<b>📖 Пользовательское соглашение и правила WLVPN</b>",
+    "<b>📜 Правила сервиса WLVPN</b>",
     "",
-    "<b>1. Личное использование</b>",
-    "Доступ предоставляется исключительно для личного защищённого подключения через поддерживаемые клиенты (<b>Happ</b>, <b>INCY</b> и совместимые).",
-    "",
-    "<b>2. Запрещённые действия</b>",
-    "• Запрещены DDoS, спам, ботнеты, сканирование сетей, торренты/нагрузка на узлы и любые действия, нарушающие закон.",
-    "• Передача ссылки подписки посторонним лицам может привести к ограничению доступа.",
-    "",
-    "<b>3. Подписка и условия</b>",
-    "• Срок подписки суммируется при продлении или начислении бонусных/реферальных/промо-дней.",
-    "• Сервис работает по принципу «как есть» с возможными техническими обновлениями серверов.",
+    "• Используйте подписку только на своих устройствах в клиентах <b>Happ</b> и <b>INCY</b>.",
+    "• Не передавайте персональную ссылку подписки третьим лицам и не публикуйте её в открытом доступе.",
+    "• Запрещены DDoS, рассылка спама, торренты и любые действия, нарушающие законодательство.",
+    "• Возможны плановые работы и обновление адресов серверов.",
     "",
     `Поддержка: ${escapeHtml(SUPPORT_HANDLE)}`
   ].join("\n");
@@ -783,6 +770,7 @@ async function showRulesTab(botToken, env, chatId, messageId = null) {
       bannerKey: "legal",
       reply_markup: {
         inline_keyboard: [
+          [{ text: "✅ Принять соглашение", callback_data: "accept_legal" }],
           [{ text: "⬅️ Главное меню", callback_data: "menu" }]
         ]
       }
@@ -1294,7 +1282,13 @@ async function handleCallbackQuery(botToken, env, callbackQuery, origin) {
     userRecord.acceptedLegalAt = Date.now();
     await saveUserRecord(env, userRecord);
     await answerCallback(botToken, cbId, "Соглашение принято");
-    await showMainMenu(botToken, env, userRecord, origin, messageId);
+    await showMainMenu(botToken, env, userRecord, origin, messageId, true);
+    return;
+  }
+
+  if (data === "rules") {
+    await answerCallback(botToken, cbId);
+    await showRulesTab(botToken, env, chatId, messageId);
     return;
   }
 
@@ -1427,12 +1421,6 @@ async function handleCallbackQuery(botToken, env, callbackQuery, origin) {
   if (data === "referral") {
     await answerCallback(botToken, cbId);
     await showReferralProgram(botToken, env, userRecord, messageId);
-    return;
-  }
-
-  if (data === "rules") {
-    await answerCallback(botToken, cbId);
-    await showRulesTab(botToken, env, chatId, messageId);
     return;
   }
 
