@@ -1,7 +1,3 @@
-// ============================================================
-// КОНФИГУРАЦИИ СЕРВЕРОВ WLVPN (Xray / JSON подписки)
-// ============================================================
-
 const BASE_INBOUNDS = [
   {
     tag: "socks-in", port: 10808, listen: "127.0.0.1", protocol: "socks",
@@ -697,7 +693,7 @@ const SERVER_NL = {
   outbounds: [...deepClone(OUTBOUNDS_NL), makeDirectOutbound(), makeBlockOutbound()]
 };
 
-const SERVER_YT = cloneWithPrefix(AUTO_CONFIG, "🇷🇺 LTE,YouTube, Gemini", "yt-auto-");
+const SERVER_YT = cloneWithPrefix(AUTO_CONFIG, "🇷🇺 Россия", "yt-auto-");
 
 const SERVER_DE = cloneWithPrefix(SERVER_NL, "🇩🇪 Германия", "de-");
 
