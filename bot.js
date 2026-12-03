@@ -1,50 +1,77 @@
-import { SERVERS, getServers } from "./servers.js";
-
-const DEFAULT_DEVICE_LIMIT = 6;
-const TRIAL_DAYS = 7;
-const EXTRA_DEVICE_PRICE_RUB_PER_MONTH = 20;
-
-const REFERRAL_INVITER_DAYS = 14;
-const REFERRAL_FRIEND_BONUS_DAYS = 7;
-
-const TRIAL_IDLE_MILESTONE_MINUTES = [30, 180, 360, 720];
-const TRIAL_IDLE_DAILY_SECONDS = 86400;
-
-const SERVER_PING_SETTINGS_KEY = "config:server_ping_settings";
-const ADMIN_PASS = "18032014";
-const ADMIN_SESSION_TTL_SEC = 3600 * 6;
-
-const CHANNEL_CHECK_MEM_CACHE = new Map();
-const BOT_ADMIN_MEM_CACHE = new Map();
-
-const DEVICE_ADDONS = [
-  { count: 1, label: "+1 устройство", rubPerMonth: 20 },
-  { count: 2, label: "+2 устройства", rubPerMonth: 40 },
-  { count: 3, label: "+3 устройства", rubPerMonth: 60 }
-];
-
-const TARIFFS = {
-  "1m": { code: "1m", title: "1 мес", days: 30, months: 1, totalRub: 80 },
-  "3m": { code: "3m", title: "3 мес", days: 90, months: 3, totalRub: 230 },
-  "6m": { code: "6m", title: "6 мес", days: 180, months: 6, totalRub: 430 },
-  "12m": { code: "12m", title: "12 мес", days: 365, months: 12, totalRub: 820 }
+const PROMO_MAX_ACTIVATIONS = 50;
+const PROMO_MONTHS = {
+  JANUARY: 1,
+  FEBRUARY: 2,
+  MARCH: 3,
+  APRIL: 4,
+  MAY: 5,
+  JUNE: 6,
+  JULY: 7,
+  AUGUST: 8,
+  SEPTEMBER: 9,
+  OCTOBER: 10,
+  NOVEMBER: 11,
+  DECEMBER: 12
 };
 
-const PROMOS = {
-  FREEDECEMBER: {
-    code: "FREEDECEMBER",
-    minDays: 14,
-    maxDays: 30,
-    expiresAt: Math.floor(new Date("2026-12-03T23:59:59+03:00").getTime() / 1000),
-    description: "бесплатная подписка от 14 до 30 дней"
-  },
-  DECEMBER50: {
-    code: "DECEMBER50",
-    discountPercent: 50,
-    expiresAt: Math.floor(new Date("2026-12-31T23:59:59+03:00").getTime() / 1000),
-    description: "скидка 50% на покупку подписки"
+function parsePromoCodeDefinition(rawCode) {
+  const code = String(rawCode || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, "");
+  if (!code) return null;
+
+  if (PROMOS[code]) {
+    return {
+      ...PROMOS[code],
+      code,
+      maxActivations: PROMOS[code].maxActivations || PROMO_MAX_ACTIVATIONS
+    };
   }
-};
+
+  const m = code.match(
+    /^(JANUARY|FEBRUARY|MARCH|APRIL|MAY|JUNE|JULY|AUGUST|SEPTEMBER|OCTOBER|NOVEMBER|DECEMBER)(10|20|30|50|\d{1,3})$/
+  );
+  if (!m) return null;
+
+  const monthName = m[1];
+  const discountPercent = Number(m[2]);
+  if (!Number.isFinite(discountPercent) || discountPercent < 1 || discountPercent > 100) {
+    return null;
+  }
+
+  return {
+    code,
+    discountPercent,
+    monthNumber: PROMO_MONTHS[monthName] || null,
+    expiresAt: Math.floor(new Date("2026-12-31T23:59:59+03:00").getTime() / 1000),
+    maxActivations: PROMO_MAX_ACTIVATIONS,
+    description: `скидка ${discountPercent}% на покупку подписки`
+  };
+}
+
+function getPromoActivationCountKey(promoCode) {
+  return `promo_activations_count:${promoCode}`;
+}
+
+async function getPromoActivationCount(env, promoCode) {
+  const kv = store(env);
+  if (!kv) return 0;
+  const val = Number((await kv.get(getPromoActivationCountKey(promoCode))) || 0);
+  return Number.isFinite(val) && val > 0 ? val : 0;
+}
+
+function buildDisappearingPromoText(code) {
+  const cleanCode = String(code || "").trim();
+  const maskedCode =
+    cleanCode.length <= 2
+      ? "•".repeat(Math.max(2, cleanCode.length))
+      : `${cleanCode.slice(0, 2)}${"•".repeat(Math.max(3, cleanCode.length - 3))}${cleanCode.slice(-1)}`;
+  return (
+    `<b>🎁 Промокод:</b> <tg-spoiler>${maskedCode}</tg-spoiler>\n\n` +
+    `<i>Код скрыт и исчезает после появления — нажмите кнопку ниже, чтобы активировать его сразу.</i>`
+  );
+}
 
 const LEGAL_URLS = {
   terms: "https://telegra.ph/Polzovatelskoe-soglashenie-12-01-44",
@@ -1860,7 +1887,7 @@ async function showPromoPrompt(botToken, env, chatId, userId, messageId = null, 
   const cancelCb = returnTo === "tariffs" ? "tariffs" : "cancel_promo";
   return sendSingleMessage(botToken, env, chatId, {
     parse_mode: "HTML",
-    text: `<b>🎟 Активация промокода</b>\n\nОтправьте промокод (например, <code>DECEMBER50</code>) ответным сообщением в чат.`,
+    text: `<b>🎟 Активация промокода</b>\n\nОтправьте промокод (например, <code>DECEMBER50</code> или <code>NOVEMBER20</code>) ответным сообщением в чат.`,
     reply_markup: { inline_keyboard: [[{ text: "❌ Отмена", callback_data: cancelCb }]] }
   }, messageId);
 }
@@ -1870,7 +1897,7 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
   const adminUsername = getAdminUsername(env);
   if (kv) await kv.delete(promoStateKey(userId));
   const code = String(rawCode || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
-  const promo = PROMOS[code];
+  const promo = parsePromoCodeDefinition(code);
 
   if (!promo) {
     return sendSingleMessage(botToken, env, chatId, {
@@ -1898,6 +1925,21 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
     }, messageId);
   }
 
+  const maxActivations = Number(promo.maxActivations || PROMO_MAX_ACTIVATIONS);
+  const currentActivations = await getPromoActivationCount(env, promo.code);
+  if (currentActivations >= maxActivations) {
+    return sendSingleMessage(botToken, env, chatId, {
+      parse_mode: "HTML",
+      text: `⚠️ Лимит активаций промокода <code>${promo.code}</code> (${maxActivations} активаций) исчерпан.`,
+      reply_markup: { inline_keyboard: [[{ text: "⬅️ Главное меню", callback_data: "menu" }]] }
+    }, messageId);
+  }
+
+  const nextActivations = currentActivations + 1;
+  if (kv) {
+    await kv.put(getPromoActivationCountKey(promo.code), String(nextActivations));
+  }
+
   if (promo.discountPercent) {
     if (kv) {
       await kv.put(usedKey, JSON.stringify({ discountPercent: promo.discountPercent, at: Date.now() }));
@@ -1908,6 +1950,7 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
       text:
         `<b>🎉 Промокод <code>${promo.code}</code> активирован!</b>\n\n` +
         `• Скидка на покупку подписки: <b>${promo.discountPercent}%</b>\n` +
+        `• Активаций: <b>${nextActivations} / ${maxActivations}</b>\n` +
         `• Цены в разделе покупки пересчитаны автоматически.`,
       reply_markup: {
         inline_keyboard: [
@@ -1927,6 +1970,7 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
     text:
       `<b>🎉 Промокод <code>${promo.code}</code> активирован!</b>\n\n` +
       `• Начислено: <b>${days + (bonusDaysAdded || 0)} дн.</b>\n` +
+      `• Активаций: <b>${nextActivations} / ${maxActivations}</b>\n` +
       `• Действует до: <b>${formatDateRu(sub.expire)}</b>\n` +
       `• Ссылка подписки:\n<code>${subUrl}</code>`,
     reply_markup: {
@@ -1938,18 +1982,63 @@ async function redeemPromoCode(botToken, env, chatId, userId, rawCode, origin, m
     }
   }, messageId);
 }
+async function runPromoCodeBroadcast(botToken, env, adminChatId, rawPromoCode, campaignId = "") {
+  const promo = parsePromoCodeDefinition(rawPromoCode);
+  if (!promo) {
+    await tgApi(botToken, "sendMessage", {
+      chat_id: adminChatId,
+      parse_mode: "HTML",
+      text: "⚠️ Укажите корректный промокод вида <code>december50</code> или <code>november20</code>.\nПример: <code>/promo december50</code>"
+    });
+    return;
+  }
 
-async function listAllTelegramUserIds(env) {
   const kv = store(env);
-  if (!kv) return [];
-  const ids = new Set();
-  let cursor;
-  do {
-    const res = await kv.list({ prefix: "tg_user:", cursor });
-    for (const k of res.keys) {
-      const id = k.name.slice("tg_user:".length);
-      if (/^\d{4,20}$/.test(id)) ids.add(id);
-    }
+  const userIds = await listAllTelegramUserIds(env);
+  const effectiveCampaignId = campaignId || `promo_${promo.code.toLowerCase()}`;
+  let sent = 0;
+  let skipped = 0;
+  let failed = 0;
+
+  for (const uid of userIds) {
+    const markerKey = `broadcast_sent:${effectiveCampaignId}:${uid}`;
+    if (kv && (await kv.get(markerKey))) { skipped++; continue; }
+    const res = await tgApi(botToken, "sendMessage", {
+      chat_id: uid,
+      parse_mode: "HTML",
+      text: buildDisappearingPromoText(promo.code),
+      reply_markup: {
+        inline_keyboard: [[{ text: "🎁 Активировать промокод", callback_data: `redeem:${promo.code}` }]]
+      }
+    });
+    if (res?.ok) { if (kv) await kv.put(markerKey, String(Date.now())); sent++; }
+    else failed++;
+    await new Promise((r) => setTimeout(r, 45));
+  }
+
+  const activationsUsed = await getPromoActivationCount(env, promo.code);
+  const maxActivations = Number(promo.maxActivations || PROMO_MAX_ACTIVATIONS);
+
+  await tgApi(botToken, "sendMessage", {
+    chat_id: adminChatId,
+    parse_mode: "HTML",
+    text:
+      `<b>📢 Рассылка промокода завершена</b>\n` +
+      `• Код: <code>${promo.code}</code>\n` +
+      `• Лимит активаций: <b>${activationsUsed} / ${maxActivations}</b>\n` +
+      `• Отправлено: <b>${sent}</b>\n` +
+      `• Пропущено: <b>${skipped}</b>\n` +
+      `• Ошибок: <b>${failed}</b>`
+  });
+}
+
+async function runOneTimePromoBroadcast(botToken, env, adminChatId, campaignId = "freedecember_2026") {
+  return runPromoCodeBroadcast(botToken, env, adminChatId, "FREEDECEMBER", campaignId);
+}
+
+async function runDecember50PromoBroadcast(botToken, env, adminChatId, campaignId = "december50_2026") {
+  return runPromoCodeBroadcast(botToken, env, adminChatId, "DECEMBER50", campaignId);
+}
     cursor = res.list_complete ? undefined : res.cursor;
   } while (cursor);
   return Array.from(ids);
@@ -1980,6 +2069,38 @@ async function runOneTimePromoBroadcast(botToken, env, adminChatId, campaignId =
     chat_id: adminChatId,
     parse_mode: "HTML",
     text: `<b>📢 Рассылка завершена</b>\n• Отправлено: <b>${sent}</b>\n• Пропущено: <b>${skipped}</b>\n• Ошибок: <b>${failed}</b>`
+  });
+}
+
+async function runDecember50PromoBroadcast(botToken, env, adminChatId, campaignId = "december50_2026") {
+  const kv = store(env);
+  const userIds = await listAllTelegramUserIds(env);
+  let sent = 0;
+  let skipped = 0;
+  let failed = 0;
+
+  for (const uid of userIds) {
+    const markerKey = `broadcast_sent:${campaignId}:${uid}`;
+    if (kv && (await kv.get(markerKey))) { skipped++; continue; }
+    const res = await tgApi(botToken, "sendMessage", {
+      chat_id: uid,
+      parse_mode: "HTML",
+      text:
+        `<b>🎁 Скидка 50% на подписку WLVPN!</b>\n\n` +
+        `Активируйте промокод <code>DECEMBER50</code> и получите скидку <b>50%</b> на покупку подписки.`,
+      reply_markup: {
+        inline_keyboard: [[{ text: "🎟 Активировать DECEMBER50", callback_data: "redeem:DECEMBER50" }]]
+      }
+    });
+    if (res?.ok) { if (kv) await kv.put(markerKey, String(Date.now())); sent++; }
+    else failed++;
+    await new Promise((r) => setTimeout(r, 45));
+  }
+
+  await tgApi(botToken, "sendMessage", {
+    chat_id: adminChatId,
+    parse_mode: "HTML",
+    text: `<b>📢 Рассылка DECEMBER50 завершена</b>\n• Отправлено: <b>${sent}</b>\n• Пропущено: <b>${skipped}</b>\n• Ошибок: <b>${failed}</b>`
   });
 }
 
@@ -2119,13 +2240,14 @@ export async function handleTelegramUpdate(env, update, origin) {
       if (text === "/devices") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showDevices(botToken, env, chatId, userId, incomingMsgId); return; }
       if (text === "/tariffs" || text === "/buy") { const kv = store(env); if (kv) await kv.delete(promoStateKey(userId)); await showTariffs(botToken, env, chatId, incomingMsgId, userId); return; }
       if (text === "/promo") { await showPromoPrompt(botToken, env, chatId, userId, incomingMsgId, "menu"); return; }
-      if (text.startsWith("/promo ")) { await redeemPromoCode(botToken, env, chatId, userId, text.slice(7).trim(), origin, incomingMsgId, "menu"); return; }
 
       const parsedAdmin = parseAdminCommandWithPass(text);
       const adminCommandSet = new Set([
         "/admin",
         "/setpromo",
         "/rassilka",
+        "/promo",
+        "/promodecember50",
         "/stats",
         "/subs",
         "/ban",
@@ -2373,6 +2495,28 @@ export async function handleTelegramUpdate(env, update, origin) {
           await runOneTimePromoBroadcast(botToken, env, chatId, campaignId);
           return;
         }
+        if (cmd === "/promo") {
+          const rawPromo = args[0] || "";
+          const campaignId = args[1] || "";
+          if (!rawPromo) {
+            await tgApi(botToken, "sendMessage", {
+              chat_id: chatId,
+              parse_mode: "HTML",
+              text: "⚠️ Укажите промокод: <code>/promo december50</code> или <code>/promo november20</code>",
+              reply_markup: getAdminPanelKeyboard()
+            });
+            return;
+          }
+          await tgApi(botToken, "sendMessage", { chat_id: chatId, parse_mode: "HTML", text: `⏳ Запускаю промо-рассылку...` });
+          await runPromoCodeBroadcast(botToken, env, chatId, rawPromo, campaignId);
+          return;
+        }
+        if (cmd === "/promodecember50") {
+          const campaignId = args[0] || "december50_2026";
+          await tgApi(botToken, "sendMessage", { chat_id: chatId, parse_mode: "HTML", text: `⏳ Запускаю промо-рассылку...` });
+          await runDecember50PromoBroadcast(botToken, env, chatId, campaignId);
+          return;
+        }
         if (cmd === "/addsub") {
           const res = await issueSubscriptionByTarget(env, args[0], Number(args[1] || 30), origin, "paid");
           await tgApi(botToken, "sendMessage", {
@@ -2383,7 +2527,7 @@ export async function handleTelegramUpdate(env, update, origin) {
           });
           return;
         }
-      }
+      if (text.startsWith("/promo ")) { await redeemPromoCode(botToken, env, chatId, userId, text.slice(7).trim(), origin, incomingMsgId, "menu"); return; }
 
       const kv = store(env);
       if (text && !text.startsWith("/") && kv) {
