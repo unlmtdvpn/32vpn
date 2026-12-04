@@ -5,6 +5,43 @@ let cachedSiteModule = null;
 let cachedAdminModule = null;
 let cachedServersModule = null;
 
+/**
+ * Получает привязку KV из окружения (приоритет: env.KV, резерв: env.SUBS_KV или первый доступный KV-биндинг).
+ */
+function getKvBinding(env, customName) {
+  if (!env || typeof env !== "object") return null;
+
+  if (customName && typeof customName === "string") {
+    const trimmed = customName.trim();
+    if (trimmed && env[trimmed] && typeof env[trimmed].get === "function") {
+      return env[trimmed];
+    }
+  }
+
+  if (env.KV && typeof env.KV.get === "function") {
+    return env.KV;
+  }
+
+  if (env.SUBS_KV && typeof env.SUBS_KV.get === "function") {
+    return env.SUBS_KV;
+  }
+
+  for (const key of Object.keys(env)) {
+    const candidate = env[key];
+    if (
+      candidate &&
+      typeof candidate === "object" &&
+      typeof candidate.get === "function" &&
+      typeof candidate.put === "function" &&
+      typeof candidate.list === "function"
+    ) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
 async function loadSiteModule() {
   if (cachedSiteModule !== null) return cachedSiteModule;
   try {
@@ -138,7 +175,12 @@ function safeParseSubscription(raw, token) {
 
     return {
       token: sanitizeToken(parsed.token || token),
-      name: typeof parsed.name === "string" ? parsed.name : (typeof parsed.label === "string" ? parsed.label : ""),
+      name:
+        typeof parsed.name === "string"
+          ? parsed.name
+          : typeof parsed.label === "string"
+          ? parsed.label
+          : "",
       label: typeof parsed.label === "string" ? parsed.label : "",
       source: parsed.source === "telegram" ? "telegram" : "manual",
       enabled: parsed.enabled !== false,
@@ -186,7 +228,7 @@ async function safeKvPut(kv, key, value) {
   try {
     await kv.put(key, typeof value === "string" ? value : JSON.stringify(value));
   } catch (err) {
-    console.error(`SUBS_KV.put failed for ${key}:`, err);
+    console.error(`KV.put failed for ${key}:`, err);
   }
 }
 
@@ -232,10 +274,10 @@ async function handleSubscription(request, env, token, isDirectGet) {
     }
 
     const serversMod = await loadServersModule();
-    const kv = env?.SUBS_KV;
+    const kv = getKvBinding(env);
 
     if (!kv || typeof kv.get !== "function") {
-      console.error("SUBS_KV binding is missing");
+      console.error("KV binding is missing");
       return new Response(JSON.stringify({ error: "KV storage unavailable" }), {
         status: 503,
         headers: { "Content-Type": "application/json; charset=utf-8" },
@@ -247,7 +289,7 @@ async function handleSubscription(request, env, token, isDirectGet) {
     try {
       rawSub = await kv.get(kvKey);
     } catch (err) {
-      console.error(`SUBS_KV.get failed for ${kvKey}:`, err);
+      console.error(`KV.get failed for ${kvKey}:`, err);
       return new Response(JSON.stringify({ error: "Storage read error" }), {
         status: 500,
         headers: { "Content-Type": "application/json; charset=utf-8" },
@@ -357,9 +399,9 @@ async function handleDeviceDelete(request, env, token) {
       });
     }
 
-    const kv = env?.SUBS_KV;
+    const kv = getKvBinding(env);
     if (!kv || typeof kv.get !== "function") {
-      return new Response(JSON.stringify({ error: "SUBS_KV unavailable" }), {
+      return new Response(JSON.stringify({ error: "KV unavailable" }), {
         status: 503,
         headers: { "Content-Type": "application/json; charset=utf-8" },
       });
@@ -432,14 +474,14 @@ export default {
       const url = new URL(request.url);
       const pathname = url.pathname.replace(/\/+$/, "") || "/";
 
-      // 1. Витрина сайта
+      // 1. Сайт на /
       if (pathname === "/" || pathname === "/index.html") {
         const siteMod = await loadSiteModule();
         if (siteMod) {
           return await siteMod.handleSiteRequest(request, env, ctx);
         }
         return new Response(
-          "<!doctype html><html lang='ru'><head><meta charset='utf-8'><title>WLVPN</title></head><body><h1>WLVPN</h1><p>Витрина временно недоступна (модуль site.js не загружен).</p></body></html>",
+          `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>WLVPN</title></head><body><div>WLVPN</div><div>${url.hostname || ""}</div></body></html>`,
           {
             status: 200,
             headers: { "Content-Type": "text/html; charset=utf-8" },
