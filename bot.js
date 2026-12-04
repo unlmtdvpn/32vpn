@@ -1,3 +1,4 @@
+```javascript
 const REQUIRED_CHANNEL = "@wlvpn_official";
 const REQUIRED_CHANNEL_URL = "https://t.me/wlvpn_official";
 const SUPPORT_USERNAME = "wlhosting_support";
@@ -1529,23 +1530,6 @@ export async function handleTelegramWebhook(request, env, ctx) {
   runTask(() => ensureDefaultMenuButton(botToken, activeChatId));
 
   try {
-    update = await request.json();
-  } catch (_) {
-    return new Response(JSON.stringify({ ok: false, error: "Invalid JSON" }), {
-      status: 400,
-      headers: { "Content-Type": "application/json; charset=utf-8" },
-    });
-  }
-
-  const runTask = (fn) => {
-    const p = Promise.resolve().then(fn).catch((err) => console.error("Bot task error:", err));
-    if (ctx && typeof ctx.waitUntil === "function") {
-      ctx.waitUntil(p);
-    }
-    return p;
-  };
-
-  try {
     if (update?.message) {
       const msg = update.message;
       const chatId = msg.chat?.id;
@@ -2214,3 +2198,4 @@ export async function handleTelegramWebhook(request, env, ctx) {
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   }
 }
+```
