@@ -334,6 +334,7 @@ async function ensureDefaultMenuButton(botToken, chatId = null) {
 }
 
 const PLANS = [
+  { id: "m1", title: "1 месяц", days: 30, price: "120 ₽", priceNum: 120, periodDiscount: 0, devices: 6 },
   { id: "m3", title: "3 месяца", days: 90, price: "360 ₽", priceNum: 360, periodDiscount: 10, devices: 6 },
   { id: "m6", title: "6 месяцев", days: 180, price: "720 ₽", priceNum: 720, periodDiscount: 20, devices: 6 },
   { id: "m9", title: "9 месяцев", days: 270, price: "1 080 ₽", priceNum: 1080, periodDiscount: 35, devices: 6 },
