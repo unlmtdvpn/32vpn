@@ -1,3 +1,4 @@
+```javascript
 const REQUIRED_CHANNEL = "@wlvpn_official";
 const REQUIRED_CHANNEL_URL = "https://t.me/wlvpn_official";
 const SUPPORT_USERNAME = "wlhosting_support";
@@ -1061,7 +1062,7 @@ async function sendReferralScreen(botToken, kv, chatId, fromUser, env) {
 
 async function sendMySubscriptionScreen(botToken, kv, chatId, fromUser, env, request) {
   const userId = fromUser?.id;
-  const sub = await syncUserSubscriptionWithStorage(kv, fromUser) || (await getUserSubscription(kv, userId, fromUser));
+  const sub = (await syncUserSubscriptionWithStorage(kv, fromUser)) || (await getUserSubscription(kv, userId, fromUser));
   const origin = getPublicOrigin(env, request);
 
   if (!sub) {
@@ -1237,7 +1238,7 @@ async function sendPlanInvoiceScreen(botToken, kv, chatId, fromUser, planId, env
 
 async function sendDevicesScreen(botToken, kv, chatId, fromUser) {
   const userId = fromUser?.id;
-  const sub = await syncUserSubscriptionWithStorage(kv, fromUser) || (await getUserSubscription(kv, userId, fromUser));
+  const sub = (await syncUserSubscriptionWithStorage(kv, fromUser)) || (await getUserSubscription(kv, userId, fromUser));
 
   if (!sub) {
     const text = `📱 <b>Мои устройства</b>\n\nУ вас пока нет подписки. Сначала оформите подписку или активируйте пробный период.`;
@@ -2197,3 +2198,4 @@ export async function handleTelegramWebhook(request, env, ctx) {
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   }
 }
+```
