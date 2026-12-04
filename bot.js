@@ -4,9 +4,11 @@ const DEFAULT_PRIVACY_URL = "https://telegra.ph/Politika-konfidencialnosti-12-01
 const DEFAULT_MENU_PHOTO = "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/picture2.png";
 const DEFAULT_PLANS_PHOTO = "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/picture3.jpg";
 const DEFAULT_SUPPORT_USERNAME = "snokyu";
+const DEFAULT_REQUIRED_CHANNEL = "@wlvpn_official";
 const TRIAL_DAYS = 3;
 
 const ACCEPT_CALLBACK_DATA = "wlvpn:accept_agreement";
+const CHECK_CHANNEL_CALLBACK = "wlvpn:check_channel";
 const BACK_MENU_CALLBACK = "wlvpn:menu";
 const TRIAL_CALLBACK = "wlvpn:trial";
 const BUY_LIST_CALLBACK = "wlvpn:buy_list";
@@ -40,6 +42,37 @@ function getSupportUsername(env) {
 function getDefaultDeviceLimit(env) {
   const n = Number(env?.DEFAULT_DEVICE_LIMIT);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 3;
+}
+
+function getRequiredChannel(env) {
+  const raw = String(
+    env?.REQUIRED_CHANNEL ||
+      env?.CHANNEL_USERNAME ||
+      env?.CHANNEL_ID ||
+      env?.TG_CHANNEL ||
+      DEFAULT_REQUIRED_CHANNEL
+  ).trim();
+  if (!raw) return DEFAULT_REQUIRED_CHANNEL;
+  if (/^-?\d+$/.test(raw)) return raw;
+  const cleaned = raw
+    .replace(/^https?:\/\/t\.me\/(?:s\/)?/i, "")
+    .replace(/^@+/, "")
+    .split("/")[0]
+    .trim();
+  return cleaned ? `@${cleaned}` : DEFAULT_REQUIRED_CHANNEL;
+}
+
+function getChannelUrl(channelRef, env) {
+  const explicitUrl = String(env?.CHANNEL_URL || env?.REQUIRED_CHANNEL_URL || "").trim();
+  if (explicitUrl) return explicitUrl;
+  if (!channelRef) return "";
+  if (channelRef.startsWith("@")) {
+    return `https://t.me/${channelRef.slice(1)}`;
+  }
+  const cleanInvite = String(env?.CHANNEL_INVITE_URL || "").trim();
+  if (cleanInvite) return cleanInvite;
+  const numericId = channelRef.replace(/^-100/, "");
+  return `https://t.me/c/${numericId}/1`;
 }
 
 function getPublicOrigin(request, env) {
@@ -99,25 +132,73 @@ async function callTelegram(token, method, payload) {
   return data;
 }
 
-async function sendScreen(token, chatId, { photo, text, caption, replyMarkup }) {
+async function deletePreviousBotMessage(token, kv, chatId, excludeMessageId = null) {
+  if (!chatId) return;
+  let lastMsgId = null;
+
+  if (kv && typeof kv.get === "function") {
+    try {
+      const raw = await kv.get(`tg:last_bot_msg:${chatId}`);
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        lastMsgId = parsed;
+      }
+    } catch (_) {}
+  }
+
+  const idsToDelete = new Set();
+  if (lastMsgId) idsToDelete.add(lastMsgId);
+  if (excludeMessageId && Number(excludeMessageId) > 0) {
+    idsToDelete.add(Number(excludeMessageId));
+  }
+
+  for (const msgId of idsToDelete) {
+    try {
+      await callTelegram(token, "deleteMessage", {
+        chat_id: chatId,
+        message_id: msgId,
+      });
+    } catch (_) {}
+  }
+}
+
+async function saveLastBotMessageId(kv, chatId, sentData) {
+  const msgId = Number(sentData?.result?.message_id);
+  if (!chatId || !Number.isFinite(msgId) || msgId <= 0) return;
+  if (kv && typeof kv.put === "function") {
+    try {
+      await kv.put(`tg:last_bot_msg:${chatId}`, String(msgId));
+    } catch (_) {}
+  }
+}
+
+async function sendScreen(token, kv, chatId, { photo, text, caption, replyMarkup }, triggerMessageId = null) {
+  await deletePreviousBotMessage(token, kv, chatId, triggerMessageId);
+
   const cleanPhoto = String(photo || "").trim();
   const isPlaceholder = !cleanPhoto || cleanPhoto.includes("placeholder-");
+  let sent = null;
+
   if (!isPlaceholder) {
-    return await callTelegram(token, "sendPhoto", {
+    sent = await callTelegram(token, "sendPhoto", {
       chat_id: chatId,
       photo: cleanPhoto,
       caption: caption ?? text ?? "",
       parse_mode: "HTML",
       reply_markup: replyMarkup,
     });
+  } else {
+    sent = await callTelegram(token, "sendMessage", {
+      chat_id: chatId,
+      text: text ?? caption ?? "",
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      reply_markup: replyMarkup,
+    });
   }
-  return await callTelegram(token, "sendMessage", {
-    chat_id: chatId,
-    text: text ?? caption ?? "",
-    parse_mode: "HTML",
-    disable_web_page_preview: true,
-    reply_markup: replyMarkup,
-  });
+
+  await saveLastBotMessageId(kv, chatId, sent);
+  return sent;
 }
 
 function buildAgreementMessage(env) {
@@ -148,15 +229,79 @@ function buildAgreementMessage(env) {
   return { photo, text, replyMarkup };
 }
 
-async function sendAgreementScreen(token, chatId, env) {
+async function sendAgreementScreen(token, kv, chatId, env, triggerMessageId = null) {
   const screen = buildAgreementMessage(env);
-  return await sendScreen(token, chatId, screen);
+  return await sendScreen(token, kv, chatId, screen, triggerMessageId);
 }
 
 async function hasAcceptedAgreement(kv, userId) {
   if (!kv || typeof kv.get !== "function" || !userId) return false;
   const raw = await kv.get(`tg:agreed:${userId}`);
   return Boolean(raw);
+}
+
+async function isUserSubscribedToChannel(token, userId, env) {
+  const channel = getRequiredChannel(env);
+  if (!channel) return true;
+  if (!userId) return false;
+
+  const data = await callTelegram(token, "getChatMember", {
+    chat_id: channel,
+    user_id: userId,
+  });
+  const status = String(data?.result?.status || "").toLowerCase();
+  if (!data?.ok || !status) return false;
+
+  if (status === "creator" || status === "administrator" || status === "member") {
+    return true;
+  }
+  if (status === "restricted") {
+    return data.result?.is_member !== false;
+  }
+  return false;
+}
+
+async function sendChannelRequiredScreen(token, kv, chatId, env, triggerMessageId = null) {
+  const channel = getRequiredChannel(env);
+  const channelUrl = getChannelUrl(channel, env);
+  const channelLabel = channel.startsWith("@") ? channel : "наш Telegram-канал";
+
+  const text =
+    "<b>Подпишитесь на канал</b>\n\n" +
+    `Для доступа к боту подпишитесь на канал <b>${channelLabel}</b> и нажмите <b>«Проверить»</b>.`;
+
+  const rows = [];
+  if (channelUrl) {
+    rows.push([{ text: "📢 Канал", url: channelUrl }]);
+  }
+  rows.push([{ text: "✅ Проверить", callback_data: CHECK_CHANNEL_CALLBACK }]);
+  rows.push(supportButtonRow(env));
+
+  return await sendScreen(
+    token,
+    kv,
+    chatId,
+    {
+      text,
+      replyMarkup: { inline_keyboard: rows },
+    },
+    triggerMessageId
+  );
+}
+
+async function ensureChannelOrMenu(token, kv, chatId, fromUser, env, noticeText = "", triggerMessageId = null) {
+  const userId = fromUser?.id;
+  const subscribed = await isUserSubscribedToChannel(token, userId, env);
+  if (!subscribed) {
+    if (chatId) {
+      await sendChannelRequiredScreen(token, kv, chatId, env, triggerMessageId);
+    }
+    return false;
+  }
+  if (chatId) {
+    await sendMainMenu(token, kv, chatId, fromUser, env, noticeText, triggerMessageId);
+  }
+  return true;
 }
 
 async function markAgreementAccepted(kv, userId, fromUser) {
@@ -203,31 +348,89 @@ function parseSubRecord(raw, fallbackToken = "") {
 
 async function getUserSubscription(kv, userId) {
   if (!kv || typeof kv.get !== "function" || !userId) return null;
-  const mappedToken = sanitizeToken(await kv.get(`tg:user_sub:${userId}`));
+  const targetId = String(userId).trim();
+
+  const mappedToken = sanitizeToken(await kv.get(`tg:user_sub:${targetId}`));
   if (mappedToken) {
     const sub = parseSubRecord(await kv.get(`sub:${mappedToken}`), mappedToken);
     if (sub) return sub;
   }
+
+  if (typeof kv.list === "function") {
+    let cursor = undefined;
+    do {
+      const page = await kv.list({ prefix: "sub:", cursor, limit: 200 });
+      for (const k of page.keys || []) {
+        const tok = sanitizeToken(k.name);
+        if (!tok) continue;
+        const sub = parseSubRecord(await kv.get(k.name), tok);
+        if (sub && sub.tgUserId !== null && String(sub.tgUserId).trim() === targetId) {
+          if (typeof kv.put === "function") {
+            try {
+              await kv.put(`tg:user_sub:${targetId}`, sub.token);
+            } catch (_) {}
+          }
+          return sub;
+        }
+      }
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+  }
+
   return null;
 }
 
 async function hasUsedTrial(kv, userId) {
   if (!kv || typeof kv.get !== "function" || !userId) return false;
-  return Boolean(await kv.get(`tg:trial_used:${userId}`));
+  const targetId = String(userId).trim();
+  if (await kv.get(`tg:trial_used:${targetId}`)) {
+    return true;
+  }
+
+  const mappedSub = await getUserSubscription(kv, targetId);
+  if (mappedSub && mappedSub.planType === "trial") {
+    return true;
+  }
+
+  if (typeof kv.list === "function") {
+    let cursor = undefined;
+    do {
+      const page = await kv.list({ prefix: "sub:", cursor, limit: 200 });
+      for (const k of page.keys || []) {
+        const tok = sanitizeToken(k.name);
+        if (!tok) continue;
+        const sub = parseSubRecord(await kv.get(k.name), tok);
+        if (sub && sub.planType === "trial" && String(sub.tgUserId || "").trim() === targetId) {
+          if (typeof kv.put === "function") {
+            try {
+              await kv.put(`tg:trial_used:${targetId}`, String(sub.updatedAt || Math.floor(Date.now() / 1000)));
+              await kv.put(`tg:user_sub:${targetId}`, sub.token);
+            } catch (_) {}
+          }
+          return true;
+        }
+      }
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+  }
+
+  return false;
 }
 
 async function createTrialSubscription(kv, fromUser, env) {
   const userId = fromUser?.id;
   if (!kv || typeof kv.put !== "function" || !userId) return null;
+  const targetId = String(userId).trim();
 
-  const existing = await getUserSubscription(kv, userId);
-  if (existing && existing.expire > Math.floor(Date.now() / 1000)) {
-    return { alreadyActive: true, sub: existing };
+  const usedTrial = await hasUsedTrial(kv, targetId);
+  if (usedTrial) {
+    const existing = await getUserSubscription(kv, targetId);
+    return { trialAlreadyUsed: true, sub: existing };
   }
 
-  const usedTrial = await hasUsedTrial(kv, userId);
-  if (usedTrial) {
-    return { trialAlreadyUsed: true, sub: existing };
+  const existing = await getUserSubscription(kv, targetId);
+  if (existing && existing.expire > Math.floor(Date.now() / 1000)) {
+    return { alreadyActive: true, sub: existing };
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -254,8 +457,8 @@ async function createTrialSubscription(kv, fromUser, env) {
   };
 
   await kv.put(`sub:${token}`, JSON.stringify(record));
-  await kv.put(`tg:user_sub:${userId}`, token);
-  await kv.put(`tg:trial_used:${userId}`, String(nowSec));
+  await kv.put(`tg:user_sub:${targetId}`, token);
+  await kv.put(`tg:trial_used:${targetId}`, String(nowSec));
 
   return { created: true, sub: record };
 }
@@ -289,7 +492,7 @@ function formatPlanLabel(sub) {
   return sub?.planType === "trial" ? "Пробный период (3 дня)" : "Платная подписка";
 }
 
-async function sendMainMenu(token, chatId, fromUser, env, noticeText = "") {
+async function sendMainMenu(token, kv, chatId, fromUser, env, noticeText = "", triggerMessageId = null) {
   const photo = normalizeImageUrl(env?.MENU_PHOTO_URL, DEFAULT_MENU_PHOTO);
   const name = fromUser?.first_name ? `, ${fromUser.first_name}` : "";
   const prefix = noticeText ? `${noticeText}\n\n` : "";
@@ -306,10 +509,10 @@ async function sendMainMenu(token, chatId, fromUser, env, noticeText = "") {
     ],
   };
 
-  return await sendScreen(token, chatId, { photo, text, replyMarkup });
+  return await sendScreen(token, kv, chatId, { photo, text, replyMarkup }, triggerMessageId);
 }
 
-async function sendBuyPlansScreen(token, chatId, env) {
+async function sendBuyPlansScreen(token, kv, chatId, env, triggerMessageId = null) {
   const photo = normalizeImageUrl(env?.PLANS_PHOTO_URL, DEFAULT_PLANS_PHOTO);
   const text =
     "<b>Выбор тарифа подписки</b>\n\n" +
@@ -330,10 +533,10 @@ async function sendBuyPlansScreen(token, chatId, env) {
     ],
   };
 
-  return await sendScreen(token, chatId, { photo, text, replyMarkup });
+  return await sendScreen(token, kv, chatId, { photo, text, replyMarkup }, triggerMessageId);
 }
 
-async function sendPaymentScreen(token, chatId, fromUser, plan, env) {
+async function sendPaymentScreen(token, kv, chatId, fromUser, plan, env, triggerMessageId = null) {
   const supportUsername = getSupportUsername(env);
   const userId = fromUser?.id || "";
   const payMessage =
@@ -356,16 +559,10 @@ async function sendPaymentScreen(token, chatId, fromUser, plan, env) {
     ],
   };
 
-  return await callTelegram(token, "sendMessage", {
-    chat_id: chatId,
-    text,
-    parse_mode: "HTML",
-    reply_markup: replyMarkup,
-  });
+  return await sendScreen(token, kv, chatId, { text, replyMarkup }, triggerMessageId);
 }
 
-async function sendMySubscriptionScreen(token, chatId, fromUser, env, request) {
-  const kv = getKv(env);
+async function sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, triggerMessageId = null) {
   const userId = fromUser?.id;
   const sub = await getUserSubscription(kv, userId);
 
@@ -384,12 +581,7 @@ async function sendMySubscriptionScreen(token, chatId, fromUser, env, request) {
       ],
     };
 
-    return await callTelegram(token, "sendMessage", {
-      chat_id: chatId,
-      text,
-      parse_mode: "HTML",
-      reply_markup: replyMarkup,
-    });
+    return await sendScreen(token, kv, chatId, { text, replyMarkup }, triggerMessageId);
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -424,32 +616,29 @@ async function sendMySubscriptionScreen(token, chatId, fromUser, env, request) {
     ],
   };
 
-  return await callTelegram(token, "sendMessage", {
-    chat_id: chatId,
-    text,
-    parse_mode: "HTML",
-    disable_web_page_preview: true,
-    reply_markup: replyMarkup,
-  });
+  return await sendScreen(token, kv, chatId, { text, replyMarkup }, triggerMessageId);
 }
 
-async function sendMyDevicesScreen(token, chatId, fromUser, env) {
-  const kv = getKv(env);
+async function sendMyDevicesScreen(token, kv, chatId, fromUser, env, triggerMessageId = null) {
   const userId = fromUser?.id;
   const sub = await getUserSubscription(kv, userId);
 
   if (!sub) {
-    return await callTelegram(token, "sendMessage", {
-      chat_id: chatId,
-      text: "<b>Мои устройства</b>\n\nПодписка не найдена.",
-      parse_mode: "HTML",
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: "⬅️ Назад к подписке", callback_data: MY_SUB_CALLBACK }],
-          supportButtonRow(env),
-        ],
+    return await sendScreen(
+      token,
+      kv,
+      chatId,
+      {
+        text: "<b>Мои устройства</b>\n\nПодписка не найдена.",
+        replyMarkup: {
+          inline_keyboard: [
+            [{ text: "⬅️ Назад к подписке", callback_data: MY_SUB_CALLBACK }],
+            supportButtonRow(env),
+          ],
+        },
       },
-    });
+      triggerMessageId
+    );
   }
 
   const devices = Array.isArray(sub.devices) ? sub.devices : [];
@@ -488,12 +677,7 @@ async function sendMyDevicesScreen(token, chatId, fromUser, env) {
     ],
   };
 
-  return await callTelegram(token, "sendMessage", {
-    chat_id: chatId,
-    text: bodyText,
-    parse_mode: "HTML",
-    reply_markup: replyMarkup,
-  });
+  return await sendScreen(token, kv, chatId, { text: bodyText, replyMarkup }, triggerMessageId);
 }
 
 async function rotateUserToken(kv, userId, env) {
@@ -565,16 +749,20 @@ export async function handleBotUpdate(update, env, request) {
     const fromUser = cq.from || {};
     const userId = fromUser.id;
     const chatId = cq.message?.chat?.id || userId;
+    const msgId = cq.message?.message_id || null;
 
     if (data === ACCEPT_CALLBACK_DATA && userId) {
       await markAgreementAccepted(kv, userId, fromUser);
+      const subscribed = await isUserSubscribedToChannel(token, userId, env);
       await callTelegram(token, "answerCallbackQuery", {
         callback_query_id: cq.id,
-        text: "Соглашение принято",
-        show_alert: false,
+        text: subscribed
+          ? "Соглашение принято"
+          : "Подпишитесь на канал",
+        show_alert: !subscribed,
       });
       if (chatId) {
-        await sendMainMenu(token, chatId, fromUser, env);
+        await ensureChannelOrMenu(token, kv, chatId, fromUser, env, "", msgId);
       }
       return { ok: true };
     }
@@ -587,14 +775,40 @@ export async function handleBotUpdate(update, env, request) {
         show_alert: false,
       });
       if (chatId) {
-        await sendAgreementScreen(token, chatId, env);
+        await sendAgreementScreen(token, kv, chatId, env, msgId);
+      }
+      return { ok: true };
+    }
+
+    if (data === CHECK_CHANNEL_CALLBACK) {
+      const subscribed = await isUserSubscribedToChannel(token, userId, env);
+      await callTelegram(token, "answerCallbackQuery", {
+        callback_query_id: cq.id,
+        text: subscribed ? "Подписка на канал подтверждена!" : "Подпишитесь на канал",
+        show_alert: !subscribed,
+      });
+      if (chatId) {
+        await ensureChannelOrMenu(token, kv, chatId, fromUser, env, "", msgId);
+      }
+      return { ok: true };
+    }
+
+    const subscribed = await isUserSubscribedToChannel(token, userId, env);
+    if (!subscribed) {
+      await callTelegram(token, "answerCallbackQuery", {
+        callback_query_id: cq.id,
+        text: "Подпишитесь на канал",
+        show_alert: true,
+      });
+      if (chatId) {
+        await sendChannelRequiredScreen(token, kv, chatId, env, msgId);
       }
       return { ok: true };
     }
 
     if (data === BACK_MENU_CALLBACK) {
       await callTelegram(token, "answerCallbackQuery", { callback_query_id: cq.id });
-      if (chatId) await sendMainMenu(token, chatId, fromUser, env);
+      if (chatId) await sendMainMenu(token, kv, chatId, fromUser, env, "", msgId);
       return { ok: true };
     }
 
@@ -606,7 +820,7 @@ export async function handleBotUpdate(update, env, request) {
           text: "Пробный период уже был использован",
           show_alert: true,
         });
-        if (chatId) await sendMySubscriptionScreen(token, chatId, fromUser, env, request);
+        if (chatId) await sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, msgId);
         return { ok: true };
       }
       if (res?.alreadyActive) {
@@ -615,7 +829,7 @@ export async function handleBotUpdate(update, env, request) {
           text: "У вас уже есть активная подписка",
           show_alert: true,
         });
-        if (chatId) await sendMySubscriptionScreen(token, chatId, fromUser, env, request);
+        if (chatId) await sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, msgId);
         return { ok: true };
       }
       await callTelegram(token, "answerCallbackQuery", {
@@ -623,13 +837,13 @@ export async function handleBotUpdate(update, env, request) {
         text: "Пробный период на 3 дня активирован!",
         show_alert: false,
       });
-      if (chatId) await sendMySubscriptionScreen(token, chatId, fromUser, env, request);
+      if (chatId) await sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, msgId);
       return { ok: true };
     }
 
     if (data === BUY_LIST_CALLBACK) {
       await callTelegram(token, "answerCallbackQuery", { callback_query_id: cq.id });
-      if (chatId) await sendBuyPlansScreen(token, chatId, env);
+      if (chatId) await sendBuyPlansScreen(token, kv, chatId, env, msgId);
       return { ok: true };
     }
 
@@ -638,20 +852,20 @@ export async function handleBotUpdate(update, env, request) {
       const plan = PLANS.find((p) => p.id === planId);
       await callTelegram(token, "answerCallbackQuery", { callback_query_id: cq.id });
       if (chatId && plan) {
-        await sendPaymentScreen(token, chatId, fromUser, plan, env);
+        await sendPaymentScreen(token, kv, chatId, fromUser, plan, env, msgId);
       }
       return { ok: true };
     }
 
     if (data === MY_SUB_CALLBACK) {
       await callTelegram(token, "answerCallbackQuery", { callback_query_id: cq.id });
-      if (chatId) await sendMySubscriptionScreen(token, chatId, fromUser, env, request);
+      if (chatId) await sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, msgId);
       return { ok: true };
     }
 
     if (data === MY_DEVICES_CALLBACK) {
       await callTelegram(token, "answerCallbackQuery", { callback_query_id: cq.id });
-      if (chatId) await sendMyDevicesScreen(token, chatId, fromUser, env);
+      if (chatId) await sendMyDevicesScreen(token, kv, chatId, fromUser, env, msgId);
       return { ok: true };
     }
 
@@ -662,7 +876,7 @@ export async function handleBotUpdate(update, env, request) {
         text: rotated ? "Ссылка обновлена" : "Подписка не найдена",
         show_alert: false,
       });
-      if (chatId) await sendMySubscriptionScreen(token, chatId, fromUser, env, request);
+      if (chatId) await sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, msgId);
       return { ok: true };
     }
 
@@ -675,7 +889,7 @@ export async function handleBotUpdate(update, env, request) {
         text: dev ? (dev.blocked ? "Устройство заблокировано" : "Устройство разблокировано") : "Готово",
         show_alert: false,
       });
-      if (chatId) await sendMyDevicesScreen(token, chatId, fromUser, env);
+      if (chatId) await sendMyDevicesScreen(token, kv, chatId, fromUser, env, msgId);
       return { ok: true };
     }
 
@@ -688,24 +902,25 @@ export async function handleBotUpdate(update, env, request) {
     const chatId = msg.chat.id;
     const userId = msg.from?.id;
     const text = String(msg.text || "").trim();
+    const msgId = msg.message_id || null;
 
     if (text.startsWith("/start")) {
       const agreed = await hasAcceptedAgreement(kv, userId);
       if (agreed) {
-        await sendMainMenu(token, chatId, msg.from, env);
+        await ensureChannelOrMenu(token, kv, chatId, msg.from, env, "", msgId);
       } else {
-        await sendAgreementScreen(token, chatId, env);
+        await sendAgreementScreen(token, kv, chatId, env, msgId);
       }
       return { ok: true };
     }
 
     const agreed = await hasAcceptedAgreement(kv, userId);
     if (!agreed) {
-      await sendAgreementScreen(token, chatId, env);
+      await sendAgreementScreen(token, kv, chatId, env, msgId);
       return { ok: true };
     }
 
-    await sendMainMenu(token, chatId, msg.from, env);
+    await ensureChannelOrMenu(token, kv, chatId, msg.from, env, "", msgId);
   }
 
   return { ok: true };
