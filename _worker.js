@@ -84,21 +84,38 @@ function computeStatus(sub) {
   return "active";
 }
 
-function buildSubscriptionHeaders(sub, status) {
-  const isBlocked = status !== "active";
-  const titleText = isBlocked
+// Формируем Subscription-Userinfo в стиле исходного воркера:
+// total=0 оставляем безлимитным (не ограничиваем трафик в клиентах), expire передаёт дату окончания
+function subUserinfo(sub) {
+  const used = Math.round(Number(sub?.used) || 0);
+  const expire = Math.round(Number(sub?.expire) || 0);
+  return `upload=0; download=${used}; total=0; expire=${expire}`;
+}
+
+// Заголовки подписки как в присланном воркере + корректное название и безлимит трафика
+function buildClientHeaders(sub, isBlocked, updateHours) {
+  const rawTitle = isBlocked
     ? "Подписка истекла 🚫"
-    : (sub.name || "VPN Subscription");
+    : (sub?.name || "wlvpn");
 
-  const expireSec = Number(sub.expire) > 0 ? Number(sub.expire) : 0;
+  // Клиенты поддерживают base64:... для кириллицы/эмодзи и обычный текст для ASCII
+  const hasNonAscii = /[^\x20-\x7E]/.test(rawTitle);
+  const profileTitle = hasNonAscii
+    ? `base64:${encodeBase64Utf8(rawTitle)}`
+    : rawTitle;
 
-  // total=0 убирает лимит трафика в клиентах, expire передаёт дату окончания в отдельное поле
+  const announceText = isBlocked
+    ? "Подписка истекла или отключена 🚫"
+    : `${rawTitle} — безлимитный трафик`;
+
   return {
     "Content-Type": "application/json; charset=utf-8",
-    "Profile-Title": `base64:${encodeBase64Utf8(titleText)}`,
-    "Subscription-Userinfo": `upload=0; download=0; total=0; expire=${expireSec}`,
-    "Profile-Update-Interval": "12",
-    "Cache-Control": "no-store, no-cache, must-revalidate"
+    "Profile-Title": profileTitle,
+    "Profile-Update-Interval": String(updateHours),
+    "Subscription-Userinfo": subUserinfo(sub),
+    "announce": hasNonAscii ? `base64:${encodeBase64Utf8(announceText)}` : announceText,
+    "Cache-Control": "no-cache",
+    "Access-Control-Allow-Origin": "*"
   };
 }
 
@@ -175,6 +192,7 @@ function renderSubBrowserPage(sub) {
       <div>Статус: <b>${statusLabels[status] || status}</b></div>
       <div>Действует до: <b>${expText}</b></div>
       <div>Трафик: <b>Безлимит</b></div>
+      <div>Userinfo: <code>${subUserinfo(sub)}</code></div>
     </div>
   </div>
   ${devicesSection(sub.devices || [], Number(sub.deviceLimit) || 0)}
@@ -186,7 +204,7 @@ function renderSubBrowserPage(sub) {
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "no-store"
+      "Cache-Control": "no-cache"
     }
   });
 }
@@ -211,7 +229,6 @@ async function handleSubscription(request, env, token) {
   const sub = JSON.parse(rawSub);
   const ua = request.headers.get("user-agent") || "";
 
-  // Если открыто в браузере (не разрешённый VPN-клиент)
   if (!isAllowedClient(ua)) {
     if (/mozilla/i.test(ua)) {
       return renderSubBrowserPage(sub);
@@ -226,11 +243,10 @@ async function handleSubscription(request, env, token) {
   if (status !== "active") {
     return new Response(JSON.stringify(getExpiredServerArray(), null, 2), {
       status: 200,
-      headers: buildSubscriptionHeaders(sub, status)
+      headers: buildClientHeaders(sub, true, 1)
     });
   }
 
-  // Учёт устройств в формате старой админки: devices: [{ hwid, app, os, model, ua, last }]
   const info = parseClientInfo(request);
   const devices = Array.isArray(sub.devices) ? sub.devices : [];
   const limit = Math.max(0, Number(sub.deviceLimit) || 0);
@@ -241,7 +257,7 @@ async function handleSubscription(request, env, token) {
     if (limit > 0 && devices.length >= limit) {
       return new Response(JSON.stringify(buildDeviceLimitServerArray(), null, 2), {
         status: 200,
-        headers: buildSubscriptionHeaders(sub, "active")
+        headers: buildClientHeaders(sub, false, 1)
       });
     }
     devices.push({
@@ -268,12 +284,16 @@ async function handleSubscription(request, env, token) {
 
   return new Response(JSON.stringify(SERVERS, null, 2), {
     status: 200,
-    headers: buildSubscriptionHeaders(sub, "active")
+    headers: buildClientHeaders(sub, false, 6)
   });
 }
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, rawEnv, ctx) {
+    const env = { ...(rawEnv || {}) };
+    env.SUBS_KV = env.SUBS_KV || env.SUBS || env.KV;
+    env.SUBS = env.SUBS_KV;
+
     const url = new URL(request.url);
     const pathname = url.pathname;
 
@@ -285,7 +305,6 @@ export default {
       return handleAdminRequest(request, env, ctx);
     }
 
-    // Удаление устройства со страницы подписки /sub/<token>/device-delete
     const subDevDelMatch = pathname.match(/^\/sub\/([^/?#]+)\/device-delete\/?$/);
     if (subDevDelMatch && request.method.toUpperCase() === "POST") {
       const token = decodeURIComponent(subDevDelMatch[1]);
