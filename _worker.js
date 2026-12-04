@@ -64,21 +64,39 @@ function encodeBase64Utf8(str) {
   return btoa(bin);
 }
 
-function buildSubscriptionHeaders(sub, isExpiredOrDisabled) {
+function formatHeaderValue(text) {
+  if (/[^\x20-\x7E]/.test(text)) {
+    return `base64:${encodeBase64Utf8(text)}`;
+  }
+  return text;
+}
+
+function subUserinfo(sub) {
+  const used = Math.round(Number(sub?.used) || 0);
+  const expire = Math.round(
+    Number(sub?.expire) || (Number(sub?.expireAt) ? Math.floor(Number(sub.expireAt) / 1000) : 0)
+  );
+  return `upload=0; download=${used}; total=0; expire=${expire}`;
+}
+
+function buildSubscriptionHeaders(sub, isExpiredOrDisabled, updateHours = 12) {
   const titleText = isExpiredOrDisabled
     ? "Подписка истекла 🚫"
-    : (sub.name || "VPN Subscription");
+    : "WLVPN";
 
-  const expireSec = Number(sub.expireAt) > 0
-    ? Math.floor(Number(sub.expireAt) / 1000)
-    : 0;
+  const descriptionText = isExpiredOrDisabled
+    ? "Подписка истекла или отключена 🚫"
+    : "WLVPN — стабильный быстрый VPN";
 
   return {
     "Content-Type": "application/json; charset=utf-8",
-    "Profile-Title": `base64:${encodeBase64Utf8(titleText)}`,
-    "Subscription-Userinfo": `upload=0; download=0; total=0; expire=${expireSec}`,
-    "Profile-Update-Interval": String(sub.updateInterval || 12),
-    "Cache-Control": "no-store, no-cache, must-revalidate"
+    "Profile-Title": formatHeaderValue(titleText),
+    "Profile-Description": formatHeaderValue(descriptionText),
+    "announce": formatHeaderValue(descriptionText),
+    "Subscription-Userinfo": subUserinfo(sub),
+    "Profile-Update-Interval": String(updateHours),
+    "Cache-Control": "no-store, no-cache, must-revalidate",
+    "Access-Control-Allow-Origin": "*"
   };
 }
 
@@ -86,6 +104,9 @@ function fallbackExpiredServer() {
   return [
     {
       "remarks": "Подписка истекла 🚫",
+      "meta": {
+        "serverDescription": "WLVPN"
+      },
       "log": { "loglevel": "none" },
       "inbounds": [],
       "outbounds": [
@@ -138,9 +159,10 @@ async function handleSubscription(request, env, token) {
   }
 
   const sub = JSON.parse(rawSub);
-  const now = Date.now();
-  const isExpired = Number(sub.expireAt) > 0 && now >= Number(sub.expireAt);
-  const isDisabled = Boolean(sub.disabled);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expireSec = Number(sub.expire) || (Number(sub.expireAt) ? Math.floor(Number(sub.expireAt) / 1000) : 0);
+  const isExpired = expireSec > 0 && nowSec >= expireSec;
+  const isDisabled = sub.enabled !== undefined ? !Boolean(sub.enabled) : Boolean(sub.disabled);
   const serversMod = await loadOptionalModule("servers", "servers.js");
 
   if (isDisabled || isExpired) {
@@ -150,7 +172,7 @@ async function handleSubscription(request, env, token) {
 
     return new Response(JSON.stringify(expiredPayload, null, 2), {
       status: 200,
-      headers: buildSubscriptionHeaders(sub, true)
+      headers: buildSubscriptionHeaders(sub, true, 1)
     });
   }
 
@@ -167,10 +189,10 @@ async function handleSubscription(request, env, token) {
     }
     hwids.push(hwid);
     sub.hwids = hwids;
-    sub.lastSeenAt = now;
+    sub.lastSeenAt = Date.now();
     await env.SUBS_KV.put(kvKey, JSON.stringify(sub));
   } else {
-    sub.lastSeenAt = now;
+    sub.lastSeenAt = Date.now();
     await env.SUBS_KV.put(kvKey, JSON.stringify(sub));
   }
 
@@ -180,7 +202,7 @@ async function handleSubscription(request, env, token) {
 
   return new Response(JSON.stringify(serverList, null, 2), {
     status: 200,
-    headers: buildSubscriptionHeaders(sub, false)
+    headers: buildSubscriptionHeaders(sub, false, Number(sub.updateInterval) || 12)
   });
 }
 
@@ -200,7 +222,7 @@ export default {
       });
     }
 
-    if (pathname === "/adminn" || pathname === "/adminn/" || pathname.startsWith("/api/admin/")) {
+    if (pathname === "/adminn" || pathname === "/adminn/" || pathname.startsWith("/api/admin/") || pathname.startsWith("/adminn/api/")) {
       const adminMod = await loadOptionalModule("admin", "admin.js");
       if (adminMod && typeof adminMod.handleAdminRequest === "function") {
         return adminMod.handleAdminRequest(request, env, ctx);
