@@ -1,295 +1,493 @@
-const ALLOWED_CLIENT_PATTERNS = [
-  /happ/i,
-  /incy/i,
-  /v2raytun/i
-];
+const ALLOWED_CLIENTS = ["happ", "incy", "v2raytun"];
+const LAST_SEEN_THROTTLE_SEC = 300; // Обновляем lastSeenAt не чаще раза в 5 минут
 
-const moduleCache = {
-  servers: undefined,
-  admin: undefined,
-  site: undefined
-};
+let cachedSiteModule = null;
+let cachedAdminModule = null;
+let cachedServersModule = null;
 
-async function loadOptionalModule(key, fileName) {
-  if (moduleCache[key] !== undefined) {
-    return moduleCache[key];
-  }
+async function loadSiteModule() {
+  if (cachedSiteModule !== null) return cachedSiteModule;
   try {
-    const spec = `./${fileName}`;
-    const mod = await import(/* @vite-ignore */ spec);
-    moduleCache[key] = mod || null;
-  } catch (_) {
-    moduleCache[key] = null;
+    const mod = await import("./site.js");
+    cachedSiteModule = mod && typeof mod.handleSiteRequest === "function" ? mod : false;
+  } catch (err) {
+    console.error("Failed to load site.js:", err);
+    cachedSiteModule = false;
   }
-  return moduleCache[key];
+  return cachedSiteModule;
 }
 
-function isAllowedClient(userAgent = "") {
-  if (!userAgent) return false;
-  return ALLOWED_CLIENT_PATTERNS.some((rx) => rx.test(userAgent));
+async function loadAdminModule() {
+  if (cachedAdminModule !== null) return cachedAdminModule;
+  try {
+    const mod = await import("./admin.js");
+    cachedAdminModule = mod && typeof mod.handleAdminRequest === "function" ? mod : false;
+  } catch (err) {
+    console.error("Failed to load admin.js:", err);
+    cachedAdminModule = false;
+  }
+  return cachedAdminModule;
 }
 
-function extractHwid(request) {
-  const headers = request.headers;
-  const candidateHeaders = [
+async function loadServersModule() {
+  if (cachedServersModule !== null) return cachedServersModule;
+  try {
+    const mod = await import("./servers.js");
+    cachedServersModule = mod || false;
+  } catch (err) {
+    console.error("Failed to load servers.js:", err);
+    cachedServersModule = false;
+  }
+  return cachedServersModule;
+}
+
+function encodeBase64Utf8(str) {
+  const bytes = new TextEncoder().encode(String(str ?? ""));
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function formatHeaderMetaValue(value) {
+  const raw = String(value ?? "");
+  if (/^[\x20-\x7E]*$/.test(raw)) {
+    return raw;
+  }
+  return "base64:" + encodeBase64Utf8(raw);
+}
+
+function isAllowedUserAgent(ua) {
+  const lower = String(ua || "").toLowerCase();
+  if (!lower) return false;
+  return ALLOWED_CLIENTS.some((client) => lower.includes(client));
+}
+
+function sanitizeToken(raw) {
+  return String(raw || "")
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, "");
+}
+
+function extractHwid(request, url) {
+  const headersToCheck = [
     "x-hwid",
     "hwid",
     "x-device-id",
     "x-client-id",
     "x-machine-id",
-    "x-verge-hwid"
+    "x-verge-hwid",
   ];
-
-  for (const name of candidateHeaders) {
-    const val = headers.get(name);
-    if (val && val.trim()) return val.trim();
+  for (const h of headersToCheck) {
+    const val = request.headers.get(h);
+    if (val && val.trim()) {
+      return val.trim().slice(0, 128);
+    }
   }
 
-  const url = new URL(request.url);
-  const queryHwid = url.searchParams.get("hwid") || url.searchParams.get("device_id");
-  if (queryHwid && queryHwid.trim()) return queryHwid.trim();
-
-  const ua = headers.get("user-agent") || "unknown";
-  const acceptLang = headers.get("accept-language") || "";
-  const ip = headers.get("cf-connecting-ip") || "";
-  return `fallback:${ua}|${acceptLang}|${ip}`;
-}
-
-function encodeBase64Utf8(str) {
-  const bytes = new TextEncoder().encode(str);
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) {
-    bin += String.fromCharCode(bytes[i]);
+  const qHwid = url.searchParams.get("hwid") || url.searchParams.get("device_id");
+  if (qHwid && qHwid.trim()) {
+    return qHwid.trim().slice(0, 128);
   }
-  return btoa(bin);
+
+  const ua = (request.headers.get("user-agent") || "unknown").slice(0, 80);
+  const ip = (request.headers.get("cf-connecting-ip") || "noip").slice(0, 45);
+  return `fb:${ip}:${ua}`.slice(0, 128);
 }
 
-function formatHeaderValue(text) {
-  if (/[^\x20-\x7E]/.test(text)) {
-    return `base64:${encodeBase64Utf8(text)}`;
-  }
-  return text;
-}
-
-function subUserinfo(sub) {
-  const used = Math.round(Number(sub?.used) || 0);
-  const expire = Math.round(
-    Number(sub?.expire) || (Number(sub?.expireAt) ? Math.floor(Number(sub.expireAt) / 1000) : 0)
-  );
-  return `upload=0; download=${used}; total=0; expire=${expire}`;
-}
-
-function buildSubscriptionHeaders(sub, isExpiredOrDisabled, updateHours = 12) {
-  const titleText = isExpiredOrDisabled
-    ? "Подписка истекла 🚫"
-    : "WLVPN";
-
-  const descriptionText = isExpiredOrDisabled
-    ? "Подписка истекла или отключена 🚫"
-    : "WLVPN — стабильный быстрый VPN";
+function parseDeviceMeta(request) {
+  const ua = (request.headers.get("user-agent") || "").slice(0, 200);
+  const client =
+    request.headers.get("x-client-name") ||
+    request.headers.get("x-app-name") ||
+    ALLOWED_CLIENTS.find((c) => ua.toLowerCase().includes(c)) ||
+    "client";
+  const os =
+    request.headers.get("x-device-os") ||
+    request.headers.get("sec-ch-ua-platform")?.replaceAll('"', "") ||
+    "";
+  const model =
+    request.headers.get("x-device-model") ||
+    request.headers.get("sec-ch-ua-model")?.replaceAll('"', "") ||
+    "";
 
   return {
-    "Content-Type": "application/json; charset=utf-8",
-    "Profile-Title": formatHeaderValue(titleText),
-    "Profile-Description": formatHeaderValue(descriptionText),
-    "announce": formatHeaderValue(descriptionText),
-    "Subscription-Userinfo": subUserinfo(sub),
-    "Profile-Update-Interval": String(updateHours),
-    "Cache-Control": "no-store, no-cache, must-revalidate",
-    "Access-Control-Allow-Origin": "*"
+    client: String(client).slice(0, 64),
+    os: String(os).slice(0, 64),
+    model: String(model).slice(0, 80),
+    ua,
   };
 }
 
-function fallbackExpiredServer() {
-  return [
-    {
-      "remarks": "Подписка истекла 🚫",
-      "meta": {
-        "serverDescription": "WLVPN"
-      },
-      "log": { "loglevel": "none" },
-      "inbounds": [],
-      "outbounds": [
-        {
-          "tag": "expired-null",
-          "protocol": "vless",
-          "settings": {
-            "vnext": [
-              {
-                "address": "127.0.0.1",
-                "port": 0,
-                "users": [
-                  {
-                    "id": "00000000-0000-0000-0000-000000000000",
-                    "encryption": "none"
-                  }
-                ]
-              }
-            ]
-          }
-        }
-      ]
-    }
-  ];
+function safeParseSubscription(raw, token) {
+  if (!raw) return null;
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!parsed || typeof parsed !== "object") return null;
+
+    const expireRaw = Number(parsed.expire ?? parsed.expiresAt ?? 0);
+    const expire = Number.isFinite(expireRaw)
+      ? expireRaw > 1e12
+        ? Math.floor(expireRaw / 1000)
+        : Math.floor(expireRaw)
+      : 0;
+
+    const downloadRaw = Number(parsed.download ?? parsed.usedBytes ?? 0);
+    const limitRaw = Number(parsed.deviceLimit ?? 3);
+
+    return {
+      token: sanitizeToken(parsed.token || token),
+      label: typeof parsed.label === "string" ? parsed.label : "",
+      source: parsed.source === "telegram" ? "telegram" : "manual",
+      enabled: parsed.enabled !== false,
+      expire: expire > 0 ? expire : 0,
+      download: Number.isFinite(downloadRaw) && downloadRaw >= 0 ? Math.floor(downloadRaw) : 0,
+      deviceLimit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.floor(limitRaw) : 3,
+      devices: Array.isArray(parsed.devices)
+        ? parsed.devices.filter((d) => d && typeof d === "object" && typeof d.hwid === "string")
+        : [],
+      createdAt: Number(parsed.createdAt) || 0,
+      updatedAt: Number(parsed.updatedAt) || 0,
+    };
+  } catch (err) {
+    console.error("Failed to parse subscription JSON:", err);
+    return null;
+  }
 }
 
-async function handleSubscription(request, env, token, options = {}) {
-  const skipClientCheck = Boolean(options.skipClientCheck);
-  const skipDeviceCheck = Boolean(options.skipDeviceCheck);
+function isSubscriptionActive(sub, nowSec) {
+  if (!sub || sub.enabled === false) return false;
+  if (sub.expire && sub.expire > 0 && sub.expire <= nowSec) return false;
+  return true;
+}
 
+async function getPayloadArray(active, serversMod) {
+  if (active) {
+    if (serversMod && Array.isArray(serversMod.SERVERS)) {
+      return serversMod.SERVERS;
+    }
+    return [];
+  }
+  if (serversMod && typeof serversMod.getExpiredServerArray === "function") {
+    try {
+      const expArr = serversMod.getExpiredServerArray();
+      if (Array.isArray(expArr)) return expArr;
+    } catch (err) {
+      console.error("getExpiredServerArray error:", err);
+    }
+  }
+  return [];
+}
+
+async function safeKvPut(kv, key, value) {
+  if (!kv || typeof kv.put !== "function") return;
   try {
-    if (!skipClientCheck) {
+    await kv.put(key, typeof value === "string" ? value : JSON.stringify(value));
+  } catch (err) {
+    console.error(`SUBS_KV.put failed for ${key}:`, err);
+  }
+}
+
+function buildSubscriptionResponse(payloadArray, active, downloadBytes, expireSec) {
+  const titleText = active ? "WLVPN" : "Подписка истекла 🚫";
+  const descText = active
+    ? "WLVPN — стабильный быстрый VPN"
+    : "Подписка истекла или отключена 🚫";
+
+  const headers = {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Profile-Title": formatHeaderMetaValue(titleText),
+    "Profile-Description": formatHeaderMetaValue(descText),
+    "announce": formatHeaderMetaValue(descText),
+    "Subscription-Userinfo": `upload=0; download=${Math.max(0, Number(downloadBytes || 0))}; total=0; expire=${Math.max(0, Number(expireSec || 0))}`,
+  };
+
+  return new Response(JSON.stringify(payloadArray), {
+    status: 200,
+    headers,
+  });
+}
+
+async function handleSubscription(request, env, token, isDirectGet) {
+  try {
+    const cleanToken = sanitizeToken(token);
+    if (!cleanToken) {
+      return new Response(JSON.stringify({ error: "Invalid subscription token" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
+
+    if (!isDirectGet) {
       const ua = request.headers.get("user-agent") || "";
-      if (!isAllowedClient(ua)) {
-        return new Response("Forbidden: client not allowed", {
+      if (!isAllowedUserAgent(ua)) {
+        return new Response("Forbidden: unsupported client", {
           status: 403,
-          headers: { "Content-Type": "text/plain; charset=utf-8" }
+          headers: { "Content-Type": "text/plain; charset=utf-8" },
         });
       }
     }
 
-    if (!token || token.length < 3) {
-      return new Response("Subscription not found", {
-        status: 404,
-        headers: { "Content-Type": "text/plain; charset=utf-8" }
+    const serversMod = await loadServersModule();
+    const kv = env?.SUBS_KV;
+
+    if (!kv || typeof kv.get !== "function") {
+      console.error("SUBS_KV binding is missing");
+      return new Response(JSON.stringify({ error: "KV storage unavailable" }), {
+        status: 503,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
       });
     }
 
-    if (!env?.SUBS_KV) {
-      return new Response("KV binding SUBS_KV is not configured", {
-        status: 500,
-        headers: { "Content-Type": "text/plain; charset=utf-8" }
-      });
-    }
-
-    const kvKey = `sub:${token}`;
-    const rawSub = await env.SUBS_KV.get(kvKey);
-    if (!rawSub) {
-      return new Response("Subscription not found", {
-        status: 404,
-        headers: { "Content-Type": "text/plain; charset=utf-8" }
-      });
-    }
-
-    let sub;
+    const kvKey = `sub:${cleanToken}`;
+    let rawSub = null;
     try {
-      sub = JSON.parse(rawSub);
-    } catch (_) {
-      return new Response("Corrupted subscription data", {
+      rawSub = await kv.get(kvKey);
+    } catch (err) {
+      console.error(`SUBS_KV.get failed for ${kvKey}:`, err);
+      return new Response(JSON.stringify({ error: "Storage read error" }), {
         status: 500,
-        headers: { "Content-Type": "text/plain; charset=utf-8" }
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
+
+    const sub = safeParseSubscription(rawSub, cleanToken);
+    if (!sub) {
+      return new Response(JSON.stringify({ error: "Subscription not found" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
       });
     }
 
     const nowSec = Math.floor(Date.now() / 1000);
-    const expireSec = Number(sub.expire) || (Number(sub.expireAt) ? Math.floor(Number(sub.expireAt) / 1000) : 0);
-    const isExpired = expireSec > 0 && nowSec >= expireSec;
-    const isDisabled = sub.enabled !== undefined ? !Boolean(sub.enabled) : Boolean(sub.disabled);
-    const serversMod = await loadOptionalModule("servers", "servers.js");
+    const active = isSubscriptionActive(sub, nowSec);
 
-    if (isDisabled || isExpired) {
-      const expiredPayload = serversMod && typeof serversMod.getExpiredServerArray === "function"
-        ? serversMod.getExpiredServerArray()
-        : fallbackExpiredServer();
+    if (isDirectGet) {
+      const arr = await getPayloadArray(active, serversMod);
+      return buildSubscriptionResponse(arr, active, sub.download, sub.expire);
+    }
 
-      return new Response(JSON.stringify(expiredPayload, null, 2), {
-        status: 200,
-        headers: buildSubscriptionHeaders(sub, true, 1)
+    const url = new URL(request.url);
+    const hwid = extractHwid(request, url);
+    const meta = parseDeviceMeta(request);
+
+    let mutated = false;
+    const devices = [...sub.devices];
+    const existingIdx = devices.findIndex((d) => d.hwid === hwid);
+
+    if (existingIdx >= 0) {
+      const prevSeen = Number(devices[existingIdx].lastSeenAt || 0);
+      if (nowSec - prevSeen >= LAST_SEEN_THROTTLE_SEC) {
+        devices[existingIdx] = {
+          ...devices[existingIdx],
+          client: meta.client || devices[existingIdx].client,
+          os: meta.os || devices[existingIdx].os,
+          model: meta.model || devices[existingIdx].model,
+          ua: meta.ua || devices[existingIdx].ua,
+          lastSeenAt: nowSec,
+        };
+        mutated = true;
+      }
+    } else {
+      if (sub.deviceLimit > 0 && devices.length >= sub.deviceLimit) {
+        return new Response(
+          JSON.stringify({
+            error: "Device limit reached",
+            deviceLimit: sub.deviceLimit,
+            devicesCount: devices.length,
+          }),
+          {
+            status: 403,
+            headers: { "Content-Type": "application/json; charset=utf-8" },
+          }
+        );
+      }
+      devices.push({
+        hwid,
+        client: meta.client,
+        os: meta.os,
+        model: meta.model,
+        ua: meta.ua,
+        firstSeenAt: nowSec,
+        lastSeenAt: nowSec,
+      });
+      mutated = true;
+    }
+
+    if (mutated) {
+      const updatedRecord = {
+        ...sub,
+        devices,
+        updatedAt: nowSec,
+      };
+      await safeKvPut(kv, kvKey, updatedRecord);
+    }
+
+    const arr = await getPayloadArray(active, serversMod);
+    return buildSubscriptionResponse(arr, active, sub.download, sub.expire);
+  } catch (err) {
+    console.error("Unhandled error in handleSubscription:", err);
+    return new Response(JSON.stringify({ error: "Internal Server Error" }), {
+      status: 500,
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+    });
+  }
+}
+
+async function handleDeviceDelete(request, env, token) {
+  try {
+    if (request.method !== "POST") {
+      return new Response(JSON.stringify({ error: "Method Not Allowed" }), {
+        status: 405,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
       });
     }
 
-    if (!skipDeviceCheck) {
-      const hwid = extractHwid(request);
-      const maxDevices = Math.max(1, Number(sub.deviceLimit) || 1);
-      const hwids = Array.isArray(sub.hwids) ? [...sub.hwids] : [];
-      const nowMs = Date.now();
-      let needSave = false;
-
-      if (!hwids.includes(hwid)) {
-        if (hwids.length >= maxDevices) {
-          return new Response("Device limit exceeded", {
-            status: 403,
-            headers: { "Content-Type": "text/plain; charset=utf-8" }
-          });
-        }
-        hwids.push(hwid);
-        sub.hwids = hwids;
-        sub.lastSeenAt = nowMs;
-        needSave = true;
-      } else if (!sub.lastSeenAt || nowMs - Number(sub.lastSeenAt) > 5 * 60 * 1000) {
-        sub.lastSeenAt = nowMs;
-        needSave = true;
-      }
-
-      if (needSave) {
-        try {
-          await env.SUBS_KV.put(kvKey, JSON.stringify(sub));
-        } catch (kvErr) {
-          console.error("KV put failed:", kvErr);
-        }
-      }
+    const cleanToken = sanitizeToken(token);
+    if (!cleanToken) {
+      return new Response(JSON.stringify({ error: "Invalid token" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
     }
 
-    const serverList = serversMod && Array.isArray(serversMod.SERVERS)
-      ? serversMod.SERVERS
-      : [];
+    const kv = env?.SUBS_KV;
+    if (!kv || typeof kv.get !== "function") {
+      return new Response(JSON.stringify({ error: "SUBS_KV unavailable" }), {
+        status: 503,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
 
-    return new Response(JSON.stringify(serverList, null, 2), {
-      status: 200,
-      headers: buildSubscriptionHeaders(sub, false, Number(sub.updateInterval) || 12)
-    });
+    const url = new URL(request.url);
+    let body = {};
+    try {
+      const txt = await request.text();
+      if (txt) body = JSON.parse(txt);
+    } catch (_) {
+      body = {};
+    }
+
+    const targetHwid = String(
+      body?.hwid || url.searchParams.get("hwid") || request.headers.get("x-hwid") || ""
+    ).trim();
+
+    if (!targetHwid) {
+      return new Response(JSON.stringify({ error: "Missing hwid" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
+
+    const kvKey = `sub:${cleanToken}`;
+    const raw = await kv.get(kvKey);
+    const sub = safeParseSubscription(raw, cleanToken);
+    if (!sub) {
+      return new Response(JSON.stringify({ error: "Subscription not found" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
+
+    const beforeLen = sub.devices.length;
+    const nextDevices = sub.devices.filter((d) => d.hwid !== targetHwid);
+
+    if (nextDevices.length !== beforeLen) {
+      await safeKvPut(kv, kvKey, {
+        ...sub,
+        devices: nextDevices,
+        updatedAt: Math.floor(Date.now() / 1000),
+      });
+    }
+
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        removed: beforeLen - nextDevices.length,
+        devicesCount: nextDevices.length,
+      }),
+      {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      }
+    );
   } catch (err) {
-    console.error("handleSubscription error:", err);
-    return new Response("Internal Server Error", {
+    console.error("handleDeviceDelete error:", err);
+    return new Response(JSON.stringify({ error: "Internal Server Error" }), {
       status: 500,
-      headers: { "Content-Type": "text/plain; charset=utf-8" }
+      headers: { "Content-Type": "application/json; charset=utf-8" },
     });
   }
 }
 
 export default {
   async fetch(request, env, ctx) {
-    const url = new URL(request.url);
-    const pathname = url.pathname;
+    try {
+      const url = new URL(request.url);
+      const pathname = url.pathname.replace(/\/+$/, "") || "/";
 
-    if (pathname === "/" || pathname === "/index.html") {
-      const siteMod = await loadOptionalModule("site", "site.js");
-      if (siteMod && typeof siteMod.handleSiteRequest === "function") {
-        return siteMod.handleSiteRequest(request, env, ctx);
+      // 1. Витрина сайта
+      if (pathname === "/" || pathname === "/index.html") {
+        const siteMod = await loadSiteModule();
+        if (siteMod) {
+          return await siteMod.handleSiteRequest(request, env, ctx);
+        }
+        return new Response(
+          "<!doctype html><html lang='ru'><head><meta charset='utf-8'><title>WLVPN</title></head><body><h1>WLVPN</h1><p>Витрина временно недоступна (модуль site.js не загружен).</p></body></html>",
+          {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          }
+        );
       }
-      return new Response("OK", {
-        status: 200,
-        headers: { "Content-Type": "text/plain; charset=utf-8" }
-      });
-    }
 
-    if (pathname === "/adminn" || pathname === "/adminn/" || pathname.startsWith("/api/admin/") || pathname.startsWith("/adminn/api/")) {
-      const adminMod = await loadOptionalModule("admin", "admin.js");
-      if (adminMod && typeof adminMod.handleAdminRequest === "function") {
-        return adminMod.handleAdminRequest(request, env, ctx);
+      // 2. Панель управления подписками
+      if (
+        pathname === "/adminn" ||
+        pathname.startsWith("/adminn/") ||
+        pathname === "/api/admin" ||
+        pathname.startsWith("/api/admin/")
+      ) {
+        const adminMod = await loadAdminModule();
+        if (adminMod) {
+          return await adminMod.handleAdminRequest(request, env, ctx);
+        }
+        return new Response(
+          JSON.stringify({ ok: false, error: "Admin module (admin.js) is not available" }),
+          {
+            status: 503,
+            headers: { "Content-Type": "application/json; charset=utf-8" },
+          }
+        );
       }
-      return new Response("Admin module not available", {
-        status: 503,
-        headers: { "Content-Type": "text/plain; charset=utf-8" }
+
+      // 3. Маршруты подписок /sub/<token>/get, /sub/<token>/device-delete, /sub/<token>
+      const subMatch = pathname.match(/^\/sub\/([^/]+)(?:\/(get|device-delete))?$/i);
+      if (subMatch) {
+        const token = decodeURIComponent(subMatch[1] || "");
+        const subAction = (subMatch[2] || "").toLowerCase();
+
+        if (subAction === "get") {
+          return await handleSubscription(request, env, token, true);
+        }
+        if (subAction === "device-delete") {
+          return await handleDeviceDelete(request, env, token);
+        }
+        return await handleSubscription(request, env, token, false);
+      }
+
+      return new Response("Not Found", {
+        status: 404,
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+      });
+    } catch (err) {
+      console.error("Top-level fetch error:", err);
+      return new Response(JSON.stringify({ error: "Internal Server Error" }), {
+        status: 500,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
       });
     }
-
-    const subGetMatch = pathname.match(/^\/sub\/([^/?#]+)\/get\/?$/);
-    if (subGetMatch) {
-      return handleSubscription(request, env, decodeURIComponent(subGetMatch[1]), {
-        skipClientCheck: true,
-        skipDeviceCheck: true
-      });
-    }
-
-    const subMatch = pathname.match(/^\/sub\/([^/?#]+)\/?$/);
-    if (subMatch) {
-      return handleSubscription(request, env, decodeURIComponent(subMatch[1]));
-    }
-
-    return new Response("Not Found", {
-      status: 404,
-      headers: { "Content-Type": "text/plain; charset=utf-8" }
-    });
-  }
+  },
 };
