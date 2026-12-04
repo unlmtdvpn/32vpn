@@ -6,9 +6,6 @@ let cachedAdminModule = null;
 let cachedServersModule = null;
 let cachedBotModule = null;
 
-/**
- * Получает привязку KV из окружения (приоритет: env.KV, резерв: env.SUBS_KV или первый доступный KV-биндинг).
- */
 function getKvBinding(env, customName) {
   if (!env || typeof env !== "object") return null;
 
@@ -493,7 +490,6 @@ export default {
       const url = new URL(request.url);
       const pathname = url.pathname.replace(/\/+$/, "") || "/";
 
-      // 1. Сайт на /
       if (pathname === "/" || pathname === "/index.html") {
         const siteMod = await loadSiteModule();
         if (siteMod) {
@@ -508,7 +504,6 @@ export default {
         );
       }
 
-      // 2. Панель управления подписками (/admin2026, /adminn, /api/admin)
       if (
         pathname === "/admin2026" ||
         pathname.startsWith("/admin2026/") ||
@@ -530,7 +525,6 @@ export default {
         );
       }
 
-      // 2.5. Вебхук Telegram-бота (/bot/webhook, /webhook, /api/bot/webhook)
       if (
         pathname === "/bot/webhook" ||
         pathname === "/webhook" ||
@@ -549,7 +543,6 @@ export default {
         );
       }
 
-      // 3. Маршруты подписок /sub/<token>/get, /sub/<token>/device-delete, /sub/<token>
       const subMatch = pathname.match(/^\/sub\/([^/]+)(?:\/(get|device-delete))?$/i);
       if (subMatch) {
         const token = decodeURIComponent(subMatch[1] || "");
