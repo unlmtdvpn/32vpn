@@ -1,4 +1,96 @@
-import { BASE_CSS } from "./site.js";
+const FALLBACK_BASE_CSS = `
+  :root {
+    --bg: #ffffff;
+    --bg2: #f7f7f7;
+    --card: #ffffff;
+    --bd: #e5e5e5;
+    --fg: #0a0a0a;
+    --mut: #6e6e73;
+    --ac: #0a0a0a;
+    --ac2: #404040;
+    --err: #dc2626;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.5;
+  }
+  .wrap {
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 36px 24px 72px;
+  }
+  .nav {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--bd);
+    margin-bottom: 24px;
+  }
+  .logo {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--fg);
+    text-decoration: none;
+  }
+  .logo i { font-style: normal; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--bd);
+    border-radius: 14px;
+    padding: 20px;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 11px 20px;
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+    border: 1px solid var(--fg);
+  }
+  .btn.pri {
+    background: var(--fg);
+    color: var(--bg);
+  }
+  .btn.sec {
+    background: var(--bg);
+    color: var(--fg);
+  }
+  footer {
+    margin-top: 32px;
+    padding-top: 20px;
+    border-top: 1px solid var(--bd);
+    font-size: 13px;
+    color: var(--mut);
+  }
+`;
+
+let cachedBaseCss;
+async function getBaseCss() {
+  if (cachedBaseCss !== undefined) return cachedBaseCss;
+  try {
+    const spec = "./site.js";
+    const mod = await import(/* @vite-ignore */ spec);
+    cachedBaseCss = typeof mod?.BASE_CSS === "string" ? mod.BASE_CSS : FALLBACK_BASE_CSS;
+  } catch (_) {
+    cachedBaseCss = FALLBACK_BASE_CSS;
+  }
+  return cachedBaseCss;
+}
 
 function getAdminSecret(env) {
   return env.ADMIN_SECRET || "change-me-admin-key";
@@ -196,12 +288,13 @@ async function handleAdminApi(request, env) {
   return jsonResp({ error: "Unknown API action" }, 404);
 }
 
-export const ADMIN_HTML = `<!doctype html>
+function buildAdminHtml(baseCss) {
+  return `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Админ-панель подписок</title>
-<style>${BASE_CSS}
+<style>${baseCss}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:6px 0 18px}
 .top h1{margin:0;font-size:26px;letter-spacing:-.5px}
 .stats{display:flex;gap:10px;flex-wrap:wrap;color:var(--mut);font-size:14px;margin-bottom:14px}
@@ -465,6 +558,7 @@ $("#list").addEventListener("click", async function(e){
 
 load();
 </script></body></html>`;
+}
 
 function escHtml(str) {
   return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -526,5 +620,6 @@ export async function handleAdminRequest(request, env) {
     headers["Set-Cookie"] = `admin_key=${encodeURIComponent(queryKey)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`;
   }
 
-  return new Response(ADMIN_HTML, { status: 200, headers });
+  const baseCss = await getBaseCss();
+  return new Response(buildAdminHtml(baseCss), { status: 200, headers });
 }
