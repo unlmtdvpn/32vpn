@@ -133,77 +133,118 @@ function fallbackExpiredServer() {
   ];
 }
 
-async function handleSubscription(request, env, token) {
-  const ua = request.headers.get("user-agent") || "";
-  if (!isAllowedClient(ua)) {
-    return new Response("Forbidden: client not allowed", {
-      status: 403,
-      headers: { "Content-Type": "text/plain; charset=utf-8" }
-    });
-  }
+async function handleSubscription(request, env, token, options = {}) {
+  const skipClientCheck = Boolean(options.skipClientCheck);
+  const skipDeviceCheck = Boolean(options.skipDeviceCheck);
 
-  if (!token || token.length < 3) {
-    return new Response("Subscription not found", {
-      status: 404,
-      headers: { "Content-Type": "text/plain; charset=utf-8" }
-    });
-  }
+  try {
+    if (!skipClientCheck) {
+      const ua = request.headers.get("user-agent") || "";
+      if (!isAllowedClient(ua)) {
+        return new Response("Forbidden: client not allowed", {
+          status: 403,
+          headers: { "Content-Type": "text/plain; charset=utf-8" }
+        });
+      }
+    }
 
-  const kvKey = `sub:${token}`;
-  const rawSub = await env.SUBS_KV.get(kvKey);
-  if (!rawSub) {
-    return new Response("Subscription not found", {
-      status: 404,
-      headers: { "Content-Type": "text/plain; charset=utf-8" }
-    });
-  }
-
-  const sub = JSON.parse(rawSub);
-  const nowSec = Math.floor(Date.now() / 1000);
-  const expireSec = Number(sub.expire) || (Number(sub.expireAt) ? Math.floor(Number(sub.expireAt) / 1000) : 0);
-  const isExpired = expireSec > 0 && nowSec >= expireSec;
-  const isDisabled = sub.enabled !== undefined ? !Boolean(sub.enabled) : Boolean(sub.disabled);
-  const serversMod = await loadOptionalModule("servers", "servers.js");
-
-  if (isDisabled || isExpired) {
-    const expiredPayload = serversMod && typeof serversMod.getExpiredServerArray === "function"
-      ? serversMod.getExpiredServerArray()
-      : fallbackExpiredServer();
-
-    return new Response(JSON.stringify(expiredPayload, null, 2), {
-      status: 200,
-      headers: buildSubscriptionHeaders(sub, true, 1)
-    });
-  }
-
-  const hwid = extractHwid(request);
-  const maxDevices = Math.max(1, Number(sub.deviceLimit) || 1);
-  const hwids = Array.isArray(sub.hwids) ? sub.hwids : [];
-
-  if (!hwids.includes(hwid)) {
-    if (hwids.length >= maxDevices) {
-      return new Response("Device limit exceeded", {
-        status: 403,
+    if (!token || token.length < 3) {
+      return new Response("Subscription not found", {
+        status: 404,
         headers: { "Content-Type": "text/plain; charset=utf-8" }
       });
     }
-    hwids.push(hwid);
-    sub.hwids = hwids;
-    sub.lastSeenAt = Date.now();
-    await env.SUBS_KV.put(kvKey, JSON.stringify(sub));
-  } else {
-    sub.lastSeenAt = Date.now();
-    await env.SUBS_KV.put(kvKey, JSON.stringify(sub));
+
+    if (!env?.SUBS_KV) {
+      return new Response("KV binding SUBS_KV is not configured", {
+        status: 500,
+        headers: { "Content-Type": "text/plain; charset=utf-8" }
+      });
+    }
+
+    const kvKey = `sub:${token}`;
+    const rawSub = await env.SUBS_KV.get(kvKey);
+    if (!rawSub) {
+      return new Response("Subscription not found", {
+        status: 404,
+        headers: { "Content-Type": "text/plain; charset=utf-8" }
+      });
+    }
+
+    let sub;
+    try {
+      sub = JSON.parse(rawSub);
+    } catch (_) {
+      return new Response("Corrupted subscription data", {
+        status: 500,
+        headers: { "Content-Type": "text/plain; charset=utf-8" }
+      });
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expireSec = Number(sub.expire) || (Number(sub.expireAt) ? Math.floor(Number(sub.expireAt) / 1000) : 0);
+    const isExpired = expireSec > 0 && nowSec >= expireSec;
+    const isDisabled = sub.enabled !== undefined ? !Boolean(sub.enabled) : Boolean(sub.disabled);
+    const serversMod = await loadOptionalModule("servers", "servers.js");
+
+    if (isDisabled || isExpired) {
+      const expiredPayload = serversMod && typeof serversMod.getExpiredServerArray === "function"
+        ? serversMod.getExpiredServerArray()
+        : fallbackExpiredServer();
+
+      return new Response(JSON.stringify(expiredPayload, null, 2), {
+        status: 200,
+        headers: buildSubscriptionHeaders(sub, true, 1)
+      });
+    }
+
+    if (!skipDeviceCheck) {
+      const hwid = extractHwid(request);
+      const maxDevices = Math.max(1, Number(sub.deviceLimit) || 1);
+      const hwids = Array.isArray(sub.hwids) ? [...sub.hwids] : [];
+      const nowMs = Date.now();
+      let needSave = false;
+
+      if (!hwids.includes(hwid)) {
+        if (hwids.length >= maxDevices) {
+          return new Response("Device limit exceeded", {
+            status: 403,
+            headers: { "Content-Type": "text/plain; charset=utf-8" }
+          });
+        }
+        hwids.push(hwid);
+        sub.hwids = hwids;
+        sub.lastSeenAt = nowMs;
+        needSave = true;
+      } else if (!sub.lastSeenAt || nowMs - Number(sub.lastSeenAt) > 5 * 60 * 1000) {
+        sub.lastSeenAt = nowMs;
+        needSave = true;
+      }
+
+      if (needSave) {
+        try {
+          await env.SUBS_KV.put(kvKey, JSON.stringify(sub));
+        } catch (kvErr) {
+          console.error("KV put failed:", kvErr);
+        }
+      }
+    }
+
+    const serverList = serversMod && Array.isArray(serversMod.SERVERS)
+      ? serversMod.SERVERS
+      : [];
+
+    return new Response(JSON.stringify(serverList, null, 2), {
+      status: 200,
+      headers: buildSubscriptionHeaders(sub, false, Number(sub.updateInterval) || 12)
+    });
+  } catch (err) {
+    console.error("handleSubscription error:", err);
+    return new Response("Internal Server Error", {
+      status: 500,
+      headers: { "Content-Type": "text/plain; charset=utf-8" }
+    });
   }
-
-  const serverList = serversMod && Array.isArray(serversMod.SERVERS)
-    ? serversMod.SERVERS
-    : [];
-
-  return new Response(JSON.stringify(serverList, null, 2), {
-    status: 200,
-    headers: buildSubscriptionHeaders(sub, false, Number(sub.updateInterval) || 12)
-  });
 }
 
 export default {
@@ -230,6 +271,14 @@ export default {
       return new Response("Admin module not available", {
         status: 503,
         headers: { "Content-Type": "text/plain; charset=utf-8" }
+      });
+    }
+
+    const subGetMatch = pathname.match(/^\/sub\/([^/?#]+)\/get\/?$/);
+    if (subGetMatch) {
+      return handleSubscription(request, env, decodeURIComponent(subGetMatch[1]), {
+        skipClientCheck: true,
+        skipDeviceCheck: true
       });
     }
 
