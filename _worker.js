@@ -281,10 +281,9 @@ async function handleSubscription(request, env, token, isDirectGet) {
   try {
     const cleanToken = sanitizeToken(token);
     if (!cleanToken) {
-      return new Response(JSON.stringify({ error: "Invalid subscription token" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json; charset=utf-8" },
-      });
+      const serversMod = await loadServersModule();
+      const arr = await getPayloadArray(true, serversMod);
+      return buildSubscriptionResponse(arr, true, 0, 0);
     }
 
     const serversMod = await loadServersModule();
@@ -292,10 +291,8 @@ async function handleSubscription(request, env, token, isDirectGet) {
 
     if (!kv || typeof kv.get !== "function") {
       console.error("KV binding is missing");
-      return new Response(JSON.stringify({ error: "KV storage unavailable" }), {
-        status: 503,
-        headers: { "Content-Type": "application/json; charset=utf-8" },
-      });
+      const arr = await getPayloadArray(true, serversMod);
+      return buildSubscriptionResponse(arr, true, 0, 0);
     }
 
     const kvKey = `sub:${cleanToken}`;
@@ -304,61 +301,46 @@ async function handleSubscription(request, env, token, isDirectGet) {
       rawSub = await kv.get(kvKey);
     } catch (err) {
       console.error(`KV.get failed for ${kvKey}:`, err);
-      return new Response(JSON.stringify({ error: "Storage read error" }), {
-        status: 500,
-        headers: { "Content-Type": "application/json; charset=utf-8" },
-      });
     }
 
     const sub = safeParseSubscription(rawSub, cleanToken);
-    if (!sub) {
-      return new Response(JSON.stringify({ error: "Subscription not found" }), {
-        status: 404,
-        headers: { "Content-Type": "application/json; charset=utf-8" },
-      });
-    }
-
     const nowSec = Math.floor(Date.now() / 1000);
-    const active = isSubscriptionActive(sub, nowSec);
-    const ua = request.headers.get("user-agent") || "";
-    const browserOrOtherClient = isDirectGet || !isAllowedUserAgent(ua);
+    let active = sub ? isSubscriptionActive(sub, nowSec) : true;
+    const download = sub ? sub.download : 0;
+    const expire = sub ? sub.expire : 0;
 
-    if (browserOrOtherClient) {
-      const arr = await getPayloadArray(active, serversMod);
-      return buildSubscriptionResponse(arr, active, sub.download, sub.expire);
-    }
+    if (sub && !isDirectGet) {
+      const url = new URL(request.url);
+      const hwid = extractHwid(request, url);
+      const meta = parseDeviceMeta(request);
 
-    const url = new URL(request.url);
-    const hwid = extractHwid(request, url);
-    const meta = parseDeviceMeta(request);
+      let mutated = false;
+      const devices = [...sub.devices];
+      const existingIdx = devices.findIndex((d) => d.hwid === hwid);
+      const overLimit = hasReachedDeviceLimit(devices, sub.deviceLimit, hwid);
 
-    let mutated = false;
-    const devices = [...sub.devices];
-    const existingIdx = devices.findIndex((d) => d.hwid === hwid);
-    let deviceBlocked = false;
-    let deviceLimitExceeded = false;
-
-    if (existingIdx >= 0) {
-      const existingDev = devices[existingIdx];
-      deviceBlocked = isDeviceBlocked(existingDev);
-      deviceLimitExceeded = hasReachedDeviceLimit(devices, sub.deviceLimit, hwid);
-
-      const prevSeen = Number(existingDev.lastSeenAt || 0);
-      if (nowSec - prevSeen >= LAST_SEEN_THROTTLE_SEC) {
-        devices[existingIdx] = {
-          ...existingDev,
-          client: meta.client || existingDev.client,
-          os: meta.os || existingDev.os,
-          model: meta.model || existingDev.model,
-          ua: meta.ua || existingDev.ua,
-          lastSeenAt: nowSec,
-          last: Date.now(),
-        };
-        mutated = true;
-      }
-    } else {
-      deviceLimitExceeded = hasReachedDeviceLimit(devices, sub.deviceLimit, hwid);
-      if (!deviceLimitExceeded) {
+      if (existingIdx >= 0) {
+        const existingDev = devices[existingIdx];
+        if (isDeviceBlocked(existingDev) || overLimit) {
+          active = false;
+        }
+        const prevSeen = Number(existingDev.lastSeenAt || 0);
+        if (nowSec - prevSeen >= LAST_SEEN_THROTTLE_SEC) {
+          devices[existingIdx] = {
+            ...existingDev,
+            client: meta.client || existingDev.client,
+            os: meta.os || existingDev.os,
+            model: meta.model || existingDev.model,
+            ua: meta.ua || existingDev.ua,
+            lastSeenAt: nowSec,
+            last: Date.now(),
+          };
+          mutated = true;
+        }
+      } else {
+        if (overLimit) {
+          active = false;
+        }
         devices.push({
           hwid,
           client: meta.client,
@@ -373,26 +355,24 @@ async function handleSubscription(request, env, token, isDirectGet) {
         });
         mutated = true;
       }
+
+      if (mutated) {
+        const updatedRecord = {
+          ...sub,
+          devices,
+          updatedAt: nowSec,
+        };
+        await safeKvPut(kv, kvKey, updatedRecord);
+      }
     }
 
-    if (mutated) {
-      const updatedRecord = {
-        ...sub,
-        devices,
-        updatedAt: nowSec,
-      };
-      await safeKvPut(kv, kvKey, updatedRecord);
-    }
-
-    const effectiveActive = active && !deviceBlocked && !deviceLimitExceeded;
-    const arr = await getPayloadArray(effectiveActive, serversMod);
-    return buildSubscriptionResponse(arr, effectiveActive, sub.download, sub.expire);
+    const arr = await getPayloadArray(active, serversMod);
+    return buildSubscriptionResponse(arr, active, download, expire);
   } catch (err) {
     console.error("Unhandled error in handleSubscription:", err);
-    return new Response(JSON.stringify({ error: "Internal Server Error" }), {
-      status: 500,
-      headers: { "Content-Type": "application/json; charset=utf-8" },
-    });
+    const serversMod = await loadServersModule();
+    const arr = await getPayloadArray(true, serversMod);
+    return buildSubscriptionResponse(arr, true, 0, 0);
   }
 }
 
