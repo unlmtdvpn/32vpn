@@ -16,80 +16,64 @@ const IMG_REFERRAL = "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/ima
 
 const REFERRAL_BONUS_DAYS = 14;
 let cachedBotUsername = "";
-
-const PLANS = [
-  { id: "m1", title: "1 месяц", days: 30, price: "149 ₽", priceNum: 149, devices: 6 },
-  { id: "m3", title: "3 месяца", days: 90, price: "399 ₽", priceNum: 399, devices: 6 },
-  { id: "m6", title: "6 месяцев", days: 180, price: "749 ₽", priceNum: 749, devices: 6 },
-  { id: "m12", title: "12 месяцев", days: 365, price: "1 290 ₽", priceNum: 1290, devices: 6 },
-];
+let menuButtonCleared = false;
 
 function isBotAdmin(userId, env) {
   const uid = String(userId || "").trim();
   if (!uid) return false;
-  const raw = String(
-    env?.ADMIN_IDS ||
-      env?.ADMIN_ID ||
-      env?.TELEGRAM_ADMIN_IDS ||
-      env?.TELEGRAM_ADMIN_ID ||
-      env?.ADMIN_CHAT_ID ||
-      ""
-  ).trim();
-  if (!raw) return true;
-  const list = raw
+  const rawList = [
+    env?.ADMIN_IDS,
+    env?.ADMIN_ID,
+    env?.ADMIN_CHAT_ID,
+    env?.TG_ADMIN_ID,
+    env?.TG_ADMIN_IDS,
+  ]
+    .filter(Boolean)
+    .join(",");
+  const ids = rawList
     .split(/[\s,;]+/)
     .map((x) => x.trim())
     .filter(Boolean);
-  return list.includes(uid);
+  return ids.includes(uid);
 }
 
-async function registerBotUser(kv, fromUser) {
-  const uid = String(fromUser?.id || "").trim();
-  if (!kv || typeof kv.get !== "function" || typeof kv.put !== "function" || !uid) return;
-  try {
-    const raw = await kv.get("tg:all_users");
-    const arr = raw ? JSON.parse(raw) : [];
-    const list = Array.isArray(arr) ? arr.map(String) : [];
-    if (!list.includes(uid)) {
-      list.push(uid);
-      await kv.put("tg:all_users", JSON.stringify(list));
-    }
-  } catch (_) {}
+function sanitizePromoCode(raw) {
+  return String(raw || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, "")
+    .slice(0, 32);
 }
 
-async function getAllBotUsers(kv) {
-  const set = new Set();
-  if (!kv || typeof kv.get !== "function") return [];
-  try {
-    const raw = await kv.get("tg:all_users");
-    const arr = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(arr)) {
-      for (const id of arr) {
-        if (id) set.add(String(id).trim());
-      }
-    }
-  } catch (_) {}
-  if (typeof kv.list === "function") {
-    try {
-      let cursor = undefined;
-      do {
-        const page = await kv.list({ prefix: "tg:user_sub:", cursor, limit: 200 });
-        for (const k of page.keys || []) {
-          const id = String(k.name || "").replace(/^tg:user_sub:/, "").trim();
-          if (id) set.add(id);
-        }
-        cursor = page.list_complete ? undefined : page.cursor;
-      } while (cursor);
-    } catch (_) {}
+function parseDateInputToSec(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s === "0" || s === "-" || s.toLowerCase() === "бессрочно") return 0;
+  const dmY = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+  if (dmY) {
+    const day = Number(dmY[1]);
+    const month = Number(dmY[2]) - 1;
+    const year = Number(dmY[3]);
+    const ts = Math.floor(Date.UTC(year, month, day, 20, 59, 59) / 1000);
+    return Number.isFinite(ts) && ts > 0 ? ts : null;
   }
-  return Array.from(set);
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (iso) {
+    const year = Number(iso[1]);
+    const month = Number(iso[2]) - 1;
+    const day = Number(iso[3]);
+    const ts = Math.floor(Date.UTC(year, month, day, 20, 59, 59) / 1000);
+    return Number.isFinite(ts) && ts > 0 ? ts : null;
+  }
+  return null;
 }
 
 async function getAdminState(kv, userId) {
   if (!kv || typeof kv.get !== "function" || !userId) return null;
   try {
     const raw = await kv.get(`tg:state:${userId}`);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
   } catch (_) {
     return null;
   }
@@ -101,49 +85,41 @@ async function setAdminState(kv, userId, stateObj) {
     if (!stateObj) {
       if (typeof kv.delete === "function") await kv.delete(`tg:state:${userId}`);
       else if (typeof kv.put === "function") await kv.put(`tg:state:${userId}`, "");
-    } else if (typeof kv.put === "function") {
+      return;
+    }
+    if (typeof kv.put === "function") {
       await kv.put(`tg:state:${userId}`, JSON.stringify(stateObj));
     }
   } catch (_) {}
 }
 
-function sanitizePromoCode(raw) {
-  return String(raw || "")
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, "");
+async function registerBotUser(kv, fromUser) {
+  if (!kv || typeof kv.get !== "function" || typeof kv.put !== "function" || !fromUser?.id) return;
+  const uid = String(fromUser.id).trim();
+  try {
+    const raw = await kv.get("tg:bot_users");
+    let list = [];
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed;
+    }
+    if (!list.includes(uid)) {
+      list.push(uid);
+      await kv.put("tg:bot_users", JSON.stringify(list));
+    }
+  } catch (_) {}
 }
 
-async function listPromos(kv) {
-  if (!kv || typeof kv.list !== "function") return [];
-  const out = [];
-  let cursor = undefined;
-  do {
-    const page = await kv.list({ prefix: "promo:", cursor, limit: 200 });
-    for (const k of page.keys || []) {
-      const code = sanitizePromoCode(String(k.name || "").replace(/^promo:/, ""));
-      if (!code) continue;
-      try {
-        const raw = await kv.get(k.name);
-        if (!raw) continue;
-        const p = JSON.parse(raw);
-        if (p && typeof p === "object") {
-          out.push({
-            code,
-            type: p.type === "discount" ? "discount" : "days",
-            value: Math.max(1, Number(p.value) || 1),
-            maxUses: Math.max(0, Number(p.maxUses) || 0),
-            usedBy: Array.isArray(p.usedBy) ? p.usedBy.map(String) : [],
-            expireAt: Math.max(0, Number(p.expireAt) || 0),
-            createdAt: Number(p.createdAt) || 0,
-          });
-        }
-      } catch (_) {}
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
-  out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  return out;
+async function getAllBotUsers(kv) {
+  if (!kv || typeof kv.get !== "function") return [];
+  try {
+    const raw = await kv.get("tg:bot_users");
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((x) => String(x).trim()).filter(Boolean) : [];
+  } catch (_) {
+    return [];
+  }
 }
 
 async function getPromo(kv, code) {
@@ -155,11 +131,11 @@ async function getPromo(kv, code) {
     const p = JSON.parse(raw);
     if (!p || typeof p !== "object") return null;
     return {
-      code: clean,
+      code: sanitizePromoCode(p.code || clean),
       type: p.type === "discount" ? "discount" : "days",
       value: Math.max(1, Number(p.value) || 1),
       maxUses: Math.max(0, Number(p.maxUses) || 0),
-      usedBy: Array.isArray(p.usedBy) ? p.usedBy.map(String) : [],
+      usedBy: Array.isArray(p.usedBy) ? p.usedBy.map((x) => String(x)) : [],
       expireAt: Math.max(0, Number(p.expireAt) || 0),
       createdAt: Number(p.createdAt) || 0,
     };
@@ -169,8 +145,8 @@ async function getPromo(kv, code) {
 }
 
 async function savePromo(kv, promo) {
-  if (!kv || typeof kv.put !== "function" || !promo?.code) return;
-  const clean = sanitizePromoCode(promo.code);
+  const clean = sanitizePromoCode(promo?.code);
+  if (!kv || typeof kv.put !== "function" || !clean) return;
   await kv.put(
     `promo:${clean}`,
     JSON.stringify({
@@ -178,7 +154,7 @@ async function savePromo(kv, promo) {
       type: promo.type === "discount" ? "discount" : "days",
       value: Math.max(1, Number(promo.value) || 1),
       maxUses: Math.max(0, Number(promo.maxUses) || 0),
-      usedBy: Array.isArray(promo.usedBy) ? promo.usedBy.map(String) : [],
+      usedBy: Array.isArray(promo.usedBy) ? promo.usedBy.map((x) => String(x)) : [],
       expireAt: Math.max(0, Number(promo.expireAt) || 0),
       createdAt: Number(promo.createdAt) || Math.floor(Date.now() / 1000),
     })
@@ -188,106 +164,145 @@ async function savePromo(kv, promo) {
 async function deletePromo(kv, code) {
   const clean = sanitizePromoCode(code);
   if (!kv || !clean) return;
-  if (typeof kv.delete === "function") {
-    await kv.delete(`promo:${clean}`);
-  } else if (typeof kv.put === "function") {
-    await kv.put(`promo:${clean}`, "");
-  }
+  try {
+    if (typeof kv.delete === "function") await kv.delete(`promo:${clean}`);
+    else if (typeof kv.put === "function") await kv.put(`promo:${clean}`, "");
+  } catch (_) {}
 }
 
-function parseDateInputToSec(str) {
-  const s = String(str || "").trim();
-  if (!s || s === "0" || s === "-" || s.toLowerCase() === "нет") return 0;
-  const m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
-  if (m) {
-    const d = Number(m[1]);
-    const mo = Number(m[2]);
-    const y = Number(m[3]);
-    const dt = new Date(Date.UTC(y, mo - 1, d, 20, 59, 59));
-    if (!Number.isNaN(dt.getTime())) return Math.floor(dt.getTime() / 1000);
-  }
-  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-  if (iso) {
-    const dt = new Date(`${iso[1]}-${iso[2].padStart(2, "0")}-${iso[3].padStart(2, "0")}T23:59:59+03:00`);
-    if (!Number.isNaN(dt.getTime())) return Math.floor(dt.getTime() / 1000);
-  }
-  return null;
+async function listPromos(kv) {
+  if (!kv || typeof kv.list !== "function") return [];
+  const out = [];
+  let cursor = undefined;
+  do {
+    const page = await kv.list({ prefix: "promo:", cursor, limit: 200 });
+    for (const k of page.keys || []) {
+      const code = sanitizePromoCode(String(k.name || "").replace(/^promo:/i, ""));
+      if (!code) continue;
+      const p = await getPromo(kv, code);
+      if (p) out.push(p);
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  return out;
 }
 
 async function applyPromoForUser(kv, fromUser, rawCode) {
   const code = sanitizePromoCode(rawCode);
-  const userId = String(fromUser?.id || "").trim();
-  if (!code) return { ok: false, error: "Некорректный промокод." };
+  const uid = String(fromUser?.id || "").trim();
+  if (!code) return { ok: false, error: "Введите корректный промокод." };
+  if (!kv || typeof kv.get !== "function" || typeof kv.put !== "function") {
+    return { ok: false, error: "Хранилище временно недоступно." };
+  }
+
   const promo = await getPromo(kv, code);
-  if (!promo) return { ok: false, error: `Промокод <b>${escHtml(code)}</b> не найден.` };
+  if (!promo) return { ok: false, error: "Промокод не найден." };
 
   const nowSec = Math.floor(Date.now() / 1000);
   if (promo.expireAt > 0 && promo.expireAt <= nowSec) {
-    return { ok: false, error: `Срок действия промокода <b>${escHtml(code)}</b> истёк.` };
-  }
-  if (promo.usedBy.includes(userId)) {
-    return { ok: false, error: `Вы уже активировали промокод <b>${escHtml(code)}</b>.` };
+    return { ok: false, error: "Срок действия промокода истёк." };
   }
   if (promo.maxUses > 0 && promo.usedBy.length >= promo.maxUses) {
-    return { ok: false, error: `Лимит активаций промокода <b>${escHtml(code)}</b> исчерпан.` };
+    return { ok: false, error: "Лимит активаций промокода исчерпан." };
+  }
+  if (uid && promo.usedBy.includes(uid)) {
+    return { ok: false, error: "Вы уже активировали этот промокод." };
   }
 
-  promo.usedBy.push(userId);
-  await savePromo(kv, promo);
+  if (uid) {
+    promo.usedBy.push(uid);
+    await savePromo(kv, promo);
+  }
 
   if (promo.type === "discount") {
-    await kv.put(`tg:user_discount:${userId}`, JSON.stringify({ code: promo.code, percent: promo.value }));
+    if (uid) {
+      await kv.put(
+        `tg:user_discount:${uid}`,
+        JSON.stringify({ code: promo.code, percent: promo.value, appliedAt: nowSec })
+      );
+    }
     return {
       ok: true,
       type: "discount",
-      code: promo.code,
-      value: promo.value,
-      message: `🎉 Промокод <b>${escHtml(promo.code)}</b> активирован!\nВам доступна скидка <b>${promo.value}%</b> на покупку тарифа.`,
+      message: `🎉 Промокод <code>${escHtml(promo.code)}</code> активирован! Вам доступна дополнительная скидка <b>${promo.value}%</b> на тарифы.`,
     };
   }
 
-  const bonusSec = promo.value * 86400;
-  let sub = (await syncUserSubscriptionWithStorage(kv, fromUser)) || (await getUserSubscription(kv, userId, fromUser));
+  let sub = (await syncUserSubscriptionWithStorage(kv, fromUser)) || (await getUserSubscription(kv, uid, fromUser));
+  const addSec = promo.value * 86400;
   if (sub) {
-    const baseExpire = sub.expire > nowSec ? sub.expire : nowSec;
-    sub.expire = baseExpire + bonusSec;
+    const base = sub.expire > nowSec ? sub.expire : nowSec;
+    sub.expire = base + addSec;
     sub.enabled = true;
     sub.updatedAt = nowSec;
     await kv.put(`sub:${sub.token}`, JSON.stringify(sub));
-    await kv.put(`tg:user_sub:${userId}`, sub.token);
+    await kv.put(`tg:user_sub:${uid}`, sub.token);
   } else {
     const token = genToken();
-    const usernameClean = fromUser?.username ? String(fromUser.username).replace(/^@+/, "") : "";
+    const uname = fromUser?.username ? String(fromUser.username).replace(/^@+/, "") : "";
     sub = {
       token,
-      name: usernameClean ? `@${usernameClean} (${userId})` : `TG ${userId}`,
+      name: uname ? `@${uname} (${uid})` : `TG ${uid}`,
       enabled: true,
-      expire: nowSec + bonusSec,
+      expire: nowSec + addSec,
       total: 0,
       used: 0,
       deviceLimit: 6,
       devices: [],
-      tgUserId: Number(userId),
-      username: usernameClean,
+      tgUserId: Number(uid) || null,
+      username: uname,
       planType: "promo",
       trialUsed: false,
       createdAt: nowSec,
       updatedAt: nowSec,
     };
     await kv.put(`sub:${token}`, JSON.stringify(sub));
-    await kv.put(`tg:user_sub:${userId}`, token);
+    await kv.put(`tg:user_sub:${uid}`, token);
   }
 
   return {
     ok: true,
     type: "days",
-    code: promo.code,
-    value: promo.value,
-    expire: sub.expire,
-    message:
-      `🎉 Промокод <b>${escHtml(promo.code)}</b> активирован!\n` +
-      `Начислено: <b>+${promo.value} дн.</b>\n` +
-      `Подписка активна до: <b>${formatDateRu(sub.expire)}</b>.`,
+    message: `🎉 Промокод <code>${escHtml(promo.code)}</code> активирован! Начислено <b>+${promo.value} дн.</b> (активна до <b>${formatDateRu(sub.expire)}</b>).`,
+  };
+}
+
+async function ensureDefaultMenuButton(botToken, chatId = null) {
+  if (!botToken) return;
+  if (!menuButtonCleared) {
+    menuButtonCleared = true;
+    await tgApi(botToken, "setChatMenuButton", {
+      menu_button: { type: "default" },
+    });
+  }
+  if (chatId) {
+    await tgApi(botToken, "setChatMenuButton", {
+      chat_id: chatId,
+      menu_button: { type: "default" },
+    });
+  }
+}
+
+const PLANS = [
+  { id: "m1", title: "1 месяц", days: 30, price: "120 ₽", priceNum: 120, periodDiscount: 0, devices: 6 },
+  { id: "m3", title: "3 месяца", days: 90, price: "360 ₽", priceNum: 360, periodDiscount: 15, devices: 6 },
+  { id: "m6", title: "6 месяцев", days: 180, price: "720 ₽", priceNum: 720, periodDiscount: 25, devices: 6 },
+  { id: "m12", title: "12 месяцев", days: 365, price: "1 440 ₽", priceNum: 1440, periodDiscount: 35, devices: 6 },
+];
+
+function calculatePlanPrice(plan, promoPercent = 0) {
+  const baseTotal = Number(plan.priceNum) || 0;
+  const periodDisc = Math.max(0, Math.min(80, Number(plan.periodDiscount) || 0));
+  const extraPromo = Math.max(0, Math.min(80, Number(promoPercent) || 0));
+  const totalDiscountPercent = Math.min(85, periodDisc + extraPromo);
+  const finalPrice = Math.max(1, Math.round(baseTotal * (1 - totalDiscountPercent / 100)));
+  return {
+    baseTotal,
+    periodDisc,
+    extraPromo,
+    totalDiscountPercent,
+    finalPrice,
   };
 }
 
@@ -742,8 +757,6 @@ async function checkChannelSubscribed(botToken, userId, env) {
     user_id: Number(userId),
   });
   if (!res || !res.ok) {
-    // Если бот не является админом канала или канал недоступен — не блокируем пользователя навсегда,
-    // но если статус вернулся явно (left / kicked), блокируем
     return true;
   }
   const status = String(res.result?.status || "");
@@ -1103,9 +1116,10 @@ async function sendTariffsScreen(botToken, kv, chatId, fromUser = null) {
     } catch (_) {}
   }
 
-  const discountLine = discountInfo?.percent
-    ? `\n🎁 Активна скидка <b>${discountInfo.percent}%</b> по промокоду <code>${escHtml(discountInfo.code)}</code>!\n`
-    : "";
+  const promoPercent = Number(discountInfo?.percent) || 0;
+  const discountLine = promoPercent
+    ? `\n🎁 Активен промокод <code>${escHtml(discountInfo.code)}</code> (<b>+${promoPercent}%</b> к скидке за срок!)\n`
+    : "\n🔥 <b>Чем больше срок подписки — тем больше скидка!</b>\n";
 
   const text =
     `💳 <b>Тарифы WLVPN</b>\n\n` +
@@ -1117,12 +1131,12 @@ async function sendTariffsScreen(botToken, kv, chatId, fromUser = null) {
     `Выберите подходящий период:`;
 
   const rows = PLANS.map((p) => {
-    let priceLabel = p.price;
-    if (discountInfo?.percent) {
-      const discounted = Math.max(1, Math.round(p.priceNum * (1 - Number(discountInfo.percent) / 100)));
-      priceLabel = `${discounted} ₽ (вместо ${p.price})`;
-    }
-    return [{ text: `${p.title} — ${priceLabel}`, callback_data: `buy:${p.id}` }];
+    const calc = calculatePlanPrice(p, promoPercent);
+    const label =
+      calc.totalDiscountPercent > 0
+        ? `${p.title} — ${calc.finalPrice} ₽ (-${calc.totalDiscountPercent}% вместо ${calc.baseTotal} ₽)`
+        : `${p.title} — ${calc.finalPrice} ₽`;
+    return [{ text: label, callback_data: `buy:${p.id}` }];
   });
   rows.push([{ text: "🎟 Ввести промокод", callback_data: "enter_promo" }]);
   rows.push([{ text: "⬅️ В главное меню", callback_data: "menu" }]);
@@ -1141,15 +1155,16 @@ async function sendPlanInvoiceScreen(botToken, kv, chatId, fromUser, planId, env
     } catch (_) {}
   }
 
-  let finalPriceText = plan.price;
-  if (discountInfo?.percent) {
-    const discounted = Math.max(1, Math.round(plan.priceNum * (1 - Number(discountInfo.percent) / 100)));
-    finalPriceText = `${discounted} ₽ (скидка ${discountInfo.percent}% по промокоду ${discountInfo.code})`;
-  }
+  const promoPercent = Number(discountInfo?.percent) || 0;
+  const calc = calculatePlanPrice(plan, promoPercent);
+  const priceSummary =
+    calc.totalDiscountPercent > 0
+      ? `${calc.finalPrice} ₽ (скидка ${calc.totalDiscountPercent}%${calc.extraPromo ? ` · промокод ${discountInfo.code}` : ""}, базовая ${calc.baseTotal} ₽)`
+      : `${calc.finalPrice} ₽`;
 
   const text =
     `🧾 <b>Оформление тарифа «${escHtml(plan.title)}»</b>\n\n` +
-    `• Стоимость: <b>${escHtml(finalPriceText)}</b>\n` +
+    `• Стоимость: <b>${escHtml(priceSummary)}</b>\n` +
     `• Срок действия: <b>${plan.days} дней</b>\n` +
     `• Лимит устройств: <b>${plan.devices}</b>\n` +
     `• Ваш ID для активации: <code>${escHtml(userId)}</code>\n\n` +
@@ -1438,6 +1453,26 @@ export async function handleTelegramWebhook(request, env, ctx) {
   const kv = getKv(env);
 
   let update = null;
+  try {
+    update = await request.json();
+  } catch (_) {
+    return new Response(JSON.stringify({ ok: false, error: "Invalid JSON" }), {
+      status: 400,
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+    });
+  }
+
+  const runTask = (fn) => {
+    const p = Promise.resolve().then(fn).catch((err) => console.error("Bot task error:", err));
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(p);
+    }
+    return p;
+  };
+
+  const activeChatId = update?.message?.chat?.id || update?.callback_query?.message?.chat?.id || null;
+  runTask(() => ensureDefaultMenuButton(botToken, activeChatId));
+
   try {
     update = await request.json();
   } catch (_) {
@@ -1942,7 +1977,6 @@ export async function handleTelegramWebhook(request, env, ctx) {
         } else if (data.startsWith("adm:promo_type:")) {
           const pType = data.slice(15) === "discount" ? "discount" : "days";
           const st = await getAdminState(kv, userId);
-          // Восстанавливаем code из предыдущего шага или просим заново при потере
           await setAdminState(kv, userId, {
             step: "adm_promo_val",
             code: st?.code || `PROMO_${Math.floor(Math.random() * 9000 + 1000)}`,
