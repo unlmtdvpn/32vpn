@@ -213,6 +213,21 @@ function isSubscriptionActive(sub, nowSec) {
   return true;
 }
 
+function isDeviceBlocked(device) {
+  return Boolean(device && device.blocked === true);
+}
+
+function hasReachedDeviceLimit(devices, deviceLimit, currentHwid) {
+  const limit = Number(deviceLimit);
+  if (!Number.isFinite(limit) || limit <= 0) return false;
+  const activeCount = (devices || []).filter((d) => !isDeviceBlocked(d)).length;
+  const alreadyKnown = (devices || []).some((d) => d && d.hwid === currentHwid);
+  if (alreadyKnown) {
+    return activeCount > limit;
+  }
+  return activeCount >= limit;
+}
+
 async function getPayloadArray(active, serversMod) {
   if (active) {
     if (serversMod && Array.isArray(serversMod.SERVERS)) {
@@ -317,34 +332,44 @@ async function handleSubscription(request, env, token, isDirectGet) {
     let mutated = false;
     const devices = [...sub.devices];
     const existingIdx = devices.findIndex((d) => d.hwid === hwid);
+    let deviceBlocked = false;
+    let deviceLimitExceeded = false;
 
     if (existingIdx >= 0) {
-      const prevSeen = Number(devices[existingIdx].lastSeenAt || 0);
+      const existingDev = devices[existingIdx];
+      deviceBlocked = isDeviceBlocked(existingDev);
+      deviceLimitExceeded = hasReachedDeviceLimit(devices, sub.deviceLimit, hwid);
+
+      const prevSeen = Number(existingDev.lastSeenAt || 0);
       if (nowSec - prevSeen >= LAST_SEEN_THROTTLE_SEC) {
         devices[existingIdx] = {
-          ...devices[existingIdx],
-          client: meta.client || devices[existingIdx].client,
-          os: meta.os || devices[existingIdx].os,
-          model: meta.model || devices[existingIdx].model,
-          ua: meta.ua || devices[existingIdx].ua,
+          ...existingDev,
+          client: meta.client || existingDev.client,
+          os: meta.os || existingDev.os,
+          model: meta.model || existingDev.model,
+          ua: meta.ua || existingDev.ua,
           lastSeenAt: nowSec,
           last: Date.now(),
         };
         mutated = true;
       }
     } else {
-      devices.push({
-        hwid,
-        client: meta.client,
-        app: meta.client,
-        os: meta.os,
-        model: meta.model,
-        ua: meta.ua,
-        firstSeenAt: nowSec,
-        lastSeenAt: nowSec,
-        last: Date.now(),
-      });
-      mutated = true;
+      deviceLimitExceeded = hasReachedDeviceLimit(devices, sub.deviceLimit, hwid);
+      if (!deviceLimitExceeded) {
+        devices.push({
+          hwid,
+          client: meta.client,
+          app: meta.client,
+          os: meta.os,
+          model: meta.model,
+          ua: meta.ua,
+          blocked: false,
+          firstSeenAt: nowSec,
+          lastSeenAt: nowSec,
+          last: Date.now(),
+        });
+        mutated = true;
+      }
     }
 
     if (mutated) {
@@ -356,8 +381,9 @@ async function handleSubscription(request, env, token, isDirectGet) {
       await safeKvPut(kv, kvKey, updatedRecord);
     }
 
-    const arr = await getPayloadArray(active, serversMod);
-    return buildSubscriptionResponse(arr, active, sub.download, sub.expire);
+    const effectiveActive = active && !deviceBlocked && !deviceLimitExceeded;
+    const arr = await getPayloadArray(effectiveActive, serversMod);
+    return buildSubscriptionResponse(arr, effectiveActive, sub.download, sub.expire);
   } catch (err) {
     console.error("Unhandled error in handleSubscription:", err);
     return new Response(JSON.stringify({ error: "Internal Server Error" }), {
