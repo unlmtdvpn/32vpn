@@ -4,6 +4,7 @@ const LAST_SEEN_THROTTLE_SEC = 300; // Обновляем lastSeenAt не чащ
 let cachedSiteModule = null;
 let cachedAdminModule = null;
 let cachedServersModule = null;
+let cachedBotModule = null;
 
 /**
  * Получает привязку KV из окружения (приоритет: env.KV, резерв: env.SUBS_KV или первый доступный KV-биндинг).
@@ -76,6 +77,18 @@ async function loadServersModule() {
     cachedServersModule = false;
   }
   return cachedServersModule;
+}
+
+async function loadBotModule() {
+  if (cachedBotModule !== null) return cachedBotModule;
+  try {
+    const mod = await import("./bot.js");
+    cachedBotModule = mod && typeof mod.handleTelegramWebhook === "function" ? mod : false;
+  } catch (err) {
+    console.error("Failed to load bot.js:", err);
+    cachedBotModule = false;
+  }
+  return cachedBotModule;
 }
 
 function encodeBase64Utf8(str) {
@@ -321,6 +334,12 @@ async function handleSubscription(request, env, token, isDirectGet) {
     const existingIdx = devices.findIndex((d) => d.hwid === hwid);
 
     if (existingIdx >= 0) {
+      if (devices[existingIdx].blocked === true) {
+        return new Response(JSON.stringify({ error: "Device blocked" }), {
+          status: 403,
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+        });
+      }
       const prevSeen = Number(devices[existingIdx].lastSeenAt || 0);
       if (nowSec - prevSeen >= LAST_SEEN_THROTTLE_SEC) {
         devices[existingIdx] = {
@@ -504,6 +523,25 @@ export default {
         }
         return new Response(
           JSON.stringify({ ok: false, error: "Admin module (admin.js) is not available" }),
+          {
+            status: 503,
+            headers: { "Content-Type": "application/json; charset=utf-8" },
+          }
+        );
+      }
+
+      // 2.5. Вебхук Telegram-бота (/bot/webhook, /webhook, /api/bot/webhook)
+      if (
+        pathname === "/bot/webhook" ||
+        pathname === "/webhook" ||
+        pathname === "/api/bot/webhook"
+      ) {
+        const botMod = await loadBotModule();
+        if (botMod) {
+          return await botMod.handleTelegramWebhook(request, env, ctx);
+        }
+        return new Response(
+          JSON.stringify({ ok: false, error: "Bot module (bot.js) is not available" }),
           {
             status: 503,
             headers: { "Content-Type": "application/json; charset=utf-8" },
