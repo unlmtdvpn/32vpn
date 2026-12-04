@@ -1,5 +1,8 @@
 const BASE_WHITELIST_CONFIG = {
   "remarks": " Белый список",
+  "meta": {
+    "serverDescription": "WLVPN"
+  },
   "log": {
     "loglevel": "warning"
   },
@@ -660,6 +663,7 @@ const DUPLICATE_LABELS = [
 function cloneWithLabel(label) {
   const copy = structuredClone(BASE_WHITELIST_CONFIG);
   copy.remarks = label;
+  copy.meta = { ...(copy.meta || {}), serverDescription: "WLVPN" };
   return copy;
 }
 
@@ -672,6 +676,9 @@ export function getExpiredServerArray() {
   return [
     {
       "remarks": "Подписка истекла 🚫",
+      "meta": {
+        "serverDescription": "WLVPN"
+      },
       "log": {
         "loglevel": "none"
       },
