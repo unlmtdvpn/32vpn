@@ -768,6 +768,106 @@ async function sendChannelRequiredScreen(token, kv, chatId, env, excludeMsgId = 
   });
 }
 
+async function sendAgreementScreen(token, kv, chatId, env, excludeMsgId = null) {
+  const supportUrl = buildGeneralSupportUrl(env, { id: chatId });
+  const text =
+    "<b>Пользовательское соглашение</b>\n\n" +
+    "Перед началом работы ознакомьтесь с документами и нажмите <b>«Принять»</b>:\n" +
+    `• <a href="${USER_AGREEMENT_URL}">Пользовательское соглашение</a>\n` +
+    `• <a href="${PRIVACY_POLICY_URL}">Политика конфиденциальности</a>`;
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [{ text: "✅ Принять", callback_data: ACCEPT_CALLBACK_DATA }],
+      [{ text: "💬 Поддержка", url: supportUrl }],
+    ],
+  };
+
+  return sendScreen(kv, token, chatId, {
+    photoUrl: AGREEMENT_IMAGE_URL,
+    text,
+    replyMarkup,
+    excludeMsgId,
+  });
+}
+
+async function sendDebugScreen(token, kv, chatId, fromUser, env, request, excludeMsgId = null) {
+  const userId = fromUser?.id;
+  const kvBound = Boolean(kv && typeof kv.get === "function" && typeof kv.put === "function");
+  const hasList = Boolean(kv && typeof kv.list === "function");
+  const mappedToken = kvBound && userId ? sanitizeToken(await kv.get(`tg:user_sub:${userId}`)) : "";
+  const trialFlag = kvBound && userId ? await kv.get(`tg:trial_used:${userId}`) : null;
+  const cacheRaw = kvBound ? await kv.get("tg:admin_ids_cache") : null;
+
+  let adminFetchStatus = "not_run";
+  let adminSubsCount = 0;
+  try {
+    const reqWithUser = request
+      ? Object.assign(request, { __tgUserId: userId })
+      : { __tgUserId: userId };
+    const list = await fetchAdminIdsOnStart(kv, env, reqWithUser);
+    adminSubsCount = Array.isArray(list) ? list.length : 0;
+    adminFetchStatus = "ok";
+  } catch (err) {
+    adminFetchStatus = `err: ${String(err?.message || err)}`;
+  }
+
+  let subReadError = "";
+  let sub = null;
+  try {
+    sub = await getUserSubscription(kv, userId, fromUser);
+  } catch (err) {
+    subReadError = String(err?.message || err);
+  }
+
+  let totalKvSubs = 0;
+  if (hasList) {
+    try {
+      const page = await kv.list({ prefix: "sub:", limit: 200 });
+      totalKvSubs = Array.isArray(page?.keys) ? page.keys.length : 0;
+    } catch (err) {
+      subReadError = `list_err: ${String(err?.message || err)}`;
+    }
+  }
+
+  let cacheCount = 0;
+  if (cacheRaw) {
+    try {
+      const parsed = typeof cacheRaw === "string" ? JSON.parse(cacheRaw) : cacheRaw;
+      cacheCount = Array.isArray(parsed?.ids) ? parsed.ids.length : 0;
+    } catch (_) {}
+  }
+
+  const supportUrl = buildGeneralSupportUrl(env, fromUser);
+  const text =
+    "<b>🛠 Debug WLVPN Bot</b>\n\n" +
+    `• User ID: <code>${userId ?? "—"}</code> (@${fromUser?.username || "—"})\n` +
+    `• KV bound: <b>${kvBound ? "OK" : "NO"}</b> (list: ${hasList ? "OK" : "NO"})\n` +
+    `• BOT_TOKEN: <b>${getBotToken(env) ? "SET" : "MISSING"}</b>\n` +
+    `• Base URL: <code>${getBaseUrl(request, env) || "empty"}</code>\n` +
+    `• Admin fetch: <b>${adminFetchStatus}</b> (subs: ${adminSubsCount}, cacheIds: ${cacheCount})\n` +
+    `• KV sub:* keys: <b>${totalKvSubs}</b>\n` +
+    `• Mapped token: <code>${mappedToken || "—"}</code>\n` +
+    `• Trial flag: <code>${trialFlag ? "YES" : "NO"}</code>\n` +
+    `• Found sub: <b>${sub ? `${sub.token} (active=${sub.active}, exp=${sub.expire})` : "NONE"}</b>` +
+    (subReadError ? `\n• Read error: <code>${subReadError}</code>` : "");
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [{ text: "👤 Моя подписка", callback_data: MY_SUB_CALLBACK }],
+      [{ text: "🏠 Главное меню", callback_data: BACK_MENU_CALLBACK }],
+      [{ text: "💬 Поддержка", url: supportUrl }],
+    ],
+  };
+
+  return sendScreen(kv, token, chatId, {
+    photoUrl: MAIN_MENU_IMAGE_URL,
+    text,
+    replyMarkup,
+    excludeMsgId,
+  });
+}
+
 async function sendMainMenu(token, kv, chatId, fromUser, env, noteText = "", excludeMsgId = null) {
   const supportUrl = buildGeneralSupportUrl(env, fromUser);
   const trialUsed = await hasUsedTrial(kv, fromUser?.id, fromUser);
@@ -1186,6 +1286,13 @@ export async function handleBotUpdate(update, env, request, ctx = null) {
       const reqWithUser = request ? Object.assign(request, { __tgUserId: userId }) : { __tgUserId: userId };
       await runTask(() => fetchAdminIdsOnStart(kv, env, reqWithUser));
       await runTask(() => sendAgreementScreen(token, kv, chatId, env, msgId));
+      return { ok: true };
+    }
+
+    if (text.startsWith("/debug")) {
+      await runTask(() =>
+        sendDebugScreen(token, kv, chatId, msg.from, env, request, msgId)
+      );
       return { ok: true };
     }
 
