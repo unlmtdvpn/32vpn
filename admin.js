@@ -309,7 +309,9 @@ export const ADMIN_HTML = buildAdminHtml(FALLBACK_BASE_CSS);
 
 function isAuthorized(request, env) {
   const secret = typeof env?.ADMIN_SECRET === "string" ? env.ADMIN_SECRET.trim() : "";
-  if (!secret) return true;
+  const password = typeof env?.ADMIN_PASSWORD === "string" ? env.ADMIN_PASSWORD.trim() : "";
+  const validKeys = [secret, password].filter(Boolean);
+  if (validKeys.length === 0) return true;
   const url = new URL(request.url);
   const qKey = (url.searchParams.get("key") || "").trim();
   const hKey = (request.headers.get("x-admin-key") || "").trim();
@@ -323,7 +325,11 @@ function isAuthorized(request, env) {
       break;
     }
   }
-  return qKey === secret || hKey === secret || cKey === secret;
+  return (
+    validKeys.includes(qKey) ||
+    validKeys.includes(hKey) ||
+    validKeys.includes(cKey)
+  );
 }
 
 function getKv(env) {
@@ -484,7 +490,16 @@ export async function handleAdminRequest(request, env) {
 
   if (action === "list" && (request.method === "GET" || request.method === "POST")) {
     const subs = await listAllSubs(kv);
-    return jsonRes({ ok: true, subs });
+    const ids = subs.map((s) => ({
+      token: s.token,
+      name: s.name,
+      tgUserId: s.tgUserId ?? null,
+      username: s.username || "",
+      status: s.status,
+      expire: s.expire,
+      enabled: s.enabled,
+    }));
+    return jsonRes({ ok: true, subs, ids });
   }
 
   const body = await readBody(request);
