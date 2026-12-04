@@ -147,18 +147,31 @@ async function getPromo(kv, code) {
 async function savePromo(kv, promo) {
   const clean = sanitizePromoCode(promo?.code);
   if (!kv || typeof kv.put !== "function" || !clean) return;
-  await kv.put(
-    `promo:${clean}`,
-    JSON.stringify({
-      code: clean,
-      type: promo.type === "discount" ? "discount" : "days",
-      value: Math.max(1, Number(promo.value) || 1),
-      maxUses: Math.max(0, Number(promo.maxUses) || 0),
-      usedBy: Array.isArray(promo.usedBy) ? promo.usedBy.map((x) => String(x)) : [],
-      expireAt: Math.max(0, Number(promo.expireAt) || 0),
-      createdAt: Number(promo.createdAt) || Math.floor(Date.now() / 1000),
-    })
-  );
+  const record = {
+    code: clean,
+    type: promo.type === "discount" ? "discount" : "days",
+    value: Math.max(1, Number(promo.value) || 1),
+    maxUses: Math.max(0, Number(promo.maxUses) || 0),
+    usedBy: Array.isArray(promo.usedBy) ? promo.usedBy.map((x) => String(x)) : [],
+    expireAt: Math.max(0, Number(promo.expireAt) || 0),
+    createdAt: Number(promo.createdAt) || Math.floor(Date.now() / 1000),
+  };
+  await kv.put(`promo:${clean}`, JSON.stringify(record));
+
+  if (typeof kv.get === "function") {
+    try {
+      let codes = [];
+      const rawIdx = await kv.get("tg:promos_index");
+      if (rawIdx) {
+        const parsed = JSON.parse(rawIdx);
+        if (Array.isArray(parsed)) codes = parsed.map((c) => sanitizePromoCode(c)).filter(Boolean);
+      }
+      if (!codes.includes(clean)) {
+        codes.unshift(clean);
+        await kv.put("tg:promos_index", JSON.stringify(codes));
+      }
+    } catch (_) {}
+  }
 }
 
 async function deletePromo(kv, code) {
@@ -168,22 +181,57 @@ async function deletePromo(kv, code) {
     if (typeof kv.delete === "function") await kv.delete(`promo:${clean}`);
     else if (typeof kv.put === "function") await kv.put(`promo:${clean}`, "");
   } catch (_) {}
+
+  if (typeof kv.get === "function" && typeof kv.put === "function") {
+    try {
+      const rawIdx = await kv.get("tg:promos_index");
+      if (rawIdx) {
+        const parsed = JSON.parse(rawIdx);
+        if (Array.isArray(parsed)) {
+          const filtered = parsed.map((c) => sanitizePromoCode(c)).filter((c) => c && c !== clean);
+          await kv.put("tg:promos_index", JSON.stringify(filtered));
+        }
+      }
+    } catch (_) {}
+  }
 }
 
 async function listPromos(kv) {
-  if (!kv || typeof kv.list !== "function") return [];
-  const out = [];
-  let cursor = undefined;
-  do {
-    const page = await kv.list({ prefix: "promo:", cursor, limit: 200 });
-    for (const k of page.keys || []) {
-      const code = sanitizePromoCode(String(k.name || "").replace(/^promo:/i, ""));
-      if (!code) continue;
-      const p = await getPromo(kv, code);
-      if (p) out.push(p);
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  if (!kv) return [];
+  const byCode = new Map();
+
+  if (typeof kv.get === "function") {
+    try {
+      const rawIdx = await kv.get("tg:promos_index");
+      if (rawIdx) {
+        const parsed = JSON.parse(rawIdx);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            const code = sanitizePromoCode(item);
+            if (!code || byCode.has(code)) continue;
+            const p = await getPromo(kv, code);
+            if (p) byCode.set(p.code, p);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (typeof kv.list === "function") {
+    let cursor = undefined;
+    do {
+      const page = await kv.list({ prefix: "promo:", cursor, limit: 200 });
+      for (const k of page.keys || []) {
+        const code = sanitizePromoCode(String(k.name || "").replace(/^promo:/i, ""));
+        if (!code || byCode.has(code)) continue;
+        const p = await getPromo(kv, code);
+        if (p) byCode.set(p.code, p);
+      }
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+  }
+
+  const out = Array.from(byCode.values());
   out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   return out;
 }
@@ -285,10 +333,10 @@ async function ensureDefaultMenuButton(botToken, chatId = null) {
 }
 
 const PLANS = [
-  { id: "m1", title: "1 месяц", days: 30, price: "120 ₽", priceNum: 120, periodDiscount: 0, devices: 6 },
-  { id: "m3", title: "3 месяца", days: 90, price: "360 ₽", priceNum: 360, periodDiscount: 15, devices: 6 },
-  { id: "m6", title: "6 месяцев", days: 180, price: "720 ₽", priceNum: 720, periodDiscount: 25, devices: 6 },
-  { id: "m12", title: "12 месяцев", days: 365, price: "1 440 ₽", priceNum: 1440, periodDiscount: 35, devices: 6 },
+  { id: "m3", title: "3 месяца", days: 90, price: "360 ₽", priceNum: 360, periodDiscount: 10, devices: 6 },
+  { id: "m6", title: "6 месяцев", days: 180, price: "720 ₽", priceNum: 720, periodDiscount: 20, devices: 6 },
+  { id: "m9", title: "9 месяцев", days: 270, price: "1 080 ₽", priceNum: 1080, periodDiscount: 35, devices: 6 },
+  { id: "m12", title: "12 месяцев", days: 365, price: "740 ₽", priceNum: 1440, fixedFinalPrice: 740, periodDiscount: 49, devices: 6 },
 ];
 
 function calculatePlanPrice(plan, promoPercent = 0) {
@@ -296,7 +344,14 @@ function calculatePlanPrice(plan, promoPercent = 0) {
   const periodDisc = Math.max(0, Math.min(80, Number(plan.periodDiscount) || 0));
   const extraPromo = Math.max(0, Math.min(80, Number(promoPercent) || 0));
   const totalDiscountPercent = Math.min(85, periodDisc + extraPromo);
-  const finalPrice = Math.max(1, Math.round(baseTotal * (1 - totalDiscountPercent / 100)));
+  const discountedByPeriod =
+    Number.isFinite(Number(plan.fixedFinalPrice)) && Number(plan.fixedFinalPrice) > 0
+      ? Number(plan.fixedFinalPrice)
+      : Math.max(1, Math.round(baseTotal * (1 - periodDisc / 100)));
+  const finalPrice =
+    extraPromo > 0
+      ? Math.max(1, Math.round(discountedByPeriod * (1 - extraPromo / 100)))
+      : discountedByPeriod;
   return {
     baseTotal,
     periodDisc,
