@@ -1,99 +1,75 @@
-const DEFAULT_AGREEMENT_PHOTO = "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/picture4.png";
-const DEFAULT_TERMS_URL = "https://telegra.ph/Polzovatelskoe-soglashenie-12-01-44";
-const DEFAULT_PRIVACY_URL = "https://telegra.ph/Politika-konfidencialnosti-12-01-75";
-const DEFAULT_MENU_PHOTO = "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/picture2.png";
-const DEFAULT_PLANS_PHOTO = "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/picture3.jpg";
 const DEFAULT_SUPPORT_USERNAME = "snokyu";
-const DEFAULT_REQUIRED_CHANNEL = "@wlvpn_official";
+const DEFAULT_CHANNEL_USERNAME = "wlvpn_official";
+const DEFAULT_DEVICE_LIMIT = 3;
 const TRIAL_DAYS = 3;
+
+const AGREEMENT_IMAGE_URL =
+  "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/picture4.png";
+const MAIN_MENU_IMAGE_URL =
+  "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/picture2.png";
+const PLANS_IMAGE_URL =
+  "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/picture3.jpg";
+
+const USER_AGREEMENT_URL =
+  "https://telegra.ph/Polzovatelskoe-soglashenie-12-01-44";
+const PRIVACY_POLICY_URL =
+  "https://telegra.ph/Politika-konfidencialnosti-12-01-75";
+
+const PLANS = [
+  { id: "1m", months: 1, price: 120, label: "1 месяц — 120 ₽" },
+  { id: "3m", months: 3, price: 320, label: "3 месяца — 320 ₽" },
+  { id: "6m", months: 6, price: 540, label: "6 месяцев — 540 ₽" },
+  { id: "12m", months: 12, price: 740, label: "12 месяцев — 740 ₽" },
+];
 
 const ACCEPT_CALLBACK_DATA = "wlvpn:accept_agreement";
 const CHECK_CHANNEL_CALLBACK = "wlvpn:check_channel";
-const BACK_MENU_CALLBACK = "wlvpn:menu";
-const TRIAL_CALLBACK = "wlvpn:trial";
+const TRIAL_CALLBACK = "wlvpn:trial_3d";
 const BUY_LIST_CALLBACK = "wlvpn:buy_list";
 const MY_SUB_CALLBACK = "wlvpn:my_sub";
 const MY_DEVICES_CALLBACK = "wlvpn:my_devices";
 const ROTATE_TOKEN_CALLBACK = "wlvpn:rotate_token";
-
-const PLANS = [
-  { id: "1m", months: 1, price: 120, label: "1 месяц" },
-  { id: "3m", months: 3, price: 320, label: "3 месяца" },
-  { id: "6m", months: 6, price: 540, label: "6 месяцев" },
-  { id: "12m", months: 12, price: 740, label: "12 месяцев" },
-];
+const BACK_MENU_CALLBACK = "wlvpn:back_menu";
 
 function getKv(env) {
-  if (!env || typeof env !== "object") return null;
-  if (env.KV && typeof env.KV.get === "function") return env.KV;
-  if (env.SUBS_KV && typeof env.SUBS_KV.get === "function") return env.SUBS_KV;
+  if (env && typeof env.KV === "object" && typeof env.KV.get === "function") {
+    return env.KV;
+  }
+  if (env && typeof env.SUBS_KV === "object" && typeof env.SUBS_KV.get === "function") {
+    return env.SUBS_KV;
+  }
   return null;
 }
 
 function getBotToken(env) {
-  return String(env?.BOT_TOKEN || env?.TG_BOT_TOKEN || env?.TELEGRAM_BOT_TOKEN || "").trim();
+  return String(env?.BOT_TOKEN || env?.TELEGRAM_BOT_TOKEN || "").trim();
 }
 
 function getSupportUsername(env) {
-  const raw = String(env?.CARD_ADMIN_USERNAME || env?.SUPPORT_USERNAME || DEFAULT_SUPPORT_USERNAME).trim();
+  const raw = String(
+    env?.SUPPORT_USERNAME || env?.CARD_ADMIN_USERNAME || DEFAULT_SUPPORT_USERNAME
+  ).trim();
   return raw.replace(/^@+/, "") || DEFAULT_SUPPORT_USERNAME;
 }
 
-function getDefaultDeviceLimit(env) {
-  const n = Number(env?.DEFAULT_DEVICE_LIMIT);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 3;
-}
-
-function getRequiredChannel(env) {
-  const raw = String(
+function getChannelConfig(env) {
+  const rawId = String(env?.REQUIRED_CHANNEL_ID || env?.CHANNEL_ID || "").trim();
+  const rawUser = String(
     env?.REQUIRED_CHANNEL ||
       env?.CHANNEL_USERNAME ||
-      env?.CHANNEL_ID ||
       env?.TG_CHANNEL ||
-      DEFAULT_REQUIRED_CHANNEL
+      DEFAULT_CHANNEL_USERNAME
   ).trim();
-  if (!raw) return DEFAULT_REQUIRED_CHANNEL;
-  if (/^-?\d+$/.test(raw)) return raw;
-  const cleaned = raw
-    .replace(/^https?:\/\/t\.me\/(?:s\/)?/i, "")
-    .replace(/^@+/, "")
-    .split("/")[0]
-    .trim();
-  return cleaned ? `@${cleaned}` : DEFAULT_REQUIRED_CHANNEL;
-}
 
-function getChannelUrl(channelRef, env) {
-  const explicitUrl = String(env?.CHANNEL_URL || env?.REQUIRED_CHANNEL_URL || "").trim();
-  if (explicitUrl) return explicitUrl;
-  if (!channelRef) return "";
-  if (channelRef.startsWith("@")) {
-    return `https://t.me/${channelRef.slice(1)}`;
-  }
-  const cleanInvite = String(env?.CHANNEL_INVITE_URL || "").trim();
-  if (cleanInvite) return cleanInvite;
-  const numericId = channelRef.replace(/^-100/, "");
-  return `https://t.me/c/${numericId}/1`;
-}
+  const username = rawUser.replace(/^https?:\/\/t\.me\//i, "").replace(/^@+/, "").trim();
+  const chatId = rawId || (username ? `@${username}` : "");
+  const url = username
+    ? `https://t.me/${username}`
+    : rawId.startsWith("-100")
+    ? `https://t.me/c/${rawId.slice(4)}`
+    : "";
 
-function getPublicOrigin(request, env) {
-  if (env?.PUBLIC_ORIGIN && String(env.PUBLIC_ORIGIN).trim()) {
-    return String(env.PUBLIC_ORIGIN).trim().replace(/\/+$/, "");
-  }
-  if (request && request.url) {
-    try {
-      return new URL(request.url).origin;
-    } catch (_) {}
-  }
-  return "https://wlvpn.example.com";
-}
-
-function normalizeImageUrl(raw, fallback) {
-  const val = String(raw || "").trim() || fallback;
-  const ghMatch = val.match(/^https?:\/\/(?:www\.)?github\.com\/([^/]+)\/([^/]+)\/blob\/(.+)$/i);
-  if (ghMatch) {
-    return `https://raw.githubusercontent.com/${ghMatch[1]}/${ghMatch[2]}/${ghMatch[3]}`;
-  }
-  return val;
+  return { chatId, username, url };
 }
 
 function sanitizeToken(raw) {
@@ -103,243 +79,222 @@ function sanitizeToken(raw) {
     .replace(/[^a-zA-Z0-9_-]/g, "");
 }
 
-function generateToken(len = 16) {
+function genToken() {
   const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-  const buf = new Uint8Array(len);
+  const buf = new Uint8Array(16);
   crypto.getRandomValues(buf);
   let out = "";
-  for (let i = 0; i < buf.length; i++) out += chars[buf[i] % chars.length];
+  for (let i = 0; i < buf.length; i++) {
+    out += chars[buf[i] % chars.length];
+  }
   return out;
 }
 
-function supportButtonRow(env) {
-  const username = getSupportUsername(env);
-  return [
-    { text: "💬 Поддержка (@" + username + ")", url: `https://t.me/${username}` },
-  ];
+function formatDateRu(sec) {
+  if (!sec || sec <= 0) return "Бессрочно";
+  return new Date(sec * 1000).toLocaleDateString("ru-RU", {
+    day: "2-digit",
+    month: "long",
+    year: "numeric",
+    timeZone: "Europe/Moscow",
+  });
+}
+
+function getDeviceTitle(dev, index) {
+  if (dev && typeof dev.customName === "string" && dev.customName.trim()) {
+    return dev.customName.trim();
+  }
+  const os = String(dev?.os || "").toLowerCase();
+  const model = String(dev?.model || "").trim();
+  const client = String(dev?.client || dev?.app || "").trim();
+
+  let base = "";
+  if (os.includes("iphone") || model.toLowerCase().includes("iphone")) {
+    base = model ? `iPhone (${model})` : "iPhone";
+  } else if (os.includes("ipad") || model.toLowerCase().includes("ipad")) {
+    base = model ? `iPad (${model})` : "iPad";
+  } else if (os.includes("android")) {
+    base = model ? `Android (${model})` : "Android-смартфон";
+  } else if (os.includes("mac") || os.includes("darwin")) {
+    base = model ? `Mac (${model})` : "MacBook / Mac";
+  } else if (os.includes("win")) {
+    base = model ? `Windows ПК (${model})` : "Windows ПК";
+  } else if (os.includes("linux")) {
+    base = model ? `Linux (${model})` : "Linux-устройство";
+  } else if (model) {
+    base = model;
+  } else if (client) {
+    base = `Устройство (${client})`;
+  } else {
+    base = `Устройство #${index + 1}`;
+  }
+
+  return base;
+}
+
+function buildSupportUrl(username, text) {
+  const cleanUser = String(username || DEFAULT_SUPPORT_USERNAME).replace(/^@+/, "");
+  const encoded = encodeURIComponent(String(text || ""));
+  return `https://t.me/${cleanUser}?text=${encoded}`;
+}
+
+function buildPaymentSupportUrl(env, user, plan) {
+  const supportUser = getSupportUsername(env);
+  const tgId = user?.id ?? "неизвестен";
+  const tgNick = user?.username ? `@${user.username}` : "без юзернейма";
+  const message =
+    `Здравствуйте, я хочу купить тариф на ${plan.months} мес. за ${plan.price} рублей. ` +
+    `Мой Telegram ID: ${tgId} (${tgNick})`;
+  return buildSupportUrl(supportUser, message);
+}
+
+function buildGeneralSupportUrl(env, user) {
+  const supportUser = getSupportUsername(env);
+  const tgId = user?.id ?? "неизвестен";
+  const message = `Здравствуйте! Нужна помощь по WLVPN. Мой Telegram ID: ${tgId}`;
+  return buildSupportUrl(supportUser, message);
 }
 
 async function callTelegram(token, method, payload) {
-  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json().catch(() => null);
-  if (!res.ok || !data?.ok) {
-    console.error(`Telegram API ${method} failed:`, data || res.status);
+  try {
+    const resp = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      console.error(`Telegram API ${method} failed:`, resp.status, JSON.stringify(data));
+      return null;
+    }
+    return data.result;
+  } catch (err) {
+    console.error(`Telegram API ${method} exception:`, err);
+    return null;
   }
-  return data;
 }
 
-async function deletePreviousBotMessage(token, kv, chatId, excludeMessageId = null) {
-  if (!chatId) return;
-  let lastMsgId = null;
-
-  if (kv && typeof kv.get === "function") {
-    try {
-      const raw = await kv.get(`tg:last_bot_msg:${chatId}`);
-      const parsed = Number(raw);
-      if (Number.isFinite(parsed) && parsed > 0) {
-        lastMsgId = parsed;
-      }
-    } catch (_) {}
-  }
-
-  const idsToDelete = new Set();
-  if (lastMsgId) idsToDelete.add(lastMsgId);
-  if (excludeMessageId && Number(excludeMessageId) > 0) {
-    idsToDelete.add(Number(excludeMessageId));
-  }
-
-  for (const msgId of idsToDelete) {
-    try {
+async function deletePreviousBotMessage(kv, token, chatId, excludeMsgId = null) {
+  if (!kv || typeof kv.get !== "function" || !chatId) return;
+  const key = `tg:last_bot_msg:${chatId}`;
+  try {
+    const raw = await kv.get(key);
+    const prevId = Number(raw);
+    if (prevId && Number.isFinite(prevId) && prevId !== Number(excludeMsgId)) {
       await callTelegram(token, "deleteMessage", {
         chat_id: chatId,
-        message_id: msgId,
+        message_id: prevId,
       });
-    } catch (_) {}
+    }
+  } catch (err) {
+    console.error("deletePreviousBotMessage error:", err);
   }
 }
 
-async function saveLastBotMessageId(kv, chatId, sentData) {
-  const msgId = Number(sentData?.result?.message_id);
-  if (!chatId || !Number.isFinite(msgId) || msgId <= 0) return;
-  if (kv && typeof kv.put === "function") {
-    try {
-      await kv.put(`tg:last_bot_msg:${chatId}`, String(msgId));
-    } catch (_) {}
+async function saveLastBotMessage(kv, chatId, msgResult) {
+  if (!kv || typeof kv.put !== "function" || !chatId) return;
+  const newId = msgResult?.message_id;
+  if (!newId) return;
+  try {
+    await kv.put(`tg:last_bot_msg:${chatId}`, String(newId));
+  } catch (err) {
+    console.error("saveLastBotMessage error:", err);
   }
 }
 
-async function sendScreen(token, kv, chatId, { photo, text, caption, replyMarkup }, triggerMessageId = null) {
-  await deletePreviousBotMessage(token, kv, chatId, triggerMessageId);
+async function sendScreen(kv, token, chatId, { photoUrl, text, replyMarkup, excludeMsgId = null }) {
+  await deletePreviousBotMessage(kv, token, chatId, excludeMsgId);
 
-  const cleanPhoto = String(photo || "").trim();
-  const isPlaceholder = !cleanPhoto || cleanPhoto.includes("placeholder-");
-  let sent = null;
-
-  if (!isPlaceholder) {
-    sent = await callTelegram(token, "sendPhoto", {
+  let res = null;
+  if (photoUrl) {
+    res = await callTelegram(token, "sendPhoto", {
       chat_id: chatId,
-      photo: cleanPhoto,
-      caption: caption ?? text ?? "",
+      photo: photoUrl,
+      caption: text,
       parse_mode: "HTML",
       reply_markup: replyMarkup,
     });
-  } else {
-    sent = await callTelegram(token, "sendMessage", {
+  }
+
+  if (!res) {
+    res = await callTelegram(token, "sendMessage", {
       chat_id: chatId,
-      text: text ?? caption ?? "",
+      text,
       parse_mode: "HTML",
       disable_web_page_preview: true,
       reply_markup: replyMarkup,
     });
   }
 
-  await saveLastBotMessageId(kv, chatId, sent);
-  return sent;
-}
-
-function buildAgreementMessage(env) {
-  const photo = normalizeImageUrl(
-    env?.AGREEMENT_PHOTO_URL || env?.WELCOME_PHOTO_URL,
-    DEFAULT_AGREEMENT_PHOTO
-  );
-  const termsUrl = String(env?.TERMS_URL || env?.AGREEMENT_URL || DEFAULT_TERMS_URL).trim();
-  const privacyUrl = String(env?.PRIVACY_URL || DEFAULT_PRIVACY_URL).trim();
-
-  const text =
-    "<b>Пользовательское соглашение WLVPN</b>\n\n" +
-    "Перед началом работы ознакомьтесь с документами по ссылкам ниже и нажмите <b>«Принять»</b>:";
-
-  const replyMarkup = {
-    inline_keyboard: [
-      [
-        { text: "📄 Пользовательское соглашение", url: termsUrl },
-        { text: "🔒 Политика конфиденциальности", url: privacyUrl },
-      ],
-      [
-        { text: "✅ Принять", callback_data: ACCEPT_CALLBACK_DATA },
-      ],
-      supportButtonRow(env),
-    ],
-  };
-
-  return { photo, text, replyMarkup };
-}
-
-async function sendAgreementScreen(token, kv, chatId, env, triggerMessageId = null) {
-  const screen = buildAgreementMessage(env);
-  return await sendScreen(token, kv, chatId, screen, triggerMessageId);
-}
-
-async function hasAcceptedAgreement(kv, userId) {
-  if (!kv || typeof kv.get !== "function" || !userId) return false;
-  const raw = await kv.get(`tg:agreed:${userId}`);
-  return Boolean(raw);
+  await saveLastBotMessage(kv, chatId, res);
+  return res;
 }
 
 async function isUserSubscribedToChannel(token, userId, env) {
-  const channel = getRequiredChannel(env);
-  if (!channel) return true;
+  const { chatId } = getChannelConfig(env);
+  if (!chatId) return true;
   if (!userId) return false;
 
-  const data = await callTelegram(token, "getChatMember", {
-    chat_id: channel,
-    user_id: userId,
+  const res = await callTelegram(token, "getChatMember", {
+    chat_id: chatId,
+    user_id: Number(userId),
   });
-  const status = String(data?.result?.status || "").toLowerCase();
-  if (!data?.ok || !status) return false;
+
+  const status = String(res?.status || "").toLowerCase();
+  if (!status) return false;
 
   if (status === "creator" || status === "administrator" || status === "member") {
     return true;
   }
   if (status === "restricted") {
-    return data.result?.is_member !== false;
+    return Boolean(res?.is_member);
   }
   return false;
 }
 
-async function sendChannelRequiredScreen(token, kv, chatId, env, triggerMessageId = null) {
-  const channel = getRequiredChannel(env);
-  const channelUrl = getChannelUrl(channel, env);
-  const channelLabel = channel.startsWith("@") ? channel : "наш Telegram-канал";
-
-  const text =
-    "<b>Подпишитесь на канал</b>\n\n" +
-    `Для доступа к боту подпишитесь на канал <b>${channelLabel}</b> и нажмите <b>«Проверить»</b>.`;
-
-  const rows = [];
-  if (channelUrl) {
-    rows.push([{ text: "📢 Канал", url: channelUrl }]);
-  }
-  rows.push([{ text: "✅ Проверить", callback_data: CHECK_CHANNEL_CALLBACK }]);
-  rows.push(supportButtonRow(env));
-
-  return await sendScreen(
-    token,
-    kv,
-    chatId,
-    {
-      text,
-      replyMarkup: { inline_keyboard: rows },
-    },
-    triggerMessageId
-  );
-}
-
-async function ensureChannelOrMenu(token, kv, chatId, fromUser, env, noticeText = "", triggerMessageId = null) {
-  const userId = fromUser?.id;
-  const subscribed = await isUserSubscribedToChannel(token, userId, env);
-  if (!subscribed) {
-    if (chatId) {
-      await sendChannelRequiredScreen(token, kv, chatId, env, triggerMessageId);
-    }
+async function hasAcceptedAgreement(kv, userId) {
+  if (!kv || typeof kv.get !== "function" || !userId) return false;
+  try {
+    const val = await kv.get(`tg:agreed:${userId}`);
+    return Boolean(val);
+  } catch (_) {
     return false;
   }
-  if (chatId) {
-    await sendMainMenu(token, kv, chatId, fromUser, env, noticeText, triggerMessageId);
-  }
-  return true;
 }
 
 async function markAgreementAccepted(kv, userId, fromUser) {
   if (!kv || typeof kv.put !== "function" || !userId) return;
-  const record = {
-    userId: String(userId),
+  const payload = {
+    userId: Number(userId),
     username: fromUser?.username || "",
     firstName: fromUser?.first_name || "",
     acceptedAt: Math.floor(Date.now() / 1000),
   };
-  await kv.put(`tg:agreed:${userId}`, JSON.stringify(record));
+  await kv.put(`tg:agreed:${userId}`, JSON.stringify(payload));
 }
 
-function parseSubRecord(raw, fallbackToken = "") {
+function parseSubRecord(raw, token) {
   if (!raw) return null;
   try {
     const obj = typeof raw === "string" ? JSON.parse(raw) : raw;
     if (!obj || typeof obj !== "object") return null;
-    const token = sanitizeToken(obj.token || fallbackToken);
-    if (!token) return null;
-    const expireRaw = Number(obj.expire ?? obj.expiresAt ?? 0);
-    const expire = Number.isFinite(expireRaw) && expireRaw > 0
-      ? (expireRaw > 1e12 ? Math.floor(expireRaw / 1000) : Math.floor(expireRaw))
-      : 0;
-    const limitRaw = Number(obj.deviceLimit ?? 3);
+    const clean = sanitizeToken(obj.token || token);
+    if (!clean) return null;
     return {
-      token,
-      name: typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : token,
+      token: clean,
+      name: typeof obj.name === "string" ? obj.name : clean,
       enabled: obj.enabled !== false,
-      expire,
-      total: Number(obj.total) > 0 ? Math.floor(Number(obj.total)) : 0,
-      used: Number(obj.used ?? obj.download ?? 0) > 0 ? Math.floor(Number(obj.used ?? obj.download ?? 0)) : 0,
-      deviceLimit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.floor(limitRaw) : 3,
+      expire: Number(obj.expire || 0) || 0,
+      total: Number(obj.total || 0) || 0,
+      used: Number(obj.used || 0) || 0,
+      deviceLimit: Number(obj.deviceLimit ?? DEFAULT_DEVICE_LIMIT),
       devices: Array.isArray(obj.devices) ? obj.devices : [],
       tgUserId: obj.tgUserId ?? null,
-      username: typeof obj.username === "string" ? obj.username.replace(/^@/, "") : "",
+      username: typeof obj.username === "string" ? obj.username : "",
       planType: typeof obj.planType === "string" ? obj.planType : "paid",
-      updatedAt: Number(obj.updatedAt) || Math.floor(Date.now() / 1000),
+      trialUsed: Boolean(obj.trialUsed),
+      createdAt: Number(obj.createdAt || 0) || 0,
+      updatedAt: Number(obj.updatedAt || 0) || 0,
     };
   } catch (_) {
     return null;
@@ -380,320 +335,85 @@ async function getUserSubscription(kv, userId) {
   return null;
 }
 
-async function hasUsedTrial(kv, userId) {
+async function hasUsedTrial(kv, userId, fromUser = null) {
   if (!kv || typeof kv.get !== "function" || !userId) return false;
-  const targetId = String(userId).trim();
-  if (await kv.get(`tg:trial_used:${targetId}`)) {
+  try {
+    const flag = await kv.get(`tg:trial_used:${userId}`);
+    if (flag) return true;
+  } catch (_) {}
+
+  const existing = await getUserSubscription(kv, userId, fromUser);
+  if (existing && (existing.planType === "trial" || existing.trialUsed)) {
     return true;
   }
-
-  const mappedSub = await getUserSubscription(kv, targetId);
-  if (mappedSub && mappedSub.planType === "trial") {
-    return true;
-  }
-
-  if (typeof kv.list === "function") {
-    let cursor = undefined;
-    do {
-      const page = await kv.list({ prefix: "sub:", cursor, limit: 200 });
-      for (const k of page.keys || []) {
-        const tok = sanitizeToken(k.name);
-        if (!tok) continue;
-        const sub = parseSubRecord(await kv.get(k.name), tok);
-        if (sub && sub.planType === "trial" && String(sub.tgUserId || "").trim() === targetId) {
-          if (typeof kv.put === "function") {
-            try {
-              await kv.put(`tg:trial_used:${targetId}`, String(sub.updatedAt || Math.floor(Date.now() / 1000)));
-              await kv.put(`tg:user_sub:${targetId}`, sub.token);
-            } catch (_) {}
-          }
-          return true;
-        }
-      }
-      cursor = page.list_complete ? undefined : page.cursor;
-    } while (cursor);
-  }
-
   return false;
 }
 
 async function createTrialSubscription(kv, fromUser, env) {
+  if (!kv || typeof kv.put !== "function") {
+    return { error: "KV unavailable" };
+  }
   const userId = fromUser?.id;
-  if (!kv || typeof kv.put !== "function" || !userId) return null;
-  const targetId = String(userId).trim();
+  if (!userId) return { error: "No user ID" };
 
-  const usedTrial = await hasUsedTrial(kv, targetId);
-  if (usedTrial) {
-    const existing = await getUserSubscription(kv, targetId);
-    return { trialAlreadyUsed: true, sub: existing };
+  if (await hasUsedTrial(kv, userId, fromUser)) {
+    return { trialAlreadyUsed: true };
   }
 
-  const existing = await getUserSubscription(kv, targetId);
-  if (existing && existing.expire > Math.floor(Date.now() / 1000)) {
+  const existing = await getUserSubscription(kv, userId, fromUser);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (existing && existing.enabled !== false && existing.expire > nowSec) {
     return { alreadyActive: true, sub: existing };
   }
 
-  const nowSec = Math.floor(Date.now() / 1000);
-  const expire = nowSec + TRIAL_DAYS * 86400;
-  const token = generateToken(16);
-  const username = String(fromUser?.username || "").replace(/^@/, "");
-  const displayName = username
-    ? `@${username}`
-    : (fromUser?.first_name ? `${fromUser.first_name} (${userId})` : `TG ${userId}`);
+  const token = existing?.token || genToken();
+  const displayName = fromUser?.username
+    ? `@${fromUser.username} (${userId})`
+    : `${fromUser?.first_name || "Пользователь"} (${userId})`;
+
+  const deviceLimit = Math.max(
+    1,
+    Number(env?.DEFAULT_DEVICE_LIMIT || existing?.deviceLimit || DEFAULT_DEVICE_LIMIT) ||
+      DEFAULT_DEVICE_LIMIT
+  );
 
   const record = {
     token,
     name: displayName,
     enabled: true,
-    expire,
-    total: 0,
-    used: 0,
-    deviceLimit: getDefaultDeviceLimit(env),
-    devices: [],
-    tgUserId: userId,
-    username,
+    expire: nowSec + TRIAL_DAYS * 86400,
+    total: existing?.total || 0,
+    used: existing?.used || 0,
+    deviceLimit,
+    devices: existing?.devices || [],
+    tgUserId: Number(userId),
+    username: fromUser?.username || existing?.username || "",
     planType: "trial",
+    trialUsed: true,
+    createdAt: existing?.createdAt || nowSec,
     updatedAt: nowSec,
   };
 
   await kv.put(`sub:${token}`, JSON.stringify(record));
-  await kv.put(`tg:user_sub:${targetId}`, token);
-  await kv.put(`tg:trial_used:${targetId}`, String(nowSec));
+  await kv.put(`tg:user_sub:${userId}`, token);
+  await kv.put(`tg:trial_used:${userId}`, JSON.stringify({ usedAt: nowSec, token }));
 
-  return { created: true, sub: record };
-}
-
-function formatDeviceTitle(dev, index) {
-  const os = String(dev?.os || "").trim();
-  const model = String(dev?.model || "").trim();
-  const app = String(dev?.app || dev?.client || "").trim();
-
-  if (model && os) return `${model} (${os})`;
-  if (model) return model;
-  if (os && app) return `${os} — ${app}`;
-  if (os) return os;
-  if (app) return app;
-  return `Устройство #${index + 1}`;
-}
-
-function formatExpireDate(expireSec) {
-  if (!expireSec) return "Бессрочно";
-  return new Date(expireSec * 1000).toLocaleString("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "Europe/Moscow",
-  }) + " МСК";
-}
-
-function formatPlanLabel(sub) {
-  return sub?.planType === "trial" ? "Пробный период (3 дня)" : "Платная подписка";
-}
-
-async function sendMainMenu(token, kv, chatId, fromUser, env, noticeText = "", triggerMessageId = null) {
-  const photo = normalizeImageUrl(env?.MENU_PHOTO_URL, DEFAULT_MENU_PHOTO);
-  const name = fromUser?.first_name ? `, ${fromUser.first_name}` : "";
-  const prefix = noticeText ? `${noticeText}\n\n` : "";
-  const text =
-    `${prefix}<b>WLVPN — Главное меню</b>\n` +
-    `Привет${name}! Выбери нужное действие:`;
-
-  const replyMarkup = {
-    inline_keyboard: [
-      [{ text: "🎁 Пробный период (3 дня)", callback_data: TRIAL_CALLBACK }],
-      [{ text: "💳 Купить подписку", callback_data: BUY_LIST_CALLBACK }],
-      [{ text: "👤 Моя подписка", callback_data: MY_SUB_CALLBACK }],
-      supportButtonRow(env),
-    ],
-  };
-
-  return await sendScreen(token, kv, chatId, { photo, text, replyMarkup }, triggerMessageId);
-}
-
-async function sendBuyPlansScreen(token, kv, chatId, env, triggerMessageId = null) {
-  const photo = normalizeImageUrl(env?.PLANS_PHOTO_URL, DEFAULT_PLANS_PHOTO);
-  const text =
-    "<b>Выбор тарифа подписки</b>\n\n" +
-    "Выберите срок действия подписки (чем больше срок, тем ниже цена за месяц):";
-
-  const planButtons = PLANS.map((p) => [
-    {
-      text: `${p.label} — ${p.price} ₽`,
-      callback_data: `wlvpn:plan:${p.id}`,
-    },
-  ]);
-
-  const replyMarkup = {
-    inline_keyboard: [
-      ...planButtons,
-      [{ text: "⬅️ Назад в меню", callback_data: BACK_MENU_CALLBACK }],
-      supportButtonRow(env),
-    ],
-  };
-
-  return await sendScreen(token, kv, chatId, { photo, text, replyMarkup }, triggerMessageId);
-}
-
-async function sendPaymentScreen(token, kv, chatId, fromUser, plan, env, triggerMessageId = null) {
-  const supportUsername = getSupportUsername(env);
-  const userId = fromUser?.id || "";
-  const payMessage =
-    `Здравствуйте, я хочу купить тариф на ${plan.label} за ${plan.price} рублей. Мой Telegram ID: ${userId}`;
-  const payUrl = `https://t.me/${supportUsername}?text=${encodeURIComponent(payMessage)}`;
-
-  const text =
-    `<b>Оплата подписки</b>\n\n` +
-    `Тариф: <b>${plan.label}</b>\n` +
-    `Сумма к оплате: <b>${plan.price} ₽</b>\n` +
-    `Ваш Telegram ID: <code>${userId}</code>\n\n` +
-    `Нажмите кнопку ниже, чтобы открыть чат с менеджером и отправить заявку на оплату картой.`;
-
-  const replyMarkup = {
-    inline_keyboard: [
-      [{ text: "💳 Оплатить банковской картой", url: payUrl }],
-      [{ text: "⬅️ К тарифам", callback_data: BUY_LIST_CALLBACK }],
-      [{ text: "🏠 В главное меню", callback_data: BACK_MENU_CALLBACK }],
-      supportButtonRow(env),
-    ],
-  };
-
-  return await sendScreen(token, kv, chatId, { text, replyMarkup }, triggerMessageId);
-}
-
-async function sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, triggerMessageId = null) {
-  const userId = fromUser?.id;
-  const sub = await getUserSubscription(kv, userId);
-
-  if (!sub) {
-    const text =
-      "<b>Моя подписка</b>\n\n" +
-      "У вас пока нет активной или созданной подписки.\n" +
-      "Вы можете активировать пробный период на 3 дня или выбрать тариф.";
-
-    const replyMarkup = {
-      inline_keyboard: [
-        [{ text: "🎁 Пробный период (3 дня)", callback_data: TRIAL_CALLBACK }],
-        [{ text: "💳 Купить подписку", callback_data: BUY_LIST_CALLBACK }],
-        [{ text: "🏠 В главное меню", callback_data: BACK_MENU_CALLBACK }],
-        supportButtonRow(env),
-      ],
-    };
-
-    return await sendScreen(token, kv, chatId, { text, replyMarkup }, triggerMessageId);
-  }
-
-  const nowSec = Math.floor(Date.now() / 1000);
-  const isExpired = sub.expire > 0 && sub.expire <= nowSec;
-  const statusLabel = sub.enabled === false
-    ? "Отключена"
-    : isExpired
-    ? "Истекла"
-    : "Активна";
-
-  const origin = getPublicOrigin(request, env);
-  const subUrl = `${origin}/sub/${sub.token}`;
-  const devices = Array.isArray(sub.devices) ? sub.devices : [];
-  const blockedCount = devices.filter((d) => d && d.blocked === true).length;
-
-  const text =
-    "<b>Моя подписка</b>\n\n" +
-    `Статус: <b>${statusLabel}</b>\n` +
-    `Тип подписки: <b>${formatPlanLabel(sub)}</b>\n` +
-    `Дата истечения: <b>${formatExpireDate(sub.expire)}</b>\n` +
-    `Устройств: <b>${devices.length}</b>` +
-    (sub.deviceLimit > 0 ? ` из <b>${sub.deviceLimit}</b>` : " (без лимита)") +
-    (blockedCount > 0 ? ` · заблокировано: <b>${blockedCount}</b>` : "") +
-    `\n\nСсылка на подписку:\n<code>${subUrl}</code>`;
-
-  const replyMarkup = {
-    inline_keyboard: [
-      [{ text: "📱 Мои устройства", callback_data: MY_DEVICES_CALLBACK }],
-      [{ text: "🔄 Поменять ссылку на подписку", callback_data: ROTATE_TOKEN_CALLBACK }],
-      [{ text: "🏠 В главное меню", callback_data: BACK_MENU_CALLBACK }],
-      supportButtonRow(env),
-    ],
-  };
-
-  return await sendScreen(token, kv, chatId, { text, replyMarkup }, triggerMessageId);
-}
-
-async function sendMyDevicesScreen(token, kv, chatId, fromUser, env, triggerMessageId = null) {
-  const userId = fromUser?.id;
-  const sub = await getUserSubscription(kv, userId);
-
-  if (!sub) {
-    return await sendScreen(
-      token,
-      kv,
-      chatId,
-      {
-        text: "<b>Мои устройства</b>\n\nПодписка не найдена.",
-        replyMarkup: {
-          inline_keyboard: [
-            [{ text: "⬅️ Назад к подписке", callback_data: MY_SUB_CALLBACK }],
-            supportButtonRow(env),
-          ],
-        },
-      },
-      triggerMessageId
-    );
-  }
-
-  const devices = Array.isArray(sub.devices) ? sub.devices : [];
-  let bodyText = "<b>Мои устройства</b>\n\n";
-
-  if (!devices.length) {
-    bodyText += "Устройства пока не подключены.";
-  } else {
-    bodyText += devices
-      .map((d, idx) => {
-        const title = formatDeviceTitle(d, idx);
-        const state = d.blocked === true ? "🔒 Заблокировано" : "🟢 Активно";
-        return `${idx + 1}. <b>${title}</b> — ${state}\n<code>${String(d.hwid || "")}</code>`;
-      })
-      .join("\n\n");
-  }
-
-  const deviceButtons = devices.map((d, idx) => {
-    const title = formatDeviceTitle(d, idx);
-    const isBlocked = d.blocked === true;
-    const actionLabel = isBlocked ? `🔓 Разблокировать: ${title}` : `🔒 Заблокировать: ${title}`;
-    return [
-      {
-        text: actionLabel.slice(0, 64),
-        callback_data: `wlvpn:dev_toggle:${idx}`,
-      },
-    ];
-  });
-
-  const replyMarkup = {
-    inline_keyboard: [
-      ...deviceButtons,
-      [{ text: "⬅️ Назад к подписке", callback_data: MY_SUB_CALLBACK }],
-      [{ text: "🏠 В главное меню", callback_data: BACK_MENU_CALLBACK }],
-      supportButtonRow(env),
-    ],
-  };
-
-  return await sendScreen(token, kv, chatId, { text: bodyText, replyMarkup }, triggerMessageId);
+  return { ok: true, sub: record };
 }
 
 async function rotateUserToken(kv, userId, env) {
-  if (!kv || typeof kv.get !== "function" || typeof kv.put !== "function" || !userId) {
-    return null;
-  }
-  const sub = await getUserSubscription(kv, userId);
-  if (!sub) return null;
+  if (!kv || typeof kv.put !== "function" || !userId) return null;
+  const existing = await getUserSubscription(kv, userId);
+  if (!existing) return null;
 
-  const oldToken = sub.token;
-  const newToken = generateToken(16);
+  const oldToken = existing.token;
+  const newToken = genToken();
   const nowSec = Math.floor(Date.now() / 1000);
 
   const updated = {
-    ...sub,
+    ...existing,
     token: newToken,
+    deviceLimit: Number(env?.DEFAULT_DEVICE_LIMIT || existing.deviceLimit || DEFAULT_DEVICE_LIMIT),
     updatedAt: nowSec,
   };
 
@@ -709,25 +429,23 @@ async function rotateUserToken(kv, userId, env) {
   return updated;
 }
 
-async function toggleDeviceBlock(kv, userId, devIndex) {
-  if (!kv || typeof kv.get !== "function" || typeof kv.put !== "function" || !userId) {
-    return null;
-  }
+async function toggleDeviceBlock(kv, userId, deviceIndex) {
+  if (!kv || typeof kv.put !== "function" || !userId) return null;
   const sub = await getUserSubscription(kv, userId);
   if (!sub || !Array.isArray(sub.devices)) return null;
-  if (devIndex < 0 || devIndex >= sub.devices.length) return null;
+  if (deviceIndex < 0 || deviceIndex >= sub.devices.length) return sub;
 
-  const nextDevices = sub.devices.map((d, i) => {
-    if (i !== devIndex) return d;
+  const devices = sub.devices.map((d, idx) => {
+    if (idx !== deviceIndex) return d;
     return {
       ...d,
-      blocked: d.blocked === true ? false : true,
+      blocked: !Boolean(d.blocked),
     };
   });
 
   const updated = {
     ...sub,
-    devices: nextDevices,
+    devices,
     updatedAt: Math.floor(Date.now() / 1000),
   };
 
@@ -735,13 +453,292 @@ async function toggleDeviceBlock(kv, userId, devIndex) {
   return updated;
 }
 
-export async function handleBotUpdate(update, env, request) {
+function getBaseUrl(request, env) {
+  const fromEnv = String(env?.PUBLIC_BASE_URL || env?.WORKER_URL || "").trim();
+  if (fromEnv) return fromEnv.replace(/\/+$/, "");
+  if (request?.url) {
+    const u = new URL(request.url);
+    return `${u.protocol}//${u.host}`;
+  }
+  return "";
+}
+
+async function sendAgreementScreen(token, kv, chatId, env, excludeMsgId = null) {
+  const supportUrl = buildGeneralSupportUrl(env, { id: chatId });
+  const text =
+    "<b>Пользовательское соглашение WLVPN</b>\n\n" +
+    "Перед началом работы ознакомьтесь с документами и нажмите кнопку <b>«Принять»</b>.";
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [{ text: "📄 Пользовательское соглашение", url: USER_AGREEMENT_URL }],
+      [{ text: "🔒 Политика конфиденциальности", url: PRIVACY_POLICY_URL }],
+      [{ text: "✅ Принять", callback_data: ACCEPT_CALLBACK_DATA }],
+      [{ text: "💬 Поддержка", url: supportUrl }],
+    ],
+  };
+
+  return sendScreen(kv, token, chatId, {
+    photoUrl: AGREEMENT_IMAGE_URL,
+    text,
+    replyMarkup,
+    excludeMsgId,
+  });
+}
+
+async function sendChannelRequiredScreen(token, kv, chatId, env, excludeMsgId = null) {
+  const { url: channelUrl, username } = getChannelConfig(env);
+  const supportUrl = buildGeneralSupportUrl(env, { id: chatId });
+  const channelLabel = username ? `@${username}` : "наш канал";
+
+  const text =
+    "<b>Подпишитесь на канал</b>\n\n" +
+    `Для доступа к боту необходимо подписаться на официальный канал ${channelLabel}.`;
+
+  const rows = [];
+  if (channelUrl) {
+    rows.push([{ text: "📢 Канал", url: channelUrl }]);
+  }
+  rows.push([{ text: "🔄 Проверить", callback_data: CHECK_CHANNEL_CALLBACK }]);
+  rows.push([{ text: "💬 Поддержка", url: supportUrl }]);
+
+  return sendScreen(kv, token, chatId, {
+    photoUrl: MAIN_MENU_IMAGE_URL,
+    text,
+    replyMarkup: { inline_keyboard: rows },
+    excludeMsgId,
+  });
+}
+
+async function sendMainMenu(token, kv, chatId, fromUser, env, noteText = "", excludeMsgId = null) {
+  const supportUrl = buildGeneralSupportUrl(env, fromUser);
+  const trialUsed = await hasUsedTrial(kv, fromUser?.id, fromUser);
+  const greetingName = fromUser?.first_name ? `, ${fromUser.first_name}` : "";
+
+  let text =
+    `<b>Главное меню WLVPN</b>${greetingName}\n\n` +
+    "Выберите действие:";
+
+  if (noteText) {
+    text += `\n\n<i>${noteText}</i>`;
+  }
+
+  const rows = [];
+  if (!trialUsed) {
+    rows.push([
+      { text: `🎁 Пробный период (${TRIAL_DAYS} дня)`, callback_data: TRIAL_CALLBACK },
+    ]);
+  }
+  rows.push([{ text: "💳 Купить подписку", callback_data: BUY_LIST_CALLBACK }]);
+  rows.push([{ text: "👤 Моя подписка", callback_data: MY_SUB_CALLBACK }]);
+  rows.push([{ text: "💬 Поддержка", url: supportUrl }]);
+
+  return sendScreen(kv, token, chatId, {
+    photoUrl: MAIN_MENU_IMAGE_URL,
+    text,
+    replyMarkup: { inline_keyboard: rows },
+    excludeMsgId,
+  });
+}
+
+async function sendBuyPlansScreen(token, kv, chatId, env, excludeMsgId = null) {
+  const supportUrl = buildGeneralSupportUrl(env, { id: chatId });
+  const text =
+    "<b>Тарифы подписки WLVPN</b>\n\n" +
+    "Выберите подходящий срок подписки (чем больше срок — тем ниже цена за месяц):";
+
+  const rows = PLANS.map((plan) => [
+    { text: plan.label, callback_data: `wlvpn:plan:${plan.id}` },
+  ]);
+  rows.push([{ text: "⬅️ Назад в меню", callback_data: BACK_MENU_CALLBACK }]);
+  rows.push([{ text: "💬 Поддержка", url: supportUrl }]);
+
+  return sendScreen(kv, token, chatId, {
+    photoUrl: PLANS_IMAGE_URL,
+    text,
+    replyMarkup: { inline_keyboard: rows },
+    excludeMsgId,
+  });
+}
+
+async function sendPaymentScreen(token, kv, chatId, fromUser, plan, env, excludeMsgId = null) {
+  const payUrl = buildPaymentSupportUrl(env, fromUser, plan);
+  const supportUrl = buildGeneralSupportUrl(env, fromUser);
+
+  const text =
+    "<b>Оплата подписки</b>\n\n" +
+    `• Тариф: <b>${plan.months} мес.</b>\n` +
+    `• Сумма: <b>${plan.price} ₽</b>\n` +
+    `• Ваш Telegram ID: <code>${fromUser?.id ?? ""}</code>\n\n` +
+    "Нажмите <b>«Оплатить банковской картой»</b> — откроется чат с поддержкой с готовым сообщением и вашим ID.";
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [{ text: "💳 Оплатить банковской картой", url: payUrl }],
+      [{ text: "⬅️ К тарифам", callback_data: BUY_LIST_CALLBACK }],
+      [{ text: "🏠 Главное меню", callback_data: BACK_MENU_CALLBACK }],
+      [{ text: "💬 Поддержка", url: supportUrl }],
+    ],
+  };
+
+  return sendScreen(kv, token, chatId, {
+    photoUrl: PLANS_IMAGE_URL,
+    text,
+    replyMarkup,
+    excludeMsgId,
+  });
+}
+
+async function sendMySubscriptionScreen(
+  token,
+  kv,
+  chatId,
+  fromUser,
+  env,
+  request,
+  excludeMsgId = null
+) {
+  const supportUrl = buildGeneralSupportUrl(env, fromUser);
+  const sub = await getUserSubscription(kv, fromUser?.id);
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  if (!sub) {
+    const text =
+      "<b>Моя подписка</b>\n\n" +
+      `Telegram ID: <code>${fromUser?.id ?? ""}</code>\n` +
+      "В базе подписок у вас пока нет оформленной подписки.";
+
+    const replyMarkup = {
+      inline_keyboard: [
+        [{ text: "💳 Купить подписку", callback_data: BUY_LIST_CALLBACK }],
+        [{ text: "🏠 Главное меню", callback_data: BACK_MENU_CALLBACK }],
+        [{ text: "💬 Поддержка", url: supportUrl }],
+      ],
+    };
+
+    return sendScreen(kv, token, chatId, {
+      photoUrl: MAIN_MENU_IMAGE_URL,
+      text,
+      replyMarkup,
+      excludeMsgId,
+    });
+  }
+
+  const isActive = sub.enabled !== false && (!sub.expire || sub.expire > nowSec);
+  const planTypeLabel =
+    sub.planType === "trial" ? "Пробный период (3 дня)" : "Платная подписка";
+  const statusLabel = isActive ? "Активна" : "Неактивна / истекла";
+  const baseUrl = getBaseUrl(request, env);
+  const subLink = baseUrl ? `${baseUrl}/sub/${sub.token}` : `/sub/${sub.token}`;
+  const devicesCount = Array.isArray(sub.devices) ? sub.devices.length : 0;
+  const devLimit = Number(sub.deviceLimit ?? DEFAULT_DEVICE_LIMIT);
+
+  const text =
+    "<b>Моя подписка</b>\n\n" +
+    `• Тип подписки: <b>${planTypeLabel}</b>\n` +
+    `• Статус: <b>${statusLabel}</b>\n` +
+    `• Дата истечения: <b>${formatDateRu(sub.expire)}</b>\n` +
+    `• Устройств: <b>${devicesCount}${devLimit > 0 ? ` / ${devLimit}` : ""}</b>\n\n` +
+    `🔗 Ссылка на подписку:\n<code>${subLink}</code>`;
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [{ text: "📱 Мои устройства", callback_data: MY_DEVICES_CALLBACK }],
+      [{ text: "🔁 Поменять ссылку на подписку", callback_data: ROTATE_TOKEN_CALLBACK }],
+      [{ text: "💳 Купить / продлить", callback_data: BUY_LIST_CALLBACK }],
+      [{ text: "🏠 Главное меню", callback_data: BACK_MENU_CALLBACK }],
+      [{ text: "💬 Поддержка", url: supportUrl }],
+    ],
+  };
+
+  return sendScreen(kv, token, chatId, {
+    photoUrl: MAIN_MENU_IMAGE_URL,
+    text,
+    replyMarkup,
+    excludeMsgId,
+  });
+}
+
+async function sendMyDevicesScreen(token, kv, chatId, fromUser, env, excludeMsgId = null) {
+  const supportUrl = buildGeneralSupportUrl(env, fromUser);
+  const sub = await getUserSubscription(kv, fromUser?.id);
+
+  if (!sub || !Array.isArray(sub.devices) || sub.devices.length === 0) {
+    const text =
+      "<b>Мои устройства</b>\n\n" +
+      "Список устройств пока пуст. Подключите ссылку подписки в приложении, чтобы устройство появилось здесь.";
+
+    const replyMarkup = {
+      inline_keyboard: [
+        [{ text: "⬅️ Назад к подписке", callback_data: MY_SUB_CALLBACK }],
+        [{ text: "🏠 Главное меню", callback_data: BACK_MENU_CALLBACK }],
+        [{ text: "💬 Поддержка", url: supportUrl }],
+      ],
+    };
+
+    return sendScreen(kv, token, chatId, {
+      photoUrl: MAIN_MENU_IMAGE_URL,
+      text,
+      replyMarkup,
+      excludeMsgId,
+    });
+  }
+
+  const lines = ["<b>Мои устройства</b>\n"];
+  const buttons = [];
+
+  sub.devices.forEach((dev, idx) => {
+    const title = getDeviceTitle(dev, idx);
+    const hwid = String(dev?.hwid || "—");
+    const blocked = Boolean(dev?.blocked);
+    const stateText = blocked ? "🔒 Заблокировано" : "🟢 Разблокировано";
+
+    lines.push(
+      `${idx + 1}. <b>${title}</b> — ${stateText}\n   HWID: <code>${hwid}</code>`
+    );
+
+    buttons.push([
+      {
+        text: blocked ? `🔓 Разблокировать: ${title}` : `🔒 Заблокировать: ${title}`,
+        callback_data: `wlvpn:dev_toggle:${idx}`,
+      },
+    ]);
+  });
+
+  buttons.push([{ text: "⬅️ Назад к подписке", callback_data: MY_SUB_CALLBACK }]);
+  buttons.push([{ text: "🏠 Главное меню", callback_data: BACK_MENU_CALLBACK }]);
+  buttons.push([{ text: "💬 Поддержка", url: supportUrl }]);
+
+  return sendScreen(kv, token, chatId, {
+    photoUrl: MAIN_MENU_IMAGE_URL,
+    text: lines.join("\n"),
+    replyMarkup: { inline_keyboard: buttons },
+    excludeMsgId,
+  });
+}
+
+async function ensureChannelOrMenu(token, kv, chatId, fromUser, env, noteText = "", excludeMsgId = null) {
+  const subscribed = await isUserSubscribedToChannel(token, fromUser?.id, env);
+  if (!subscribed) {
+    return sendChannelRequiredScreen(token, kv, chatId, env, excludeMsgId);
+  }
+  return sendMainMenu(token, kv, chatId, fromUser, env, noteText, excludeMsgId);
+}
+
+export async function handleBotUpdate(update, env, request, ctx = null) {
   const token = getBotToken(env);
   if (!token) {
     return { ok: false, error: "BOT_TOKEN is not configured" };
   }
 
   const kv = getKv(env);
+  const runTask = (fn) => {
+    const p = Promise.resolve().then(fn);
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(p);
+    }
+    return p;
+  };
 
   if (update?.callback_query) {
     const cq = update.callback_query;
@@ -756,13 +753,11 @@ export async function handleBotUpdate(update, env, request) {
       const subscribed = await isUserSubscribedToChannel(token, userId, env);
       await callTelegram(token, "answerCallbackQuery", {
         callback_query_id: cq.id,
-        text: subscribed
-          ? "Соглашение принято"
-          : "Подпишитесь на канал",
+        text: subscribed ? "Соглашение принято" : "Подпишитесь на канал",
         show_alert: !subscribed,
       });
       if (chatId) {
-        await ensureChannelOrMenu(token, kv, chatId, fromUser, env, "", msgId);
+        await runTask(() => ensureChannelOrMenu(token, kv, chatId, fromUser, env, "", msgId));
       }
       return { ok: true };
     }
@@ -775,7 +770,7 @@ export async function handleBotUpdate(update, env, request) {
         show_alert: false,
       });
       if (chatId) {
-        await sendAgreementScreen(token, kv, chatId, env, msgId);
+        await runTask(() => sendAgreementScreen(token, kv, chatId, env, msgId));
       }
       return { ok: true };
     }
@@ -788,7 +783,7 @@ export async function handleBotUpdate(update, env, request) {
         show_alert: !subscribed,
       });
       if (chatId) {
-        await ensureChannelOrMenu(token, kv, chatId, fromUser, env, "", msgId);
+        await runTask(() => ensureChannelOrMenu(token, kv, chatId, fromUser, env, "", msgId));
       }
       return { ok: true };
     }
@@ -801,14 +796,14 @@ export async function handleBotUpdate(update, env, request) {
         show_alert: true,
       });
       if (chatId) {
-        await sendChannelRequiredScreen(token, kv, chatId, env, msgId);
+        await runTask(() => sendChannelRequiredScreen(token, kv, chatId, env, msgId));
       }
       return { ok: true };
     }
 
     if (data === BACK_MENU_CALLBACK) {
       await callTelegram(token, "answerCallbackQuery", { callback_query_id: cq.id });
-      if (chatId) await sendMainMenu(token, kv, chatId, fromUser, env, "", msgId);
+      if (chatId) await runTask(() => sendMainMenu(token, kv, chatId, fromUser, env, "", msgId));
       return { ok: true };
     }
 
@@ -820,7 +815,7 @@ export async function handleBotUpdate(update, env, request) {
           text: "Пробный период уже был использован",
           show_alert: true,
         });
-        if (chatId) await sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, msgId);
+        if (chatId) await runTask(() => sendMainMenu(token, kv, chatId, fromUser, env, "", msgId));
         return { ok: true };
       }
       if (res?.alreadyActive) {
@@ -829,7 +824,11 @@ export async function handleBotUpdate(update, env, request) {
           text: "У вас уже есть активная подписка",
           show_alert: true,
         });
-        if (chatId) await sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, msgId);
+        if (chatId) {
+          await runTask(() =>
+            sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, msgId)
+          );
+        }
         return { ok: true };
       }
       await callTelegram(token, "answerCallbackQuery", {
@@ -837,13 +836,17 @@ export async function handleBotUpdate(update, env, request) {
         text: "Пробный период на 3 дня активирован!",
         show_alert: false,
       });
-      if (chatId) await sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, msgId);
+      if (chatId) {
+        await runTask(() =>
+          sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, msgId)
+        );
+      }
       return { ok: true };
     }
 
     if (data === BUY_LIST_CALLBACK) {
       await callTelegram(token, "answerCallbackQuery", { callback_query_id: cq.id });
-      if (chatId) await sendBuyPlansScreen(token, kv, chatId, env, msgId);
+      if (chatId) await runTask(() => sendBuyPlansScreen(token, kv, chatId, env, msgId));
       return { ok: true };
     }
 
@@ -852,20 +855,24 @@ export async function handleBotUpdate(update, env, request) {
       const plan = PLANS.find((p) => p.id === planId);
       await callTelegram(token, "answerCallbackQuery", { callback_query_id: cq.id });
       if (chatId && plan) {
-        await sendPaymentScreen(token, kv, chatId, fromUser, plan, env, msgId);
+        await runTask(() => sendPaymentScreen(token, kv, chatId, fromUser, plan, env, msgId));
       }
       return { ok: true };
     }
 
     if (data === MY_SUB_CALLBACK) {
       await callTelegram(token, "answerCallbackQuery", { callback_query_id: cq.id });
-      if (chatId) await sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, msgId);
+      if (chatId) {
+        await runTask(() =>
+          sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, msgId)
+        );
+      }
       return { ok: true };
     }
 
     if (data === MY_DEVICES_CALLBACK) {
       await callTelegram(token, "answerCallbackQuery", { callback_query_id: cq.id });
-      if (chatId) await sendMyDevicesScreen(token, kv, chatId, fromUser, env, msgId);
+      if (chatId) await runTask(() => sendMyDevicesScreen(token, kv, chatId, fromUser, env, msgId));
       return { ok: true };
     }
 
@@ -876,7 +883,11 @@ export async function handleBotUpdate(update, env, request) {
         text: rotated ? "Ссылка обновлена" : "Подписка не найдена",
         show_alert: false,
       });
-      if (chatId) await sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, msgId);
+      if (chatId) {
+        await runTask(() =>
+          sendMySubscriptionScreen(token, kv, chatId, fromUser, env, request, msgId)
+        );
+      }
       return { ok: true };
     }
 
@@ -886,10 +897,14 @@ export async function handleBotUpdate(update, env, request) {
       const dev = updated?.devices?.[idx];
       await callTelegram(token, "answerCallbackQuery", {
         callback_query_id: cq.id,
-        text: dev ? (dev.blocked ? "Устройство заблокировано" : "Устройство разблокировано") : "Готово",
+        text: dev
+          ? dev.blocked
+            ? "Устройство заблокировано"
+            : "Устройство разблокировано"
+          : "Готово",
         show_alert: false,
       });
-      if (chatId) await sendMyDevicesScreen(token, kv, chatId, fromUser, env, msgId);
+      if (chatId) await runTask(() => sendMyDevicesScreen(token, kv, chatId, fromUser, env, msgId));
       return { ok: true };
     }
 
@@ -907,26 +922,26 @@ export async function handleBotUpdate(update, env, request) {
     if (text.startsWith("/start")) {
       const agreed = await hasAcceptedAgreement(kv, userId);
       if (agreed) {
-        await ensureChannelOrMenu(token, kv, chatId, msg.from, env, "", msgId);
+        await runTask(() => ensureChannelOrMenu(token, kv, chatId, msg.from, env, "", msgId));
       } else {
-        await sendAgreementScreen(token, kv, chatId, env, msgId);
+        await runTask(() => sendAgreementScreen(token, kv, chatId, env, msgId));
       }
       return { ok: true };
     }
 
     const agreed = await hasAcceptedAgreement(kv, userId);
     if (!agreed) {
-      await sendAgreementScreen(token, kv, chatId, env, msgId);
+      await runTask(() => sendAgreementScreen(token, kv, chatId, env, msgId));
       return { ok: true };
     }
 
-    await ensureChannelOrMenu(token, kv, chatId, msg.from, env, "", msgId);
+    await runTask(() => ensureChannelOrMenu(token, kv, chatId, msg.from, env, "", msgId));
   }
 
   return { ok: true };
 }
 
-export async function handleTelegramWebhook(request, env) {
+export async function handleTelegramWebhook(request, env, ctx = null) {
   if (request.method !== "POST") {
     return new Response("Method Not Allowed", { status: 405 });
   }
@@ -946,7 +961,7 @@ export async function handleTelegramWebhook(request, env) {
     return new Response("Invalid JSON", { status: 400 });
   }
 
-  const result = await handleBotUpdate(update, env, request);
+  const result = await handleBotUpdate(update, env, request, ctx);
   if (!result.ok) {
     return new Response(JSON.stringify(result), {
       status: 500,
