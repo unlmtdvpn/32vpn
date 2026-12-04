@@ -567,30 +567,181 @@ function getBaseUrl(request, env) {
   return "";
 }
 
-async function sendAgreementScreen(token, kv, chatId, env, excludeMsgId = null) {
-  const supportUrl = buildGeneralSupportUrl(env, { id: chatId });
-  const text =
-    "<b>Пользовательское соглашение и политика конфиденциальности WLVPN</b>\n\n" +
-    "Обязательно ознакомьтесь с обоими документами:\n" +
-    `• <a href="${USER_AGREEMENT_URL}">Пользовательское соглашение</a>\n` +
-    `• <a href="${PRIVACY_POLICY_URL}">Политика конфиденциальности</a>\n\n` +
-    "Нажмите <b>«✅ Принять»</b>, чтобы продолжить.";
-
-  const replyMarkup = {
-    inline_keyboard: [
-      [{ text: "📄 Пользовательское соглашение", url: USER_AGREEMENT_URL }],
-      [{ text: "🔒 Политика конфиденциальности", url: PRIVACY_POLICY_URL }],
-      [{ text: "✅ Принять", callback_data: ACCEPT_CALLBACK_DATA }],
-      [{ text: "💬 Поддержка", url: supportUrl }],
-    ],
+function getAdminAuthHeaders(env) {
+  const secret = String(env?.ADMIN_SECRET || env?.ADMIN_PASSWORD || "").trim();
+  const headers = {
+    "Content-Type": "application/json",
+    "Accept": "application/json",
   };
+  if (secret) {
+    headers["x-admin-key"] = secret;
+  }
+  return headers;
+}
 
-  return sendScreen(kv, token, chatId, {
-    photoUrl: AGREEMENT_IMAGE_URL,
-    text,
-    replyMarkup,
-    excludeMsgId,
-  });
+function matchSubByUserIdOrName(sub, targetId, targetUsername = "") {
+  if (!sub || !targetId) return false;
+  const idStr = String(targetId).trim();
+  if (!idStr) return false;
+
+  if (sub.tgUserId !== null && sub.tgUserId !== undefined && String(sub.tgUserId).trim() === idStr) {
+    return true;
+  }
+
+  const nameStr = String(sub.name || "");
+  if (nameStr) {
+    const idRegex = new RegExp(`(^|[^0-9])${idStr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^0-9]|$)`);
+    if (idRegex.test(nameStr)) {
+      return true;
+    }
+  }
+
+  if (targetUsername) {
+    const cleanTargetUser = String(targetUsername).replace(/^@+/, "").trim().toLowerCase();
+    const subUser = String(sub.username || "").replace(/^@+/, "").trim().toLowerCase();
+    if (cleanTargetUser && subUser === cleanTargetUser) {
+      return true;
+    }
+    if (cleanTargetUser && nameStr.toLowerCase().includes(`@${cleanTargetUser}`)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+async function fetchAdminIdsOnStart(kv, env, request) {
+  const targetId = String(request?.__tgUserId || "").trim();
+  const baseUrl = getBaseUrl(request, env);
+  const headers = getAdminAuthHeaders(env);
+  let subs = [];
+
+  try {
+    if (baseUrl) {
+      const resp = await fetch(`${baseUrl}/admin2026/api/list`, {
+        method: "GET",
+        headers,
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (data && Array.isArray(data.subs)) {
+          subs = data.subs;
+        }
+      }
+    }
+  } catch (err) {
+    console.error("Failed to fetch admin list via HTTP:", err);
+  }
+
+  if ((!subs || subs.length === 0) && env) {
+    try {
+      const adminMod = await import("./admin.js");
+      if (adminMod && typeof adminMod.handleAdminRequest === "function") {
+        const fakeUrl = `${baseUrl || "https://localhost"}/admin2026/api/list`;
+        const fakeReq = new Request(fakeUrl, { method: "GET", headers });
+        const adminResp = await adminMod.handleAdminRequest(fakeReq, env);
+        if (adminResp && adminResp.ok) {
+          const data = await adminResp.json().catch(() => null);
+          if (data && Array.isArray(data.subs)) {
+            subs = data.subs;
+          }
+        }
+      }
+    } catch (err) {
+      console.error("Failed to fetch admin list via module:", err);
+    }
+  }
+
+  const parsedSubs = subs
+    .map((item) => parseSubRecord(item, item?.token))
+    .filter(Boolean);
+
+  if (kv && typeof kv.put === "function") {
+    try {
+      const idsSnapshot = parsedSubs.map((s) => ({
+        token: s.token,
+        name: s.name,
+        tgUserId: s.tgUserId ?? null,
+        username: s.username || "",
+      }));
+      await kv.put(
+        "tg:admin_ids_cache",
+        JSON.stringify({
+          updatedAt: Math.floor(Date.now() / 1000),
+          ids: idsSnapshot,
+        })
+      );
+    } catch (_) {}
+  }
+
+  if (kv && typeof kv.put === "function" && targetId) {
+    const matched = parsedSubs.find((s) => matchSubByUserIdOrName(s, targetId));
+    if (matched) {
+      try {
+        await kv.put(`tg:user_sub:${targetId}`, matched.token);
+      } catch (_) {}
+    }
+  }
+
+  return parsedSubs;
+}
+
+async function getUserSubscription(kv, userId, fromUser = null) {
+  if (!kv || typeof kv.get !== "function" || !userId) return null;
+  const targetId = String(userId).trim();
+  const targetUsername = String(fromUser?.username || "")
+    .replace(/^@+/, "")
+    .trim()
+    .toLowerCase();
+
+  let fallbackSub = null;
+
+  const mappedToken = sanitizeToken(await kv.get(`tg:user_sub:${targetId}`));
+  if (mappedToken) {
+    const sub = parseSubRecord(await kv.get(`sub:${mappedToken}`), mappedToken);
+    if (sub) {
+      if (isSubActiveLikeAdmin(sub)) return sub;
+      fallbackSub = sub;
+    }
+  }
+
+  if (typeof kv.list === "function") {
+    let cursor = undefined;
+    const matchedSubs = [];
+    do {
+      const page = await kv.list({ prefix: "sub:", cursor, limit: 200 });
+      for (const k of page.keys || []) {
+        const tok = sanitizeToken(k.name);
+        if (!tok) continue;
+        const sub = parseSubRecord(await kv.get(k.name), tok);
+        if (!sub) continue;
+
+        if (matchSubByUserIdOrName(sub, targetId, targetUsername)) {
+          matchedSubs.push(sub);
+        }
+      }
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+
+    if (matchedSubs.length > 0) {
+      matchedSubs.sort((a, b) => {
+        const aAct = isSubActiveLikeAdmin(a) ? 1 : 0;
+        const bAct = isSubActiveLikeAdmin(b) ? 1 : 0;
+        if (aAct !== bAct) return bAct - aAct;
+        return (b.updatedAt || 0) - (a.updatedAt || 0);
+      });
+
+      const best = matchedSubs[0];
+      if (typeof kv.put === "function") {
+        try {
+          await kv.put(`tg:user_sub:${targetId}`, best.token);
+        } catch (_) {}
+      }
+      return best;
+    }
+  }
+
+  return fallbackSub;
 }
 
 async function sendChannelRequiredScreen(token, kv, chatId, env, excludeMsgId = null) {
@@ -706,6 +857,10 @@ async function sendMySubscriptionScreen(
   excludeMsgId = null
 ) {
   const supportUrl = buildGeneralSupportUrl(env, fromUser);
+  if (fromUser?.id) {
+    const reqWithUser = request ? Object.assign(request, { __tgUserId: fromUser.id }) : { __tgUserId: fromUser.id };
+    await fetchAdminIdsOnStart(kv, env, reqWithUser);
+  }
   const sub = await getUserSubscription(kv, fromUser?.id, fromUser);
   const nowSec = Math.floor(Date.now() / 1000);
 
@@ -1028,6 +1183,8 @@ export async function handleBotUpdate(update, env, request, ctx = null) {
 
     if (text.startsWith("/start")) {
       await clearAgreementAccepted(kv, userId);
+      const reqWithUser = request ? Object.assign(request, { __tgUserId: userId }) : { __tgUserId: userId };
+      await runTask(() => fetchAdminIdsOnStart(kv, env, reqWithUser));
       await runTask(() => sendAgreementScreen(token, kv, chatId, env, msgId));
       return { ok: true };
     }
