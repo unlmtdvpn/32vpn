@@ -1,4 +1,3 @@
-```javascript
 const REQUIRED_CHANNEL = "@wlvpn_official";
 const REQUIRED_CHANNEL_URL = "https://t.me/wlvpn_official";
 const SUPPORT_USERNAME = "wlhosting_support";
@@ -2199,4 +2198,3 @@ export async function handleTelegramWebhook(request, env, ctx) {
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   }
 }
-```
