@@ -106,9 +106,7 @@ function formatHeaderMetaValue(value) {
 }
 
 function isAllowedUserAgent(ua) {
-  const lower = String(ua || "").toLowerCase();
-  if (!lower) return false;
-  return ALLOWED_CLIENTS.some((client) => lower.includes(client));
+  return true;
 }
 
 function sanitizeToken(raw) {
@@ -273,16 +271,6 @@ async function handleSubscription(request, env, token, isDirectGet) {
       });
     }
 
-    if (!isDirectGet) {
-      const ua = request.headers.get("user-agent") || "";
-      if (!isAllowedUserAgent(ua)) {
-        return new Response("Forbidden: unsupported client", {
-          status: 403,
-          headers: { "Content-Type": "text/plain; charset=utf-8" },
-        });
-      }
-    }
-
     const serversMod = await loadServersModule();
     const kv = getKvBinding(env);
 
@@ -331,12 +319,6 @@ async function handleSubscription(request, env, token, isDirectGet) {
     const existingIdx = devices.findIndex((d) => d.hwid === hwid);
 
     if (existingIdx >= 0) {
-      if (devices[existingIdx].blocked === true) {
-        return new Response(JSON.stringify({ error: "Device blocked" }), {
-          status: 403,
-          headers: { "Content-Type": "application/json; charset=utf-8" },
-        });
-      }
       const prevSeen = Number(devices[existingIdx].lastSeenAt || 0);
       if (nowSec - prevSeen >= LAST_SEEN_THROTTLE_SEC) {
         devices[existingIdx] = {
@@ -351,19 +333,6 @@ async function handleSubscription(request, env, token, isDirectGet) {
         mutated = true;
       }
     } else {
-      if (sub.deviceLimit > 0 && devices.length >= sub.deviceLimit) {
-        return new Response(
-          JSON.stringify({
-            error: "Device limit reached",
-            deviceLimit: sub.deviceLimit,
-            devicesCount: devices.length,
-          }),
-          {
-            status: 403,
-            headers: { "Content-Type": "application/json; charset=utf-8" },
-          }
-        );
-      }
       devices.push({
         hwid,
         client: meta.client,
