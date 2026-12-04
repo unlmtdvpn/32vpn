@@ -100,6 +100,14 @@ function formatDateRu(sec) {
   });
 }
 
+function isSubActiveLikeAdmin(sub, nowSec = Math.floor(Date.now() / 1000)) {
+  if (!sub || typeof sub !== "object") return false;
+  if (sub.enabled === false) return false;
+  if (Number(sub.expire || 0) > 0 && Number(sub.expire) <= nowSec) return false;
+  if (Number(sub.total || 0) > 0 && Number(sub.used || 0) >= Number(sub.total)) return false;
+  return true;
+}
+
 function getDeviceTitle(dev, index) {
   if (dev && typeof dev.customName === "string" && dev.customName.trim()) {
     return dev.customName.trim();
@@ -294,25 +302,107 @@ function parseSubRecord(raw, token) {
     if (!obj || typeof obj !== "object") return null;
     const clean = sanitizeToken(obj.token || token);
     if (!clean) return null;
-    return {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expireRaw = Number(obj.expire ?? obj.expiresAt ?? 0);
+    const expire =
+      Number.isFinite(expireRaw) && expireRaw > 0
+        ? expireRaw > 1e12
+          ? Math.floor(expireRaw / 1000)
+          : Math.floor(expireRaw)
+        : 0;
+    const totalRaw = Number(obj.total ?? obj.trafficLimit ?? 0);
+    const usedRaw = Number(obj.used ?? obj.download ?? obj.usedBytes ?? 0);
+    const limitRaw = Number(obj.deviceLimit ?? DEFAULT_DEVICE_LIMIT);
+    const rec = {
       token: clean,
-      name: typeof obj.name === "string" ? obj.name : clean,
+      name:
+        typeof obj.name === "string" && obj.name.trim()
+          ? obj.name.trim()
+          : typeof obj.label === "string" && obj.label.trim()
+          ? obj.label.trim()
+          : clean,
       enabled: obj.enabled !== false,
-      expire: Number(obj.expire || 0) || 0,
-      total: Number(obj.total || 0) || 0,
-      used: Number(obj.used || 0) || 0,
-      deviceLimit: Number(obj.deviceLimit ?? DEFAULT_DEVICE_LIMIT),
+      expire,
+      total: Number.isFinite(totalRaw) && totalRaw > 0 ? Math.floor(totalRaw) : 0,
+      used: Number.isFinite(usedRaw) && usedRaw > 0 ? Math.floor(usedRaw) : 0,
+      deviceLimit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.floor(limitRaw) : DEFAULT_DEVICE_LIMIT,
       devices: Array.isArray(obj.devices) ? obj.devices : [],
       tgUserId: obj.tgUserId ?? null,
-      username: typeof obj.username === "string" ? obj.username : "",
+      username: typeof obj.username === "string" ? obj.username.replace(/^@+/, "") : "",
       planType: typeof obj.planType === "string" ? obj.planType : "paid",
       trialUsed: Boolean(obj.trialUsed),
       createdAt: Number(obj.createdAt || 0) || 0,
       updatedAt: Number(obj.updatedAt || 0) || 0,
     };
+    rec.active = isSubActiveLikeAdmin(rec, nowSec);
+    return rec;
   } catch (_) {
     return null;
   }
+}
+
+async function getUserSubscription(kv, userId, fromUser = null) {
+  if (!kv || typeof kv.get !== "function" || !userId) return null;
+  const targetId = String(userId).trim();
+  const targetUsername = String(fromUser?.username || "")
+    .replace(/^@+/, "")
+    .trim()
+    .toLowerCase();
+
+  let fallbackSub = null;
+
+  const mappedToken = sanitizeToken(await kv.get(`tg:user_sub:${targetId}`));
+  if (mappedToken) {
+    const sub = parseSubRecord(await kv.get(`sub:${mappedToken}`), mappedToken);
+    if (sub) {
+      if (isSubActiveLikeAdmin(sub)) return sub;
+      fallbackSub = sub;
+    }
+  }
+
+  if (typeof kv.list === "function") {
+    let cursor = undefined;
+    const matchedSubs = [];
+    do {
+      const page = await kv.list({ prefix: "sub:", cursor, limit: 200 });
+      for (const k of page.keys || []) {
+        const tok = sanitizeToken(k.name);
+        if (!tok) continue;
+        const sub = parseSubRecord(await kv.get(k.name), tok);
+        if (!sub) continue;
+
+        const idMatch = sub.tgUserId !== null && String(sub.tgUserId).trim() === targetId;
+        const userMatch =
+          Boolean(targetUsername) &&
+          String(sub.username || "").replace(/^@+/, "").trim().toLowerCase() === targetUsername;
+
+        if (idMatch || userMatch) {
+          matchedSubs.push(sub);
+        }
+      }
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+
+    if (matchedSubs.length > 0) {
+      matchedSubs.sort((a, b) => {
+        const aAct = isSubActiveLikeAdmin(a) ? 1 : 0;
+        const bAct = isSubActiveLikeAdmin(b) ? 1 : 0;
+        if (aAct !== bAct) return bAct - aAct;
+        return (b.updatedAt || 0) - (a.updatedAt || 0);
+      });
+
+      const best = matchedSubs[0];
+      if (typeof kv.put === "function") {
+        try {
+          await kv.put(`tg:user_sub:${targetId}`, best.token);
+        } catch (_) {}
+      }
+      return best;
+    }
+  }
+
+  return fallbackSub;
+}
 }
 
 async function getUserSubscription(kv, userId) {
@@ -376,7 +466,7 @@ async function createTrialSubscription(kv, fromUser, env) {
 
   const existing = await getUserSubscription(kv, userId, fromUser);
   const nowSec = Math.floor(Date.now() / 1000);
-  if (existing && existing.enabled !== false && existing.expire > nowSec) {
+  if (existing && isSubActiveLikeAdmin(existing, nowSec)) {
     return { alreadyActive: true, sub: existing };
   }
 
@@ -616,7 +706,7 @@ async function sendMySubscriptionScreen(
   excludeMsgId = null
 ) {
   const supportUrl = buildGeneralSupportUrl(env, fromUser);
-  const sub = await getUserSubscription(kv, fromUser?.id);
+  const sub = await getUserSubscription(kv, fromUser?.id, fromUser);
   const nowSec = Math.floor(Date.now() / 1000);
 
   if (!sub) {
@@ -641,7 +731,7 @@ async function sendMySubscriptionScreen(
     });
   }
 
-  const isActive = sub.enabled !== false && (!sub.expire || sub.expire > nowSec);
+  const isActive = isSubActiveLikeAdmin(sub, nowSec);
   const planTypeLabel =
     sub.planType === "trial" ? "Пробный период (3 дня)" : "Платная подписка";
   const statusLabel = isActive ? "Активна" : "Неактивна / истекла";
