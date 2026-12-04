@@ -1,6 +1,7 @@
-export async function handleSiteRequest(request) {
+export async function handleSiteRequest(request, env) {
   const url = new URL(request.url);
   const host = url.hostname || "WLVPN";
+  const kvStatus = env && env.KV ? "KV: OK" : "KV: UNBOUND";
 
   if (url.pathname === "/" || url.pathname === "/index.html") {
     const html = `<!doctype html>
@@ -33,12 +34,19 @@ export async function handleSiteRequest(request) {
       font-size: 16px;
       color: #94a3b8;
     }
+    .kv {
+      margin-top: 6px;
+      font-size: 12px;
+      color: #64748b;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
   </style>
 </head>
 <body>
   <div class="box">
     <div class="brand">WLVPN</div>
     <div class="domain">${host}</div>
+    <div class="kv">${kvStatus}</div>
   </div>
 </body>
 </html>`;
