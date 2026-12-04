@@ -293,7 +293,7 @@ function buildAdminHtml(baseCss) {
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<title>Админ-панель подписок</title>
+<title>WLVPN — админ-панель</title>
 <style>${baseCss}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:6px 0 18px}
 .top h1{margin:0;font-size:26px;letter-spacing:-.5px}
@@ -356,7 +356,7 @@ form.dlg .chk{display:flex;align-items:center;gap:10px;color:var(--fg)}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 18px;border-radius:12px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.on{opacity:1}
 </style></head><body><div class="wrap">
-<header class="nav"><a class="logo" href="/"><i>🛡</i>VPN · админка</a></header>
+<header class="nav"><a class="logo" href="/"><i>🛡</i>WLVPN · админка</a></header>
 <div class="top"><h1>Подписки</h1><button class="btn pri" id="new">＋ Новая подписка</button></div>
 <div id="err" hidden></div>
 <div class="stats" id="stats"></div>
@@ -606,7 +606,7 @@ document.addEventListener("click", async function (e) {
 
 export async function handleAdminRequest(request, env) {
   const url = new URL(request.url);
-  if (url.pathname.startsWith("/adminn/api/")) {
+  if (url.pathname.startsWith("/adminn/api/") || url.pathname.startsWith("/api/admin/")) {
     return handleAdminApi(request, env);
   }
 
