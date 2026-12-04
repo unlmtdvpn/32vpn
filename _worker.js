@@ -1,155 +1,315 @@
-// ==================== ЛОКАЦИИ ====================
-export const LOCATIONS = [
-  {
-    remarks: "🇦🇹 Австрия", prefix: "at", priority: true,
-    nodes: [
-      {
-        protocol: "vless",
-        settings: { 
-          vnext: [{ 
-            address: "185.86.147.77", 
-            port: 10091, 
-            users: [{ id: "c72b9dcb-019f-4f5f-a5ec-ec449e271ef5", encryption: "none", flow: "xtls-rprx-vision" }] 
-          }] 
-        },
-        streamSettings: {
-          network: "tcp", 
-          security: "reality",
-          realitySettings: { serverName: "185.86.147.77", publicKey: "fpAoJ_4IHyRsIOo7KDxBNA6of11EJlOQ-pmjIWRTJBg", shortId: "abcd", fingerprint: "firefox" }
-        }
-      }
-    ]
-  },
-  {
-    remarks: "🇫🇮 Финляндия", prefix: "fi",
-    nodes: [
-      { protocol: "vless", settings: { vnext: [{ address: "5249cex.fi22.h1clayd.shop", port: 443, users: [{ id: "4aada363-d023-4477-8639-6cdb77c0cad2", encryption: "none", flow: "" }] }] }, streamSettings: { network: "xhttp", security: "reality", realitySettings: { serverName: "5249cex.fi22.h1clayd.shop", publicKey: "drdyiPYcwltpYvEKjh1MFoM4s2an0mF44ZMYa7j1RCU", shortId: "c17d0b74515aa2f0", fingerprint: "firefox" }, xhttpSettings: { mode: "auto", path: "/7d8f175d0ff9" } } }
-    ]
-  },
-  {
-    remarks: "🇳🇱 Нидерланды", prefix: "nl",
-    nodes: [
-      { protocol: "vless", settings: { vnext: [{ address: "b3a336x.nl4.h1clayd.click", port: 443, users: [{ id: "4aada363-d023-4477-8639-6cdb77c0cad2", encryption: "none", flow: "" }] }] }, streamSettings: { network: "xhttp", security: "reality", realitySettings: { serverName: "b3a336x.nl4.h1clayd.click", publicKey: "wrmXxOr9g-Mep88N8qGM-CbpGhMk8Q3sC5k4FfcaRgw", shortId: "812078ae7a98e6c3", fingerprint: "firefox" }, xhttpSettings: { mode: "auto", path: "/73a604831147" } } }
-    ]
-  },
-  {
-    remarks: "🇷🇺 YouTube без рекламы", prefix: "yt",
-    nodes: [
-      { protocol: "vless", settings: { vnext: [{ address: "0a5f20x.msk4.h1clayd.shop", port: 443, users: [{ id: "4aada363-d023-4477-8639-6cdb77c0cad2", encryption: "none", flow: "" }] }] }, streamSettings: { network: "xhttp", security: "reality", realitySettings: { serverName: "0a5f20x.msk4.h1clayd.shop", publicKey: "mQ2pTx_8V8PVbAuomSl5b8KpdWUv3l1qVDLZYvc6Vik", shortId: "046cd3192cdecee0", fingerprint: "firefox" }, xhttpSettings: { mode: "auto", path: "/991657c4a6c5" } } }
-    ]
-  },
-  {
-    remarks: "🇩🇪 Германия", prefix: "de",
-    nodes: [
-      { protocol: "vless", settings: { vnext: [{ address: "e1efc1x.de21.h1clayd.click", port: 443, users: [{ id: "4aada363-d023-4477-8639-6cdb77c0cad2", encryption: "none", flow: "" }] }] }, streamSettings: { network: "xhttp", security: "reality", realitySettings: { serverName: "e1efc1x.de21.h1clayd.click", publicKey: "7AXVB8IKiy258VkFOAGmFzN0cUQ69ndM4MRATrNcDSc", shortId: "8335dd4034be5e1b", fingerprint: "firefox" }, xhttpSettings: { mode: "auto", path: "/57a72367c7ef" } } }
-    ]
-  },
-  {
-    remarks: "🇵🇱 Польша", prefix: "pl",
-    nodes: [
-      { protocol: "vless", settings: { vnext: [{ address: "7cda73x.pl14.h1clayd.shop", port: 443, users: [{ id: "4aada363-d023-4477-8639-6cdb77c0cad2", encryption: "none", flow: "" }] }] }, streamSettings: { network: "xhttp", security: "reality", realitySettings: { serverName: "7cda73x.pl14.h1clayd.shop", publicKey: "eh9acFkkfYy01WbQ9MS2ngudKJBFLUADJ9ROz8kqjTA", shortId: "f5be5d6f5080b2ac", fingerprint: "firefox" }, xhttpSettings: { mode: "auto", path: "/a56a303affaf" } } }
-    ]
-  },
-  {
-    remarks: "🇪🇸 Испания", prefix: "es",
-    nodes: [
-      { protocol: "vless", settings: { vnext: [{ address: "7c5fbcx.es4.h1clayd.click", port: 443, users: [{ id: "4aada363-d023-4477-8639-6cdb77c0cad2", encryption: "none", flow: "" }] }] }, streamSettings: { network: "xhttp", security: "reality", realitySettings: { serverName: "7c5fbcx.es4.h1clayd.click", publicKey: "Z4Yl_Gg_2Zc_ekgb_FhBBil3v4u6lu8GkwcdMSBZe0w", shortId: "38c2f6bfa90702d5", fingerprint: "firefox" }, xhttpSettings: { mode: "auto", path: "/2c010424dfa0" } } }
-    ]
-  }
+import { SERVERS, getExpiredServerArray } from "./servers.js";
+import { handleAdminRequest, devicesSection } from "./admin.js";
+import { handleSiteRequest } from "./site.js";
+
+const ALLOWED_CLIENT_PATTERNS = [
+  /happ/i,
+  /incy/i,
+  /v2raytun/i
 ];
 
-const WHITELIST_OUTBOUNDS = [
-  { tag: "whitelist-1", protocol: "vless", settings: { vnext: [{ address: "46.8.21.89", port: 12443, users: [{ id: "6c2f9546-1508-4d08-aa1d-c8871265899f", encryption: "none", flow: "" }] }] }, streamSettings: { network: "xhttp", security: "reality", realitySettings: { fingerprint: "chrome", publicKey: "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10", serverName: "ligastavok.ru", shortId: "f28145401b4f633a", spiderX: "/" }, xhttpSettings: { host: "", mode: "auto", path: "/" } } },
-  { tag: "whitelist-2", protocol: "vless", settings: { vnext: [{ address: "sub-edge-05-1g.whitenw.net", port: 20001, users: [{ id: "6c2f9546-1508-4d08-aa1d-c8871265899f", encryption: "none", flow: "" }] }] }, streamSettings: { network: "xhttp", security: "reality", realitySettings: { fingerprint: "chrome", publicKey: "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10", serverName: "ligastavok.ru", shortId: "f28145401b4f633a", spiderX: "/" }, sockopt: { domainStrategy: "UseIP" }, xhttpSettings: { host: "", mode: "auto", path: "/" } } },
-  { tag: "whitelist-3", protocol: "vless", settings: { vnext: [{ address: "sub-edge-08-1g.xrent.cloud", port: 10488, users: [{ id: "6c2f9546-1508-4d08-aa1d-c8871265899f", encryption: "none", flow: "" }] }] }, streamSettings: { network: "xhttp", security: "reality", realitySettings: { fingerprint: "chrome", publicKey: "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10", serverName: "ligastavok.ru", shortId: "f28145401b4f633a", spiderX: "/" }, sockopt: { domainStrategy: "UseIP" }, xhttpSettings: { host: "", mode: "auto", path: "/" } } },
-  { tag: "whitelist-4", protocol: "vless", settings: { vnext: [{ address: "sub-edge-08-1g.xrent.cloud", port: 10488, users: [{ id: "6c2f9546-1508-4d08-aa1d-c8871265899f", encryption: "none", flow: "" }] }] }, streamSettings: { finalmask: { tcp: [{ settings: { delay: "0", length: "10-20", packets: "tlshello" }, type: "fragment" }] }, network: "xhttp", security: "reality", realitySettings: { fingerprint: "firefox", publicKey: "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs", serverName: "ads.x5.ru", shortId: "ab465f2860d26fa9", spiderX: "/" }, sockopt: { domainStrategy: "UseIP" }, xhttpSettings: { host: "", mode: "auto", path: "/" } } },
-  { tag: "whitelist-5", protocol: "vless", settings: { vnext: [{ address: "sub-edge-05-1g.whitenw.net", port: 20001, users: [{ id: "6c2f9546-1508-4d08-aa1d-c8871265899f", encryption: "none", flow: "" }] }] }, streamSettings: { finalmask: { tcp: [{ settings: { delay: "0", length: "10-20", packets: "tlshello" }, type: "fragment" }] }, network: "xhttp", security: "reality", realitySettings: { fingerprint: "firefox", publicKey: "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs", serverName: "ads.x5.ru", shortId: "ab465f2860d26fa9", spiderX: "/" }, sockopt: { domainStrategy: "UseIP" }, xhttpSettings: { host: "", mode: "auto", path: "/" } } },
-  { tag: "whitelist-6", protocol: "vless", settings: { vnext: [{ address: "46.8.21.89", port: 12443, users: [{ id: "6c2f9546-1508-4d08-aa1d-c8871265899f", encryption: "none", flow: "" }] }] }, streamSettings: { network: "xhttp", security: "reality", realitySettings: { fingerprint: "chrome", publicKey: "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10", serverName: "ligastavok.ru", shortId: "f28145401b4f633a", spiderX: "/" }, xhttpSettings: { host: "", mode: "auto", path: "/" } } }
-];
-
-// ==================== КОНВЕРТЕР В VLESS ====================
-function toVless(node, remarks) {
-  if (node.protocol !== "vless") return null;
-  
-  const vnext = node.settings.vnext[0];
-  const user = vnext.users[0];
-  const stream = node.streamSettings;
-
-  const params = new URLSearchParams();
-  params.append("encryption", user.encryption || "none");
-  params.append("security", stream.security || "none");
-
-  if (user.flow) params.append("flow", user.flow);
-
-  if (stream.security === "reality") {
-    const reality = stream.realitySettings;
-    params.append("sni", reality.serverName);
-    params.append("fp", reality.fingerprint || "chrome");
-    params.append("pbk", reality.publicKey);
-    if (reality.shortId) params.append("sid", reality.shortId);
-  }
-
-  params.append("type", stream.network || "tcp");
-
-  if (stream.network === "xhttp") {
-    const xhttp = stream.xhttpSettings;
-    if (xhttp.path) params.append("path", xhttp.path);
-    if (xhttp.mode) params.append("mode", xhttp.mode);
-    if (xhttp.host) params.append("host", xhttp.host);
-  } else if (stream.network === "tcp") {
-    params.append("headerType", "none");
-  }
-
-  const encodedName = encodeURIComponent(remarks);
-  return `vless://${user.id}@${vnext.address}:${vnext.port}?${params.toString()}#${encodedName}`;
+function isAllowedClient(userAgent = "") {
+  if (!userAgent) return false;
+  return ALLOWED_CLIENT_PATTERNS.some((rx) => rx.test(userAgent));
 }
 
-// ==================== ВОРКЕР ====================
-export default {
-  async fetch(request) {
+function parseClientInfo(request) {
+  const headers = request.headers;
+  const ua = headers.get("user-agent") || "";
+  const candidateHeaders = [
+    "x-hwid",
+    "hwid",
+    "x-device-id",
+    "x-client-id",
+    "x-machine-id",
+    "x-verge-hwid"
+  ];
+
+  let hwid = "";
+  for (const name of candidateHeaders) {
+    const val = headers.get(name);
+    if (val && val.trim()) {
+      hwid = val.trim();
+      break;
+    }
+  }
+
+  if (!hwid) {
     const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, '') || '/';
+    const queryHwid = url.searchParams.get("hwid") || url.searchParams.get("device_id");
+    if (queryHwid && queryHwid.trim()) hwid = queryHwid.trim();
+  }
 
-    // Основная подписка
-    if (path === '/sub' || path === '/') {
-      let links = [];
+  if (!hwid) {
+    const acceptLang = headers.get("accept-language") || "";
+    const ip = headers.get("cf-connecting-ip") || "";
+    hwid = `fallback:${ua}|${acceptLang}|${ip}`;
+  }
 
-      // Локации (AT, FI, NL, YT, DE, PL, ES)
-      LOCATIONS.forEach(loc => {
-        loc.nodes.forEach((node, i) => {
-          const name = loc.nodes.length > 1 ? `${loc.remarks} ${i + 1}` : loc.remarks;
-          const link = toVless(node, name);
-          if (link) links.push(link);
-        });
-      });
+  let app = "Unknown";
+  if (/happ/i.test(ua)) app = "Happ";
+  else if (/v2raytun/i.test(ua)) app = "v2RayTun";
+  else if (/incy/i.test(ua)) app = "INCY";
 
-      // Белый список
-      WHITELIST_OUTBOUNDS.forEach((ob, i) => {
-        const link = toVless(ob, `🇷🇺 Белый список #${i + 1}`);
-        if (link) links.push(link);
-      });
+  const osHeader = headers.get("x-device-os") || headers.get("x-os") || "";
+  let os = osHeader.trim();
+  if (!os) {
+    if (/android/i.test(ua)) os = "Android";
+    else if (/iphone|ipad|ios/i.test(ua)) os = "iOS";
+    else if (/windows/i.test(ua)) os = "Windows";
+    else if (/mac os|macos|darwin/i.test(ua)) os = "macOS";
+    else if (/linux/i.test(ua)) os = "Linux";
+    else os = "неизвестно";
+  }
 
-      // Кодируем в Base64 для подписки
-      const rawText = links.join("\n");
-      // Костыль для правильного UTF-8 в btoa
-      const base64 = btoa(unescape(encodeURIComponent(rawText)));
+  const model = (headers.get("x-device-model") || headers.get("x-model") || "").trim();
 
-      return new Response(base64, {
-        headers: {
-          'content-type': 'text/plain; charset=utf-8',
-          'cache-control': 'public, max-age=3600'
+  return { hwid, app, os, model, ua };
+}
+
+function encodeBase64Utf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+function computeStatus(sub) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!sub.enabled) return "disabled";
+  if (Number(sub.expire) > 0 && nowSec >= Number(sub.expire)) return "expired";
+  if (Number(sub.total) > 0 && Number(sub.used) >= Number(sub.total)) return "limit";
+  return "active";
+}
+
+function buildSubscriptionHeaders(sub, status) {
+  const isBlocked = status !== "active";
+  const titleText = isBlocked
+    ? "Подписка истекла 🚫"
+    : (sub.name || "VPN Subscription");
+
+  const expireSec = Number(sub.expire) > 0 ? Number(sub.expire) : 0;
+
+  // total=0 убирает лимит трафика в клиентах, expire передаёт дату окончания в отдельное поле
+  return {
+    "Content-Type": "application/json; charset=utf-8",
+    "Profile-Title": `base64:${encodeBase64Utf8(titleText)}`,
+    "Subscription-Userinfo": `upload=0; download=0; total=0; expire=${expireSec}`,
+    "Profile-Update-Interval": "12",
+    "Cache-Control": "no-store, no-cache, must-revalidate"
+  };
+}
+
+function buildDeviceLimitServerArray() {
+  return [
+    {
+      "remarks": "Лимит устройств 🚫",
+      "log": { "loglevel": "none" },
+      "inbounds": [],
+      "outbounds": [
+        {
+          "tag": "limit-null",
+          "protocol": "vless",
+          "settings": {
+            "vnext": [
+              {
+                "address": "127.0.0.1",
+                "port": 0,
+                "users": [
+                  {
+                    "id": "00000000-0000-0000-0000-000000000000",
+                    "encryption": "none"
+                  }
+                ]
+              }
+            ]
+          }
         }
+      ]
+    }
+  ];
+}
+
+function renderSubBrowserPage(sub) {
+  const status = computeStatus(sub);
+  const statusLabels = {
+    active: "Активна",
+    disabled: "Отключена",
+    expired: "Истекла",
+    limit: "Трафик исчерпан"
+  };
+  const expText = Number(sub.expire) > 0
+    ? new Date(Number(sub.expire) * 1000).toLocaleDateString("ru-RU", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+        timeZone: "Europe/Moscow"
+      })
+    : "Бессрочно";
+
+  const html = `<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>${String(sub.name || "Подписка").replace(/[<>&"]/g, "")}</title>
+<style>
+  :root { --bg:#0b0b0c; --card:#141417; --bd:#27272d; --fg:#f5f5f7; --mut:#9a9aa6; --err:#f87171; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:ui-sans-serif,system-ui,-apple-system,sans-serif; padding:24px; }
+  .wrap { max-width:680px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:16px; padding:20px; }
+  h1 { margin:0 0 8px; font-size:22px; }
+  .meta { color:var(--mut); font-size:14px; display:grid; gap:6px; margin-top:12px; }
+  .btn { background:#1f1f24; color:var(--fg); border:1px solid var(--bd); border-radius:10px; font:inherit; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>${String(sub.name || "Подписка").replace(/[<>&"]/g, "")}</h1>
+    <div class="meta">
+      <div>Статус: <b>${statusLabels[status] || status}</b></div>
+      <div>Действует до: <b>${expText}</b></div>
+      <div>Трафик: <b>Безлимит</b></div>
+    </div>
+  </div>
+  ${devicesSection(sub.devices || [], Number(sub.deviceLimit) || 0)}
+</div>
+</body>
+</html>`;
+
+  return new Response(html, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store"
+    }
+  });
+}
+
+async function handleSubscription(request, env, token) {
+  if (!token || token.length < 3) {
+    return new Response("Subscription not found", {
+      status: 404,
+      headers: { "Content-Type": "text/plain; charset=utf-8" }
+    });
+  }
+
+  const kvKey = `sub:${token}`;
+  const rawSub = await env.SUBS_KV.get(kvKey);
+  if (!rawSub) {
+    return new Response("Subscription not found", {
+      status: 404,
+      headers: { "Content-Type": "text/plain; charset=utf-8" }
+    });
+  }
+
+  const sub = JSON.parse(rawSub);
+  const ua = request.headers.get("user-agent") || "";
+
+  // Если открыто в браузере (не разрешённый VPN-клиент)
+  if (!isAllowedClient(ua)) {
+    if (/mozilla/i.test(ua)) {
+      return renderSubBrowserPage(sub);
+    }
+    return new Response("Forbidden: client not allowed", {
+      status: 403,
+      headers: { "Content-Type": "text/plain; charset=utf-8" }
+    });
+  }
+
+  const status = computeStatus(sub);
+  if (status !== "active") {
+    return new Response(JSON.stringify(getExpiredServerArray(), null, 2), {
+      status: 200,
+      headers: buildSubscriptionHeaders(sub, status)
+    });
+  }
+
+  // Учёт устройств в формате старой админки: devices: [{ hwid, app, os, model, ua, last }]
+  const info = parseClientInfo(request);
+  const devices = Array.isArray(sub.devices) ? sub.devices : [];
+  const limit = Math.max(0, Number(sub.deviceLimit) || 0);
+  const nowMs = Date.now();
+  const idx = devices.findIndex((d) => d && d.hwid === info.hwid);
+
+  if (idx === -1) {
+    if (limit > 0 && devices.length >= limit) {
+      return new Response(JSON.stringify(buildDeviceLimitServerArray(), null, 2), {
+        status: 200,
+        headers: buildSubscriptionHeaders(sub, "active")
+      });
+    }
+    devices.push({
+      hwid: info.hwid,
+      app: info.app,
+      os: info.os,
+      model: info.model,
+      ua: info.ua,
+      last: nowMs
+    });
+  } else {
+    devices[idx] = {
+      ...devices[idx],
+      app: info.app || devices[idx].app,
+      os: info.os || devices[idx].os,
+      model: info.model || devices[idx].model,
+      ua: info.ua || devices[idx].ua,
+      last: nowMs
+    };
+  }
+
+  sub.devices = devices;
+  await env.SUBS_KV.put(kvKey, JSON.stringify(sub));
+
+  return new Response(JSON.stringify(SERVERS, null, 2), {
+    status: 200,
+    headers: buildSubscriptionHeaders(sub, "active")
+  });
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+
+    if (pathname === "/" || pathname === "/index.html") {
+      return handleSiteRequest(request, env, ctx);
+    }
+
+    if (pathname === "/adminn" || pathname === "/adminn/" || pathname.startsWith("/adminn/api/")) {
+      return handleAdminRequest(request, env, ctx);
+    }
+
+    // Удаление устройства со страницы подписки /sub/<token>/device-delete
+    const subDevDelMatch = pathname.match(/^\/sub\/([^/?#]+)\/device-delete\/?$/);
+    if (subDevDelMatch && request.method.toUpperCase() === "POST") {
+      const token = decodeURIComponent(subDevDelMatch[1]);
+      const kvKey = `sub:${token}`;
+      const raw = await env.SUBS_KV.get(kvKey);
+      if (!raw) return new Response("Not found", { status: 404 });
+      const body = await request.json().catch(() => ({}));
+      const sub = JSON.parse(raw);
+      sub.devices = (sub.devices || []).filter((d) => d.hwid !== body.hwid);
+      await env.SUBS_KV.put(kvKey, JSON.stringify(sub));
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
       });
     }
 
-    // Отладочный вывод чистых ссылок (если нужно посмотреть глазами)
-    if (path === '/raw') {
-      let links = [];
-      LOCATIONS.forEach(loc => loc.nodes.forEach(n => { const l = toVless(n, loc.remarks); if(l) links.push(l); }));
-      WHITELIST_OUTBOUNDS.forEach(ob => { const l = toVless(ob, "🇷🇺 Белый список"); if(l) links.push(l); });
-      return new Response(links.join("\n"), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    const subMatch = pathname.match(/^\/sub\/([^/?#]+)\/?$/);
+    if (subMatch) {
+      return handleSubscription(request, env, decodeURIComponent(subMatch[1]));
     }
 
-    return new Response("Not found. Use /sub", { status: 404 });
+    return new Response("Not Found", {
+      status: 404,
+      headers: { "Content-Type": "text/plain; charset=utf-8" }
+    });
   }
 };
