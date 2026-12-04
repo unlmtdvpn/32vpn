@@ -1,5 +1,5 @@
-const BASE_WHITELIST_CONFIG = {
-  remarks: " Белый список",
+const BASE_CONFIG = {
+  remarks: "WLVPN",
   meta: {
     serverDescription: "WLVPN",
   },
@@ -44,7 +44,7 @@ const BASE_WHITELIST_CONFIG = {
     queryStrategy: "UseIP",
   },
   observatory: {
-    subjectSelector: ["whitelist-"],
+    subjectSelector: ["node-"],
     probeURL: "https://www.gstatic.com/generate_204",
     probeInterval: "1m",
     enableConcurrency: true,
@@ -53,8 +53,8 @@ const BASE_WHITELIST_CONFIG = {
     domainStrategy: "AsIs",
     balancers: [
       {
-        tag: "balancer-whitelist",
-        selector: ["whitelist-"],
+        tag: "balancer-nodes",
+        selector: ["node-"],
         strategy: {
           type: "leastPing",
         },
@@ -69,13 +69,13 @@ const BASE_WHITELIST_CONFIG = {
       {
         type: "field",
         network: "tcp,udp",
-        balancerTag: "balancer-whitelist",
+        balancerTag: "balancer-nodes",
       },
     ],
   },
   outbounds: [
     {
-      tag: "whitelist-1",
+      tag: "node-1",
       protocol: "vless",
       settings: {
         vnext: [
@@ -105,7 +105,7 @@ const BASE_WHITELIST_CONFIG = {
       },
     },
     {
-      tag: "whitelist-2",
+      tag: "node-2",
       protocol: "vless",
       settings: {
         vnext: [
@@ -147,7 +147,7 @@ const BASE_WHITELIST_CONFIG = {
       },
     },
     {
-      tag: "whitelist-3",
+      tag: "node-3",
       protocol: "vless",
       settings: {
         vnext: [
@@ -179,7 +179,7 @@ const BASE_WHITELIST_CONFIG = {
       },
     },
     {
-      tag: "whitelist-4",
+      tag: "node-4",
       protocol: "vless",
       settings: {
         vnext: [
@@ -209,7 +209,7 @@ const BASE_WHITELIST_CONFIG = {
       },
     },
     {
-      tag: "whitelist-5",
+      tag: "node-5",
       protocol: "vless",
       settings: {
         vnext: [
@@ -239,7 +239,7 @@ const BASE_WHITELIST_CONFIG = {
       },
     },
     {
-      tag: "whitelist-6",
+      tag: "node-6",
       protocol: "vless",
       settings: {
         vnext: [
@@ -281,7 +281,7 @@ const BASE_WHITELIST_CONFIG = {
       },
     },
     {
-      tag: "whitelist-7",
+      tag: "node-7",
       protocol: "vless",
       settings: {
         vnext: [
@@ -311,7 +311,7 @@ const BASE_WHITELIST_CONFIG = {
       },
     },
     {
-      tag: "whitelist-8",
+      tag: "node-8",
       protocol: "vless",
       settings: {
         vnext: [
@@ -341,7 +341,7 @@ const BASE_WHITELIST_CONFIG = {
       },
     },
     {
-      tag: "whitelist-9",
+      tag: "node-9",
       protocol: "vless",
       settings: {
         vnext: [
@@ -371,7 +371,7 @@ const BASE_WHITELIST_CONFIG = {
       },
     },
     {
-      tag: "whitelist-10",
+      tag: "node-10",
       protocol: "vless",
       settings: {
         vnext: [
@@ -401,7 +401,7 @@ const BASE_WHITELIST_CONFIG = {
       },
     },
     {
-      tag: "whitelist-11",
+      tag: "node-11",
       protocol: "vless",
       settings: {
         vnext: [
@@ -436,7 +436,7 @@ const BASE_WHITELIST_CONFIG = {
       },
     },
     {
-      tag: "whitelist-12",
+      tag: "node-12",
       protocol: "vless",
       settings: {
         vnext: [
@@ -474,7 +474,7 @@ const BASE_WHITELIST_CONFIG = {
       },
     },
     {
-      tag: "whitelist-13",
+      tag: "node-13",
       protocol: "vless",
       settings: {
         vnext: [
@@ -512,7 +512,7 @@ const BASE_WHITELIST_CONFIG = {
       },
     },
     {
-      tag: "whitelist-14",
+      tag: "node-14",
       protocol: "vless",
       settings: {
         vnext: [
@@ -562,7 +562,7 @@ const BASE_WHITELIST_CONFIG = {
       },
     },
     {
-      tag: "whitelist-15",
+      tag: "node-15",
       protocol: "vless",
       settings: {
         vnext: [
@@ -633,16 +633,16 @@ const DUPLICATE_LABELS = [
   "🇸🇪 Швеция",
   "🇯🇵 Япония",
   "🇨🇳 Китай",
-  "Белый список #1",
-  "Белый список #2",
-  "Белый список #3",
-  "Белый список #4",
-  "Белый список #5",
-  "Белый список #6",
+  "Сервер #1",
+  "Сервер #2",
+  "Сервер #3",
+  "Сервер #4",
+  "Сервер #5",
+  "Сервер #6",
 ];
 
 function cloneWithLabel(label) {
-  const copy = structuredClone(BASE_WHITELIST_CONFIG);
+  const copy = structuredClone(BASE_CONFIG);
   copy.remarks = label;
   copy.meta = { ...(copy.meta || {}), serverDescription: "WLVPN" };
   return copy;
