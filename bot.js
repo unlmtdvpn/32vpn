@@ -256,7 +256,9 @@ async function hasAcceptedAgreement(kv, userId) {
   if (!kv || typeof kv.get !== "function" || !userId) return false;
   try {
     const val = await kv.get(`tg:agreed:${userId}`);
-    return Boolean(val);
+    if (!val) return false;
+    const parsed = typeof val === "string" ? JSON.parse(val) : val;
+    return Boolean(parsed && parsed.accepted === true && Number(parsed.userId) === Number(userId));
   } catch (_) {
     return false;
   }
@@ -265,12 +267,24 @@ async function hasAcceptedAgreement(kv, userId) {
 async function markAgreementAccepted(kv, userId, fromUser) {
   if (!kv || typeof kv.put !== "function" || !userId) return;
   const payload = {
+    accepted: true,
     userId: Number(userId),
     username: fromUser?.username || "",
     firstName: fromUser?.first_name || "",
     acceptedAt: Math.floor(Date.now() / 1000),
   };
   await kv.put(`tg:agreed:${userId}`, JSON.stringify(payload));
+}
+
+async function clearAgreementAccepted(kv, userId) {
+  if (!kv || !userId) return;
+  try {
+    if (typeof kv.delete === "function") {
+      await kv.delete(`tg:agreed:${userId}`);
+    } else if (typeof kv.put === "function") {
+      await kv.put(`tg:agreed:${userId}`, "");
+    }
+  } catch (_) {}
 }
 
 function parseSubRecord(raw, token) {
@@ -466,8 +480,11 @@ function getBaseUrl(request, env) {
 async function sendAgreementScreen(token, kv, chatId, env, excludeMsgId = null) {
   const supportUrl = buildGeneralSupportUrl(env, { id: chatId });
   const text =
-    "<b>Пользовательское соглашение WLVPN</b>\n\n" +
-    "Перед началом работы ознакомьтесь с документами и нажмите кнопку <b>«Принять»</b>.";
+    "<b>Пользовательское соглашение и политика конфиденциальности WLVPN</b>\n\n" +
+    "Обязательно ознакомьтесь с обоими документами:\n" +
+    `• <a href="${USER_AGREEMENT_URL}">Пользовательское соглашение</a>\n` +
+    `• <a href="${PRIVACY_POLICY_URL}">Политика конфиденциальности</a>\n\n` +
+    "Нажмите <b>«✅ Принять»</b>, чтобы продолжить.";
 
   const replyMarkup = {
     inline_keyboard: [
@@ -920,12 +937,8 @@ export async function handleBotUpdate(update, env, request, ctx = null) {
     const msgId = msg.message_id || null;
 
     if (text.startsWith("/start")) {
-      const agreed = await hasAcceptedAgreement(kv, userId);
-      if (agreed) {
-        await runTask(() => ensureChannelOrMenu(token, kv, chatId, msg.from, env, "", msgId));
-      } else {
-        await runTask(() => sendAgreementScreen(token, kv, chatId, env, msgId));
-      }
+      await clearAgreementAccepted(kv, userId);
+      await runTask(() => sendAgreementScreen(token, kv, chatId, env, msgId));
       return { ok: true };
     }
 
