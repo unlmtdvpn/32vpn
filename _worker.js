@@ -106,7 +106,8 @@ function formatHeaderMetaValue(value) {
 }
 
 function isAllowedUserAgent(ua) {
-  return true;
+  const s = String(ua || "").toLowerCase();
+  return ALLOWED_CLIENTS.some((c) => s.includes(c));
 }
 
 function sanitizeToken(raw) {
@@ -319,8 +320,10 @@ async function handleSubscription(request, env, token, isDirectGet) {
 
     const nowSec = Math.floor(Date.now() / 1000);
     const active = isSubscriptionActive(sub, nowSec);
+    const ua = request.headers.get("user-agent") || "";
+    const browserOrOtherClient = isDirectGet || !isAllowedUserAgent(ua);
 
-    if (isDirectGet) {
+    if (browserOrOtherClient) {
       const arr = await getPayloadArray(active, serversMod);
       return buildSubscriptionResponse(arr, active, sub.download, sub.expire);
     }
