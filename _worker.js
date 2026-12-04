@@ -133,17 +133,18 @@ function safeParseSubscription(raw, token) {
         : Math.floor(expireRaw)
       : 0;
 
-    const downloadRaw = Number(parsed.download ?? parsed.usedBytes ?? 0);
-    const limitRaw = Number(parsed.deviceLimit ?? 3);
+    const downloadRaw = Number(parsed.download ?? parsed.usedBytes ?? parsed.used ?? 0);
+    const limitRaw = Number(parsed.deviceLimit ?? 6);
 
     return {
       token: sanitizeToken(parsed.token || token),
+      name: typeof parsed.name === "string" ? parsed.name : (typeof parsed.label === "string" ? parsed.label : ""),
       label: typeof parsed.label === "string" ? parsed.label : "",
       source: parsed.source === "telegram" ? "telegram" : "manual",
       enabled: parsed.enabled !== false,
       expire: expire > 0 ? expire : 0,
       download: Number.isFinite(downloadRaw) && downloadRaw >= 0 ? Math.floor(downloadRaw) : 0,
-      deviceLimit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.floor(limitRaw) : 3,
+      deviceLimit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.floor(limitRaw) : 6,
       devices: Array.isArray(parsed.devices)
         ? parsed.devices.filter((d) => d && typeof d === "object" && typeof d.hwid === "string")
         : [],
@@ -287,6 +288,7 @@ async function handleSubscription(request, env, token, isDirectGet) {
           model: meta.model || devices[existingIdx].model,
           ua: meta.ua || devices[existingIdx].ua,
           lastSeenAt: nowSec,
+          last: Date.now(),
         };
         mutated = true;
       }
@@ -307,11 +309,13 @@ async function handleSubscription(request, env, token, isDirectGet) {
       devices.push({
         hwid,
         client: meta.client,
+        app: meta.client,
         os: meta.os,
         model: meta.model,
         ua: meta.ua,
         firstSeenAt: nowSec,
         lastSeenAt: nowSec,
+        last: Date.now(),
       });
       mutated = true;
     }
@@ -443,8 +447,10 @@ export default {
         );
       }
 
-      // 2. Панель управления подписками
+      // 2. Панель управления подписками (/admin2026, /adminn, /api/admin)
       if (
+        pathname === "/admin2026" ||
+        pathname.startsWith("/admin2026/") ||
         pathname === "/adminn" ||
         pathname.startsWith("/adminn/") ||
         pathname === "/api/admin" ||
