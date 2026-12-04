@@ -5,7 +5,7 @@ placement = { mode = "smart" }
 
 [[kv_namespaces]]
 binding = "KV"
-id = "ec7114802a554626a35c2fb97cd5c94f"
+id = "b795add16af1425f980fe319d2907b67"
 
 [vars]
 BOT_TOKEN = "9015410034:AAFrVSNV2Mi_RDhEq-FXDRPFk0g7dLjDuUE"
