@@ -1062,6 +1062,37 @@ async function createTrialSubscription(kv, fromUser) {
 
   const existing = syncedExisting || (await getUserSubscription(kv, userId, fromUser));
   const nowSec = Math.floor(Date.now() / 1000);
+  if (existing && isSubActiveLikeAdmin(existing, nowSec)) {
+    return { alreadyActive: true, sub: existing };
+  }
+
+  const trialSeconds = 3 * 86400;
+  const usernameClean = fromUser?.username ? String(fromUser.username).replace(/^@+/, "") : "";
+  const token = existing?.token || genToken();
+  const record = {
+    token,
+    name: existing?.name || (usernameClean ? `@${usernameClean} (${userId})` : `TG ${userId}`),
+    enabled: true,
+    expire: nowSec + trialSeconds,
+    total: 0,
+    used: 0,
+    deviceLimit: existing?.deviceLimit || 6,
+    devices: Array.isArray(existing?.devices) ? existing.devices : [],
+    tgUserId: Number(userId),
+    username: usernameClean,
+    planType: "trial",
+    trialUsed: true,
+    createdAt: existing?.createdAt || nowSec,
+    updatedAt: nowSec,
+  };
+
+  await kv.put(`sub:${token}`, JSON.stringify(record));
+  await kv.put(`tg:user_sub:${userId}`, token);
+  await kv.put(`tg:trial_used:${userId}`, "1");
+
+  return { ok: true, sub: record };
+}
+
 async function sendTariffsScreen(botToken, kv, chatId, fromUser = null) {
   let discountInfo = null;
   const userId = fromUser?.id;
