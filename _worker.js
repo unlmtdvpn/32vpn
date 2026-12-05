@@ -117,44 +117,71 @@ function sanitizeToken(raw) {
 }
 
 function extractHwid(request, url) {
-  const headersToCheck = [
+  const customHeaders = [
     "x-hwid",
     "hwid",
     "x-device-id",
     "x-client-id",
     "x-machine-id",
     "x-verge-hwid",
+    "x-singbox-hwid",
   ];
-  for (const h of headersToCheck) {
+  for (const h of customHeaders) {
     const val = request.headers.get(h);
     if (val && val.trim()) {
       return val.trim().slice(0, 128);
     }
   }
 
-  const qHwid = url.searchParams.get("hwid") || url.searchParams.get("device_id");
+  const qHwid = url.searchParams.get("hwid") || url.searchParams.get("device_id") || url.searchParams.get("id");
   if (qHwid && qHwid.trim()) {
     return qHwid.trim().slice(0, 128);
   }
 
-  const ua = (request.headers.get("user-agent") || "unknown").slice(0, 80);
-  const ip = (request.headers.get("cf-connecting-ip") || "noip").slice(0, 45);
-  return `fb:${ip}:${ua}`.slice(0, 128);
+  const customClient = (request.headers.get("x-client-name") || request.headers.get("x-app-name") || "").trim();
+  const customOs = (request.headers.get("x-device-os") || "").trim();
+  const customModel = (request.headers.get("x-device-model") || "").trim();
+  const ua = (request.headers.get("user-agent") || "unknown-client").trim().slice(0, 100);
+  const ip = (request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for") || "noip")
+    .split(",")[0]
+    .trim()
+    .slice(0, 45);
+
+  if (customClient || customOs || customModel) {
+    return `hdr:${customClient}:${customOs}:${customModel}:${ip}`.slice(0, 128);
+  }
+
+  return `dev:${ip}:${ua}`.slice(0, 128);
 }
 
 function parseDeviceMeta(request) {
-  const ua = (request.headers.get("user-agent") || "").slice(0, 200);
+  const ua = (request.headers.get("user-agent") || "Unknown Client").slice(0, 200);
+  const customClient = (request.headers.get("x-client-name") || request.headers.get("x-app-name") || "").trim();
+  const customOs = (request.headers.get("x-device-os") || "").trim();
+  const customModel = (request.headers.get("x-device-model") || "").trim();
+
   const client =
-    request.headers.get("x-client-name") ||
-    request.headers.get("x-app-name") ||
+    customClient ||
     ALLOWED_CLIENTS.find((c) => ua.toLowerCase().includes(c)) ||
-    "client";
+    (ua.toLowerCase().includes("mozilla") || ua.toLowerCase().includes("chrome") || ua.toLowerCase().includes("safari")
+      ? "Browser/Client"
+      : "VPN Client");
   const os =
-    request.headers.get("x-device-os") ||
+    customOs ||
     request.headers.get("sec-ch-ua-platform")?.replaceAll('"', "") ||
-    "";
+    (ua.toLowerCase().includes("android")
+      ? "Android"
+      : ua.toLowerCase().includes("iphone") || ua.toLowerCase().includes("ipad") || ua.toLowerCase().includes("ios")
+      ? "iOS"
+      : ua.toLowerCase().includes("windows")
+      ? "Windows"
+      : ua.toLowerCase().includes("mac")
+      ? "macOS"
+      : ua.toLowerCase().includes("linux")
+      ? "Linux"
+      : "");
   const model =
-    request.headers.get("x-device-model") ||
+    customModel ||
     request.headers.get("sec-ch-ua-model")?.replaceAll('"', "") ||
     "";
 
@@ -259,7 +286,7 @@ async function safeKvPut(kv, key, value) {
 function buildSubscriptionResponse(payloadArray, active, downloadBytes, expireSec) {
   const titleText = active ? "wlvpn" : "Подписка истекла 🚫";
   const descText = active
-    ? "wlvpn — стабильный быстрый VPN. Сервера работают на мобильной связи."
+    ? "wlvpn - быстрый и стабильный сервис. Сервера работают на мобильной связи."
     : "Подписка истекла или отключена 🚫";
 
   const headers = {
@@ -309,7 +336,7 @@ async function handleSubscription(request, env, token, isDirectGet) {
     const download = sub ? sub.download : 0;
     const expire = sub ? sub.expire : 0;
 
-    if (sub && !isDirectGet) {
+    if (sub) {
       const url = new URL(request.url);
       const hwid = extractHwid(request, url);
       const meta = parseDeviceMeta(request);
@@ -325,10 +352,11 @@ async function handleSubscription(request, env, token, isDirectGet) {
           active = false;
         }
         const prevSeen = Number(existingDev.lastSeenAt || 0);
-        if (nowSec - prevSeen >= LAST_SEEN_THROTTLE_SEC) {
+        if (nowSec - prevSeen >= LAST_SEEN_THROTTLE_SEC || !existingDev.app) {
           devices[existingIdx] = {
             ...existingDev,
             client: meta.client || existingDev.client,
+            app: meta.client || existingDev.app || existingDev.client,
             os: meta.os || existingDev.os,
             model: meta.model || existingDev.model,
             ua: meta.ua || existingDev.ua,
@@ -480,6 +508,18 @@ export default {
             headers: { "Content-Type": "text/html; charset=utf-8" },
           }
         );
+      }
+
+      if (
+        pathname === "/miniapp" ||
+        pathname.startsWith("/miniapp/") ||
+        pathname === "/api/miniapp" ||
+        pathname.startsWith("/api/miniapp/")
+      ) {
+        return new Response("MiniApp disabled", {
+          status: 410,
+          headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+        });
       }
 
       if (
