@@ -257,9 +257,9 @@ async function safeKvPut(kv, key, value) {
 }
 
 function buildSubscriptionResponse(payloadArray, active, downloadBytes, expireSec) {
-  const titleText = active ? "WLVPN" : "Подписка истекла 🚫";
+  const titleText = active ? "wlvpn" : "Подписка истекла 🚫";
   const descText = active
-    ? "WLVPN — стабильный быстрый VPN"
+    ? "wlvpn — стабильный быстрый VPN. Сервера работают на мобильной связи."
     : "Подписка истекла или отключена 🚫";
 
   const headers = {
