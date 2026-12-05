@@ -939,11 +939,25 @@ async function sendAgreementScreen(botToken, kv, chatId, env, userMsgId = null) 
     `• <a href="${escHtml(privacy)}">Политика конфиденциальности</a>\n\n` +
     `Нажимая кнопку <b>«✅ Принять»</b>, вы подтверждаете согласие с правилами сервиса.`;
 
+  const darkThemeParams = encodeURIComponent(
+    JSON.stringify({
+      bg_color: "#000000",
+      text_color: "#ffffff",
+      hint_color: "#cccccc",
+      link_color: "#60a5fa",
+      button_color: "#1e293b",
+      button_text_color: "#ffffff",
+      secondary_bg_color: "#111111",
+    })
+  );
+  const termsDarkUrl = `${terms}${terms.includes("?") ? "&" : "?"}tgWebAppThemeParams=${darkThemeParams}`;
+  const privacyDarkUrl = `${privacy}${privacy.includes("?") ? "&" : "?"}tgWebAppThemeParams=${darkThemeParams}`;
+
   const keyboard = {
     inline_keyboard: [
       [
-        { text: "📄 Соглашение", web_app: { url: terms } },
-        { text: "🔒 Конфиденциальность", web_app: { url: privacy } },
+        { text: "📄 Соглашение", web_app: { url: termsDarkUrl } },
+        { text: "🔒 Конфиденциальность", web_app: { url: privacyDarkUrl } },
       ],
       [{ text: "✅ Принять", callback_data: "accept_agreement" }],
     ],
