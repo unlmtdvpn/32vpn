@@ -1,5 +1,7 @@
 const ALLOWED_CLIENTS = ["happ", "incy", "v2raytun"];
 const LAST_SEEN_THROTTLE_SEC = 300; // Обновляем lastSeenAt не чаще раза в 5 минут
+
+// Регулярные выражения для отличия обычного браузера от proxy/VPN-клиентов
 const BROWSER_UA_RE =
   /(mozilla|chrome|safari|firefox|edg|opera|opr|yabrowser|samsungbrowser|crios|fxios)\//i;
 const PROXY_CLIENT_UA_RE =
@@ -26,7 +28,10 @@ function formatExpiryBrowserInfo(sub, nowSec) {
   const expireSec = Number(sub?.expire || 0);
   if (!sub || sub.enabled === false) {
     return {
-      dateText: expireSec > 0 ? new Date(expireSec * 1000).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) : "Не задан",
+      dateText:
+        expireSec > 0
+          ? new Date(expireSec * 1000).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })
+          : "Не задан",
       statusText: "Подписка отключена — продлите в боте",
       urgent: true,
     };
@@ -70,7 +75,12 @@ function formatExpiryBrowserInfo(sub, nowSec) {
   };
 }
 
-function renderSubscriptionBrowserPage({ sub, token, botUsername = "wlvpn_bot", nowSec = Math.floor(Date.now() / 1000) }) {
+function renderSubscriptionBrowserPage({
+  sub,
+  token,
+  botUsername = "wlvpn_bot",
+  nowSec = Math.floor(Date.now() / 1000),
+}) {
   const expiry = formatExpiryBrowserInfo(sub, nowSec);
   const title = sub?.name || token || "WLVPN";
   const devices = Array.isArray(sub?.devices) ? sub.devices : [];
@@ -324,11 +334,6 @@ function formatHeaderMetaValue(value) {
   return "base64:" + encodeBase64Utf8(raw);
 }
 
-function isAllowedUserAgent(ua) {
-  const s = String(ua || "").toLowerCase();
-  return ALLOWED_CLIENTS.some((c) => s.includes(c));
-}
-
 function sanitizeToken(raw) {
   return String(raw || "")
     .trim()
@@ -352,12 +357,17 @@ function extractHwid(request, url) {
     }
   }
 
-  const qHwid = url.searchParams.get("hwid") || url.searchParams.get("device_id") || url.searchParams.get("id");
+  const qHwid =
+    url.searchParams.get("hwid") || url.searchParams.get("device_id") || url.searchParams.get("id");
   if (qHwid && qHwid.trim()) {
     return qHwid.trim().slice(0, 128);
   }
 
-  const customClient = (request.headers.get("x-client-name") || request.headers.get("x-app-name") || "").trim();
+  const customClient = (
+    request.headers.get("x-client-name") ||
+    request.headers.get("x-app-name") ||
+    ""
+  ).trim();
   const customOs = (request.headers.get("x-device-os") || "").trim();
   const customModel = (request.headers.get("x-device-model") || "").trim();
   const ua = (request.headers.get("user-agent") || "unknown-client").trim().slice(0, 100);
@@ -375,14 +385,20 @@ function extractHwid(request, url) {
 
 function parseDeviceMeta(request) {
   const ua = (request.headers.get("user-agent") || "Unknown Client").slice(0, 200);
-  const customClient = (request.headers.get("x-client-name") || request.headers.get("x-app-name") || "").trim();
+  const customClient = (
+    request.headers.get("x-client-name") ||
+    request.headers.get("x-app-name") ||
+    ""
+  ).trim();
   const customOs = (request.headers.get("x-device-os") || "").trim();
   const customModel = (request.headers.get("x-device-model") || "").trim();
 
   const client =
     customClient ||
     ALLOWED_CLIENTS.find((c) => ua.toLowerCase().includes(c)) ||
-    (ua.toLowerCase().includes("mozilla") || ua.toLowerCase().includes("chrome") || ua.toLowerCase().includes("safari")
+    (ua.toLowerCase().includes("mozilla") ||
+    ua.toLowerCase().includes("chrome") ||
+    ua.toLowerCase().includes("safari")
       ? "Browser/Client"
       : "VPN Client");
   const os =
@@ -390,7 +406,9 @@ function parseDeviceMeta(request) {
     request.headers.get("sec-ch-ua-platform")?.replaceAll('"', "") ||
     (ua.toLowerCase().includes("android")
       ? "Android"
-      : ua.toLowerCase().includes("iphone") || ua.toLowerCase().includes("ipad") || ua.toLowerCase().includes("ios")
+      : ua.toLowerCase().includes("iphone") ||
+        ua.toLowerCase().includes("ipad") ||
+        ua.toLowerCase().includes("ios")
       ? "iOS"
       : ua.toLowerCase().includes("windows")
       ? "Windows"
@@ -400,9 +418,7 @@ function parseDeviceMeta(request) {
       ? "Linux"
       : "");
   const model =
-    customModel ||
-    request.headers.get("sec-ch-ua-model")?.replaceAll('"', "") ||
-    "";
+    customModel || request.headers.get("sec-ch-ua-model")?.replaceAll('"', "") || "";
 
   return {
     client: String(client).slice(0, 64),
@@ -513,8 +529,11 @@ function buildSubscriptionResponse(payloadArray, active, downloadBytes, expireSe
     "Cache-Control": "no-store",
     "Profile-Title": formatHeaderMetaValue(titleText),
     "Profile-Description": formatHeaderMetaValue(descText),
-    "announce": formatHeaderMetaValue(descText),
-    "Subscription-Userinfo": `upload=0; download=${Math.max(0, Number(downloadBytes || 0))}; total=0; expire=${Math.max(0, Number(expireSec || 0))}`,
+    announce: formatHeaderMetaValue(descText),
+    "Subscription-Userinfo": `upload=0; download=${Math.max(
+      0,
+      Number(downloadBytes || 0)
+    )}; total=0; expire=${Math.max(0, Number(expireSec || 0))}`,
   };
 
   return new Response(JSON.stringify(payloadArray), {
@@ -553,7 +572,9 @@ async function handleSubscription(request, env, token, isDirectGet) {
     const nowSec = Math.floor(Date.now() / 1000);
 
     if (!isDirectGet && isBrowserRequest(request)) {
-      const botUsername = String(env?.BOT_USERNAME || env?.TELEGRAM_BOT_USERNAME || "wlvpn_bot").trim();
+      const botUsername = String(
+        env?.BOT_USERNAME || env?.TELEGRAM_BOT_USERNAME || "wlvpn_bot"
+      ).trim();
       const html = renderSubscriptionBrowserPage({
         sub,
         token: cleanToken,
@@ -739,7 +760,9 @@ export default {
           return await siteMod.handleSiteRequest(request, env, ctx);
         }
         return new Response(
-          `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>WLVPN</title></head><body><div>WLVPN</div><div>${url.hostname || ""}</div></body></html>`,
+          `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>WLVPN</title></head><body><div>WLVPN</div><div>${
+            url.hostname || ""
+          }</div></body></html>`,
           {
             status: 200,
             headers: { "Content-Type": "text/html; charset=utf-8" },
