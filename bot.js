@@ -15,26 +15,13 @@ const IMG_DEVICES = "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/imag
 const IMG_REFERRAL = "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/images/winterref.png";
 
 const REFERRAL_BONUS_DAYS = 14;
+const ALLOWED_ADMIN_ID = "8656816474";
 let cachedBotUsername = "";
 let menuButtonCleared = false;
 
-function isBotAdmin(userId, env) {
+function isBotAdmin(userId) {
   const uid = String(userId || "").trim();
-  if (!uid) return false;
-  const rawList = [
-    env?.ADMIN_IDS,
-    env?.ADMIN_ID,
-    env?.ADMIN_CHAT_ID,
-    env?.TG_ADMIN_ID,
-    env?.TG_ADMIN_IDS,
-  ]
-    .filter(Boolean)
-    .join(",");
-  const ids = rawList
-    .split(/[\s,;]+/)
-    .map((x) => x.trim())
-    .filter(Boolean);
-  return ids.includes(uid);
+  return uid === ALLOWED_ADMIN_ID;
 }
 
 function sanitizePromoCode(raw) {
