@@ -1,3 +1,4 @@
+#fix 1
 const ALLOWED_CLIENTS = ["happ", "incy", "v2raytun"];
 const LAST_SEEN_THROTTLE_SEC = 300; // Обновляем lastSeenAt не чаще раза в 5 минут
 
@@ -84,7 +85,7 @@ function renderSubscriptionBrowserPage({
   const expiry = formatExpiryBrowserInfo(sub, nowSec);
   const title = sub?.name || token || "WLVPN";
   const devices = Array.isArray(sub?.devices) ? sub.devices : [];
-  const maxDevices = Number(sub?.deviceLimit || 0);
+  const maxDevices = Number(sub?.deviceLimit || 6);
   const botUrl = `https://t.me/${encodeURIComponent(String(botUsername || "wlvpn_bot").replace(/^@+/, ""))}`;
 
   const devicesHtml = devices.length
@@ -443,6 +444,12 @@ function safeParseSubscription(raw, token) {
 
     const downloadRaw = Number(parsed.download ?? parsed.usedBytes ?? parsed.used ?? 0);
     const limitRaw = Number(parsed.deviceLimit ?? 6);
+    const normalizedLimit =
+      Number.isFinite(limitRaw) && limitRaw >= 0
+        ? limitRaw === 3
+          ? 6
+          : Math.floor(limitRaw)
+        : 6;
 
     return {
       token: sanitizeToken(parsed.token || token),
@@ -457,7 +464,7 @@ function safeParseSubscription(raw, token) {
       enabled: parsed.enabled !== false,
       expire: expire > 0 ? expire : 0,
       download: Number.isFinite(downloadRaw) && downloadRaw >= 0 ? Math.floor(downloadRaw) : 0,
-      deviceLimit: Number.isFinite(limitRaw) && limitRaw >= 0 ? Math.floor(limitRaw) : 6,
+      deviceLimit: normalizedLimit,
       devices: Array.isArray(parsed.devices)
         ? parsed.devices.filter((d) => d && typeof d === "object" && typeof d.hwid === "string")
         : [],
@@ -481,7 +488,8 @@ function isDeviceBlocked(device) {
 }
 
 function hasReachedDeviceLimit(devices, deviceLimit, currentHwid) {
-  const limit = Number(deviceLimit);
+  const rawLimit = Number(deviceLimit ?? 6);
+  const limit = rawLimit === 3 ? 6 : rawLimit;
   if (!Number.isFinite(limit) || limit <= 0) return false;
   const activeDevices = (devices || []).filter((d) => d && !isDeviceBlocked(d));
   const alreadyKnown = activeDevices.some((d) => d.hwid === currentHwid);
