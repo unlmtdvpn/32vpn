@@ -483,12 +483,12 @@ function isDeviceBlocked(device) {
 function hasReachedDeviceLimit(devices, deviceLimit, currentHwid) {
   const limit = Number(deviceLimit);
   if (!Number.isFinite(limit) || limit <= 0) return false;
-  const activeCount = (devices || []).filter((d) => !isDeviceBlocked(d)).length;
-  const alreadyKnown = (devices || []).some((d) => d && d.hwid === currentHwid);
+  const activeDevices = (devices || []).filter((d) => d && !isDeviceBlocked(d));
+  const alreadyKnown = activeDevices.some((d) => d.hwid === currentHwid);
   if (alreadyKnown) {
-    return activeCount > limit;
+    return activeDevices.length > limit;
   }
-  return activeCount >= limit;
+  return activeDevices.length >= limit;
 }
 
 async function getPayloadArray(active, serversMod) {
@@ -602,11 +602,10 @@ async function handleSubscription(request, env, token, isDirectGet) {
       let mutated = false;
       const devices = [...sub.devices];
       const existingIdx = devices.findIndex((d) => d.hwid === hwid);
-      const overLimit = hasReachedDeviceLimit(devices, sub.deviceLimit, hwid);
 
       if (existingIdx >= 0) {
         const existingDev = devices[existingIdx];
-        if (isDeviceBlocked(existingDev) || overLimit) {
+        if (isDeviceBlocked(existingDev)) {
           active = false;
         }
         const prevSeen = Number(existingDev.lastSeenAt || 0);
@@ -624,7 +623,7 @@ async function handleSubscription(request, env, token, isDirectGet) {
           mutated = true;
         }
       } else {
-        if (overLimit) {
+        if (hasReachedDeviceLimit(devices, sub.deviceLimit, hwid)) {
           active = false;
         }
         devices.push({
