@@ -9,6 +9,30 @@ const BRAND_TITLE = "WLVPN";
 const SERVICE_DESCRIPTION = "wlvpn - быстрый и стабильный сервис. Сервера работают на мобильной связи.";
 const DEFAULT_DEVICE_LIMIT = 6;
 const DEFAULT_PUBLIC_URL = "https://wlnew.wlhosting.workers.dev";
+const FALLBACK_SERVERS = [];
+
+async function loadOptionalModule(specifier) {
+  try {
+    return await import(specifier);
+  } catch (e) {
+    return null;
+  }
+}
+
+async function getServersList() {
+  if (Array.isArray(SERVERS)) return SERVERS;
+  const mod = await loadOptionalModule("./servers.js");
+  return Array.isArray(mod?.SERVERS) ? mod.SERVERS : FALLBACK_SERVERS;
+}
+
+async function getExpiredServersList() {
+  if (typeof getExpiredServerArray === "function") return getExpiredServerArray();
+  const mod = await loadOptionalModule("./servers.js");
+  if (typeof mod?.getExpiredServerArray === "function") {
+    return mod.getExpiredServerArray();
+  }
+  return [];
+}
 
 function getKv(env) {
   if (env && env.KV) return env.KV;
@@ -295,13 +319,13 @@ async function handleSubscriptionRequest(request, env, url) {
 
   let payload;
   if (expired) {
-    payload = getExpiredServerArray();
+    payload = await getExpiredServersList();
   } else if (limitReached) {
     payload = [];
   } else if (Array.isArray(subData.configs) && subData.configs.length > 0) {
     payload = subData.configs;
   } else {
-    payload = SERVERS;
+    payload = await getServersList();
   }
 
   const bodyText =
@@ -350,18 +374,43 @@ export default {
     }
 
     if (pathname === "/bot" || pathname.startsWith("/bot/")) {
-      return botWorker.fetch(request, env, ctx);
+      const targetBot = botWorker || (await loadOptionalModule("./bot.js"))?.default;
+      if (targetBot && typeof targetBot.fetch === "function") {
+        return targetBot.fetch(request, env, ctx);
+      }
+      return new Response("Bot module not available yet", { status: 503 });
     }
 
     if (pathname === "/admin" || pathname.startsWith("/api/admin")) {
-      return adminWorker.fetch(request, env, ctx);
+      const targetAdmin = adminWorker || (await loadOptionalModule("./admin.js"))?.default;
+      if (targetAdmin && typeof targetAdmin.fetch === "function") {
+        return targetAdmin.fetch(request, env, ctx);
+      }
+      return new Response("Admin module not available yet", { status: 503 });
     }
 
-    const buildRes = await handleBuildCloudflareRequest(request);
-    if (buildRes) {
-      return buildRes;
+    const buildHandler =
+      typeof handleBuildCloudflareRequest === "function"
+        ? handleBuildCloudflareRequest
+        : (await loadOptionalModule("./build.js"))?.handleBuildCloudflareRequest;
+    if (typeof buildHandler === "function") {
+      const buildRes = await buildHandler(request);
+      if (buildRes) {
+        return buildRes;
+      }
     }
 
-    return handleSiteRequest(request);
+    const siteHandler =
+      typeof handleSiteRequest === "function"
+        ? handleSiteRequest
+        : (await loadOptionalModule("./site.js"))?.handleSiteRequest;
+    if (typeof siteHandler === "function") {
+      return siteHandler(request);
+    }
+
+    return new Response(
+      `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${BRAND_TITLE}</title></head><body><div>${BRAND_TITLE}</div></body></html>`,
+      { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }
+    );
   },
 };
