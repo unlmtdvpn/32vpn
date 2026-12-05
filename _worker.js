@@ -1,5 +1,224 @@
 const ALLOWED_CLIENTS = ["happ", "incy", "v2raytun"];
 const LAST_SEEN_THROTTLE_SEC = 300; // Обновляем lastSeenAt не чаще раза в 5 минут
+const BROWSER_UA_RE =
+  /(mozilla|chrome|safari|firefox|edg|opera|opr|yabrowser|samsungbrowser|crios|fxios)\//i;
+const PROXY_CLIENT_UA_RE =
+  /(happ|v2ray|xray|hiddify|sing-box|singbox|clash|mihomo|shadowrocket|nekobox|nekoray|stash|surge|quantumult|loon|outline|amnezia|streisand|karing|v2box|foxsray|hysteria|incy)/i;
+
+function isBrowserRequest(request) {
+  const ua = request.headers.get("User-Agent") || "";
+  if (!ua) return true;
+  if (PROXY_CLIENT_UA_RE.test(ua)) return false;
+  const accept = request.headers.get("Accept") || "";
+  if (accept.includes("text/html")) return true;
+  return BROWSER_UA_RE.test(ua);
+}
+
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function formatExpiryBrowserInfo(sub, nowSec) {
+  const expireSec = Number(sub?.expire || 0);
+  if (!sub || sub.enabled === false) {
+    return {
+      dateText: expireSec > 0 ? new Date(expireSec * 1000).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) : "Не задан",
+      statusText: "Подписка отключена — продлите в боте",
+      urgent: true,
+    };
+  }
+  if (!expireSec || expireSec <= 0) {
+    return {
+      dateText: "Бессрочно",
+      statusText: "Активна",
+      urgent: false,
+    };
+  }
+  const diffSec = expireSec - nowSec;
+  const daysLeft = Math.ceil(diffSec / 86400);
+  const dateText = new Date(expireSec * 1000).toLocaleString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Moscow",
+  });
+
+  if (diffSec <= 0) {
+    return {
+      dateText,
+      statusText: "Подписка истекла — продлите в боте",
+      urgent: true,
+    };
+  }
+  if (daysLeft <= 3) {
+    return {
+      dateText,
+      statusText: `Скоро истекает (осталось ${daysLeft} дн.) — продлите в боте`,
+      urgent: true,
+    };
+  }
+  return {
+    dateText,
+    statusText: `Активна (осталось ${daysLeft} дн.)`,
+    urgent: false,
+  };
+}
+
+function renderSubscriptionBrowserPage({ sub, token, botUsername = "wlvpn_bot", nowSec = Math.floor(Date.now() / 1000) }) {
+  const expiry = formatExpiryBrowserInfo(sub, nowSec);
+  const title = sub?.name || token || "WLVPN";
+  const devices = Array.isArray(sub?.devices) ? sub.devices : [];
+  const maxDevices = Number(sub?.deviceLimit || 0);
+  const botUrl = `https://t.me/${encodeURIComponent(String(botUsername || "wlvpn_bot").replace(/^@+/, ""))}`;
+
+  const devicesHtml = devices.length
+    ? `<ul class="list">${devices
+        .map((d) => {
+          const label = [d.app || d.client, d.os, d.model].filter(Boolean).join(" · ") || "Устройство";
+          const seenRaw = d.last || (d.lastSeenAt ? Number(d.lastSeenAt) * 1000 : 0);
+          const seenText = seenRaw
+            ? new Date(seenRaw).toLocaleString("ru-RU", {
+                day: "2-digit",
+                month: "2-digit",
+                hour: "2-digit",
+                minute: "2-digit",
+                timeZone: "Europe/Moscow",
+              })
+            : "";
+          return `<li><span>${escapeHtml(label)}</span><small>${escapeHtml(seenText)}</small></li>`;
+        })
+        .join("")}</ul>`
+    : `<p class="muted">Подключённых устройств пока нет.</p>`;
+
+  return `<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WLVPN — Данные подписки</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #07090d;
+      --card: #11161f;
+      --line: #1f2937;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 20px;
+    }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    h1 { margin: 0; font-size: 18px; }
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: ${expiry.urgent ? "rgba(245,158,11,.15)" : "rgba(34,197,94,.15)"};
+      color: ${expiry.urgent ? "var(--warn)" : "var(--ok)"};
+    }
+    .alert {
+      margin-top: 14px;
+      padding: 12px;
+      border-radius: 12px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      font-size: 13px;
+    }
+    .rows { margin-top: 14px; border-top: 1px solid var(--line); }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--line);
+      font-size: 14px;
+    }
+    .row span { color: var(--muted); }
+    .section-title { margin: 16px 0 8px; font-size: 13px; color: var(--muted); }
+    .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    .list li {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.03);
+      font-size: 13px;
+    }
+    .list small { color: var(--muted); }
+    .muted { margin: 0; color: var(--muted); font-size: 13px; }
+    .btn {
+      display: block;
+      margin-top: 18px;
+      text-align: center;
+      text-decoration: none;
+      padding: 11px 14px;
+      border-radius: 12px;
+      background: var(--accent);
+      color: #061018;
+      font-weight: 700;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="top">
+      <h1>WLVPN</h1>
+      <span class="badge">${escapeHtml(expiry.urgent ? "Требует внимания" : "Активна")}</span>
+    </div>
+
+    ${
+      expiry.urgent
+        ? `<div class="alert">${escapeHtml(expiry.statusText)}. Откройте бота для продления подписки.</div>`
+        : ""
+    }
+
+    <div class="rows">
+      <div class="row"><span>Профиль</span><strong>${escapeHtml(title)}</strong></div>
+      <div class="row"><span>Статус</span><strong>${escapeHtml(expiry.statusText)}</strong></div>
+      <div class="row"><span>Действует до</span><strong>${escapeHtml(expiry.dateText)}</strong></div>
+      <div class="row"><span>Устройства</span><strong>${escapeHtml(
+        maxDevices > 0 ? `${devices.length} / ${maxDevices}` : `${devices.length} (без лимита)`
+      )}</strong></div>
+    </div>
+
+    <div class="section-title">Устройства</div>
+    ${devicesHtml}
+
+    <a class="btn" href="${escapeHtml(botUrl)}" target="_blank" rel="noopener">Продлить / управлять в боте</a>
+  </main>
+</body>
+</html>`;
+}
 
 let cachedSiteModule = null;
 let cachedAdminModule = null;
@@ -332,6 +551,24 @@ async function handleSubscription(request, env, token, isDirectGet) {
 
     const sub = safeParseSubscription(rawSub, cleanToken);
     const nowSec = Math.floor(Date.now() / 1000);
+
+    if (!isDirectGet && isBrowserRequest(request)) {
+      const botUsername = String(env?.BOT_USERNAME || env?.TELEGRAM_BOT_USERNAME || "wlvpn_bot").trim();
+      const html = renderSubscriptionBrowserPage({
+        sub,
+        token: cleanToken,
+        botUsername,
+        nowSec,
+      });
+      return new Response(html, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
     let active = sub ? isSubscriptionActive(sub, nowSec) : true;
     const download = sub ? sub.download : 0;
     const expire = sub ? sub.expire : 0;
