@@ -9,12 +9,45 @@ const DEFAULT_DEVICE_LIMIT = 6;
 const DEFAULT_PUBLIC_URL = "https://wlnew.wlhosting.workers.dev";
 const FALLBACK_SERVERS = [];
 
-async function loadOptionalModule(specifier) {
+async function loadOptionalModuleWithError(specifier) {
   try {
-    return await import(specifier);
+    const mod = await import(specifier);
+    return { mod, error: null };
   } catch (e) {
-    return null;
+    return { mod: null, error: e?.message || String(e) };
   }
+}
+
+async function loadOptionalModule(specifier) {
+  const { mod } = await loadOptionalModuleWithError(specifier);
+  return mod;
+}
+
+async function resolveBotHandler() {
+  const candidates = ["./bot.js", "./Bot.js", "./src/bot.js"];
+  let lastError = null;
+  let lastMod = null;
+
+  for (const path of candidates) {
+    const { mod, error } = await loadOptionalModuleWithError(path);
+    const handler = pickWorkerHandler(mod);
+    if (handler) {
+      return { handler, path, error: null, mod: null };
+    }
+    if (mod) {
+      lastMod = mod;
+      lastError = `${path}: missing default.fetch or fetch export`;
+    } else if (error) {
+      lastError = `${path}: ${error}`;
+    }
+  }
+
+  return {
+    handler: null,
+    path: null,
+    error: lastError || "bot.js not found in bundle",
+    mod: lastMod,
+  };
 }
 
 function pickWorkerHandler(mod) {
@@ -379,21 +412,42 @@ export default {
     }
 
     if (pathname === "/bot" || pathname.startsWith("/bot/")) {
-      const botMod = await loadOptionalModule("./bot.js");
-      const targetBot = pickWorkerHandler(botMod);
+      const { handler: targetBot, error: botLoadError, mod: botMod } = await resolveBotHandler();
       if (targetBot) {
         return targetBot.fetch(request, env, ctx);
       }
-      return new Response("Bot module not available yet", { status: 503 });
+      return new Response(
+        JSON.stringify({
+          error: "Bot module not available yet",
+          reason: botLoadError || "Missing default.fetch or fetch export",
+          hasDefaultExport: Boolean(botMod && "default" in botMod),
+          hasFetchExport: Boolean(botMod && typeof botMod.fetch === "function"),
+        }),
+        {
+          status: 503,
+          headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+        }
+      );
     }
 
     if (pathname === "/admin" || pathname.startsWith("/api/admin")) {
-      const adminMod = await loadOptionalModule("./admin.js");
+      const { mod: adminMod, error: adminLoadError } = await loadOptionalModuleWithError("./admin.js");
       const targetAdmin = pickWorkerHandler(adminMod);
       if (targetAdmin) {
         return targetAdmin.fetch(request, env, ctx);
       }
-      return new Response("Admin module not available yet", { status: 503 });
+      return new Response(
+        JSON.stringify({
+          error: "Admin module not available yet",
+          reason: adminLoadError || "Missing default.fetch or fetch export",
+          hasDefaultExport: Boolean(adminMod && "default" in adminMod),
+          hasFetchExport: Boolean(adminMod && typeof adminMod.fetch === "function"),
+        }),
+        {
+          status: 503,
+          headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+        }
+      );
     }
 
     const buildHandler =
