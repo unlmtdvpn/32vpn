@@ -1,6 +1,4 @@
 import { handleBuildCloudflareRequest } from "./build.js";
-import adminWorker from "./admin.js";
-import botWorker from "./bot.js";
 import { SERVERS, getExpiredServerArray } from "./servers.js";
 import { handleSiteRequest } from "./site.js";
 
@@ -17,6 +15,13 @@ async function loadOptionalModule(specifier) {
   } catch (e) {
     return null;
   }
+}
+
+function pickWorkerHandler(mod) {
+  if (!mod || typeof mod !== "object") return null;
+  if (mod.default && typeof mod.default.fetch === "function") return mod.default;
+  if (typeof mod.fetch === "function") return mod;
+  return null;
 }
 
 async function getServersList() {
@@ -374,16 +379,18 @@ export default {
     }
 
     if (pathname === "/bot" || pathname.startsWith("/bot/")) {
-      const targetBot = botWorker || (await loadOptionalModule("./bot.js"))?.default;
-      if (targetBot && typeof targetBot.fetch === "function") {
+      const botMod = await loadOptionalModule("./bot.js");
+      const targetBot = pickWorkerHandler(botMod);
+      if (targetBot) {
         return targetBot.fetch(request, env, ctx);
       }
       return new Response("Bot module not available yet", { status: 503 });
     }
 
     if (pathname === "/admin" || pathname.startsWith("/api/admin")) {
-      const targetAdmin = adminWorker || (await loadOptionalModule("./admin.js"))?.default;
-      if (targetAdmin && typeof targetAdmin.fetch === "function") {
+      const adminMod = await loadOptionalModule("./admin.js");
+      const targetAdmin = pickWorkerHandler(adminMod);
+      if (targetAdmin) {
         return targetAdmin.fetch(request, env, ctx);
       }
       return new Response("Admin module not available yet", { status: 503 });
