@@ -942,8 +942,8 @@ async function sendAgreementScreen(botToken, kv, chatId, env, userMsgId = null) 
   const keyboard = {
     inline_keyboard: [
       [
-        { text: "📄 Соглашение", url: terms },
-        { text: "🔒 Конфиденциальность", url: privacy },
+        { text: "📄 Соглашение", web_app: { url: terms } },
+        { text: "🔒 Конфиденциальность", web_app: { url: privacy } },
       ],
       [{ text: "✅ Принять", callback_data: "accept_agreement" }],
     ],
