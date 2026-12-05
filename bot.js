@@ -3,8 +3,8 @@ const REQUIRED_CHANNEL_URL = "https://t.me/wlvpn_official";
 const SUPPORT_USERNAME = "wlhosting_support";
 const SUPPORT_URL = "https://t.me/wlhosting_support";
 
-const TERMS_URL = "https://telegra.ph/Polzovatelskoe-soglashenie-WLVPN-01-01";
-const PRIVACY_URL = "https://telegra.ph/Politika-konfidencialnosti-WLVPN-01-01";
+const TERMS_URL = "https://telegra.ph/Polzovatelskoe-soglashenie-12-01-44";
+const PRIVACY_URL = "https://telegra.ph/Politika-konfidencialnosti-12-01-75";
 
 const IMG_AGREEMENT = "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/images/winterrules.png";
 const IMG_CHANNEL = "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/images/winterglavnaya.png";
