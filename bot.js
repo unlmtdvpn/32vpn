@@ -83,12 +83,14 @@ async function setAdminState(kv, userId, stateObj) {
 async function registerBotUser(kv, fromUser) {
   if (!kv || typeof kv.get !== "function" || typeof kv.put !== "function" || !fromUser?.id) return;
   const uid = String(fromUser.id).trim();
+  if (!/^\d+$/.test(uid)) return;
   try {
+    await kv.put(`tg:u:${uid}`, "1");
     const raw = await kv.get("tg:bot_users");
     let list = [];
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) list = parsed;
+      if (Array.isArray(parsed)) list = parsed.map((x) => String(x).trim()).filter(Boolean);
     }
     if (!list.includes(uid)) {
       list.push(uid);
@@ -98,15 +100,78 @@ async function registerBotUser(kv, fromUser) {
 }
 
 async function getAllBotUsers(kv) {
-  if (!kv || typeof kv.get !== "function") return [];
-  try {
-    const raw = await kv.get("tg:bot_users");
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map((x) => String(x).trim()).filter(Boolean) : [];
-  } catch (_) {
-    return [];
+  if (!kv) return [];
+  const ids = new Set();
+
+  if (typeof kv.get === "function") {
+    try {
+      const raw = await kv.get("tg:bot_users");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const x of parsed) {
+            const s = String(x || "").trim();
+            if (/^\d+$/.test(s)) ids.add(s);
+          }
+        }
+      }
+    } catch (_) {}
   }
+
+  if (typeof kv.list === "function") {
+    for (const prefix of ["tg:u:", "tg:user_sub:", "tg:agreed:"]) {
+      let cursor = undefined;
+      do {
+        const page = await kv.list({ prefix, cursor, limit: 500 });
+        for (const k of page.keys || []) {
+          const s = String(k.name || "").slice(prefix.length).trim();
+          if (/^\d+$/.test(s)) ids.add(s);
+        }
+        cursor = page.list_complete ? undefined : page.cursor;
+      } while (cursor);
+    }
+
+    let subCursor = undefined;
+    do {
+      const page = await kv.list({ prefix: "sub:", cursor: subCursor, limit: 200 });
+      for (const k of page.keys || []) {
+        const tok = sanitizeToken(k.name);
+        if (!tok) continue;
+        const sub = parseSubRecord(await kv.get(k.name), tok);
+        if (sub && sub.tgUserId && /^\d+$/.test(String(sub.tgUserId))) {
+          ids.add(String(sub.tgUserId));
+        }
+      }
+      subCursor = page.list_complete ? undefined : page.cursor;
+    } while (subCursor);
+  }
+
+  return Array.from(ids);
+}
+
+async function sendBroadcastMessage(botToken, targetUid, text, replyMarkup = null) {
+  const payload = {
+    chat_id: Number(targetUid),
+    text,
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+  };
+  if (replyMarkup) payload.reply_markup = replyMarkup;
+
+  let res = await tgApi(botToken, "sendMessage", payload);
+  if (!res || !res.ok) {
+    const desc = String(res?.description || "");
+    if (desc.toLowerCase().includes("parse entities") || desc.toLowerCase().includes("can't parse")) {
+      const fallbackPayload = {
+        chat_id: Number(targetUid),
+        text,
+        disable_web_page_preview: true,
+      };
+      if (replyMarkup) fallbackPayload.reply_markup = replyMarkup;
+      res = await tgApi(botToken, "sendMessage", fallbackPayload);
+    }
+  }
+  return res;
 }
 
 async function getPromo(kv, code) {
@@ -1522,7 +1587,7 @@ export async function handleTelegramWebhook(request, env, ctx) {
       const chatId = msg.chat?.id;
       const userId = msg.from?.id;
       const msgId = msg.message_id;
-      const text = String(msg.text || "").trim();
+      const text = String(msg.text || msg.caption || "").trim();
 
       if (!chatId || !userId) {
         return new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -1708,57 +1773,77 @@ export async function handleTelegramWebhook(request, env, ctx) {
           }
 
           if (activeState.step === "adm_bc_text") {
+            if (!text) {
+              await tgApi(botToken, "sendMessage", {
+                chat_id: chatId,
+                text: "❌ Отправьте текстовое сообщение для рассылки (или /cancel для отмены):",
+              });
+              return new Response(JSON.stringify({ ok: true }), { status: 200 });
+            }
             await setAdminState(kv, userId, null);
             const users = await getAllBotUsers(kv);
+            if (!users.includes(String(userId))) users.push(String(userId));
+
             let okCount = 0;
             let failCount = 0;
+            let lastErr = "";
             for (const targetUid of users) {
-              const r = await tgApi(botToken, "sendMessage", {
-                chat_id: Number(targetUid),
-                text,
-                parse_mode: "HTML",
-              });
+              const r = await sendBroadcastMessage(botToken, targetUid, text, null);
               if (r && r.ok) okCount++;
-              else failCount++;
+              else {
+                failCount++;
+                if (r?.description) lastErr = String(r.description);
+              }
             }
+            const errNote = lastErr ? `\n• Последняя ошибка: <code>${escHtml(lastErr)}</code>` : "";
             await sendScreen(
               botToken,
               kv,
               chatId,
               null,
-              `✅ <b>Рассылка завершена!</b>\n\n• Доставлено: <b>${okCount}</b>\n• Ошибок: <b>${failCount}</b>`,
+              `✅ <b>Рассылка завершена!</b>\n\n• Получателей в базе: <b>${users.length}</b>\n• Доставлено: <b>${okCount}</b>\n• Ошибок: <b>${failCount}</b>${errNote}`,
               { inline_keyboard: [[{ text: "⬅️ В админ-меню", callback_data: "adm:home" }]] }
             );
             return new Response(JSON.stringify({ ok: true }), { status: 200 });
           }
 
           if (activeState.step === "adm_bc_promo_text") {
+            if (!text) {
+              await tgApi(botToken, "sendMessage", {
+                chat_id: chatId,
+                text: "❌ Отправьте текстовое сообщение для рассылки промокода (или /cancel для отмены):",
+              });
+              return new Response(JSON.stringify({ ok: true }), { status: 200 });
+            }
             const promoCode = sanitizePromoCode(activeState.promoCode);
             await setAdminState(kv, userId, null);
             const botUsername = await resolveBotUsername(botToken, env);
             const users = await getAllBotUsers(kv);
+            if (!users.includes(String(userId))) users.push(String(userId));
+
             const btn = botUsername
               ? { text: `🎁 Активировать промокод ${promoCode}`, url: `https://t.me/${botUsername}?start=promo_${promoCode}` }
               : { text: `🎁 Активировать промокод ${promoCode}`, callback_data: `usepromo:${promoCode}` };
+            const markup = { inline_keyboard: [[btn]] };
 
             let okCount = 0;
             let failCount = 0;
+            let lastErr = "";
             for (const targetUid of users) {
-              const r = await tgApi(botToken, "sendMessage", {
-                chat_id: Number(targetUid),
-                text,
-                parse_mode: "HTML",
-                reply_markup: { inline_keyboard: [[btn]] },
-              });
+              const r = await sendBroadcastMessage(botToken, targetUid, text, markup);
               if (r && r.ok) okCount++;
-              else failCount++;
+              else {
+                failCount++;
+                if (r?.description) lastErr = String(r.description);
+              }
             }
+            const errNote = lastErr ? `\n• Последняя ошибка: <code>${escHtml(lastErr)}</code>` : "";
             await sendScreen(
               botToken,
               kv,
               chatId,
               null,
-              `✅ <b>Рассылка промокода <code>${escHtml(promoCode)}</code> завершена!</b>\n\n• Доставлено: <b>${okCount}</b>\n• Ошибок: <b>${failCount}</b>`,
+              `✅ <b>Рассылка промокода <code>${escHtml(promoCode)}</code> завершена!</b>\n\n• Получателей в базе: <b>${users.length}</b>\n• Доставлено: <b>${okCount}</b>\n• Ошибок: <b>${failCount}</b>${errNote}`,
               { inline_keyboard: [[{ text: "⬅️ В админ-меню", callback_data: "adm:home" }]] }
             );
             return new Response(JSON.stringify({ ok: true }), { status: 200 });
