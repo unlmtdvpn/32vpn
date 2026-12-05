@@ -27,7 +27,47 @@ const FALLBACK_PROMOS = {
   WLVPN: { discountPercent: 10, bonusDays: 3, label: "Скидка 10% + 3 дня по промокоду WLVPN" },
 };
 
+const BOT_MODULE_PATHS = ["./bot.js", "./Bot.js"];
+
+function pickWorkerHandler(mod) {
+  if (!mod || typeof mod !== "object") return null;
+  if (mod.default && typeof mod.default.fetch === "function") {
+    return mod.default;
+  }
+  if (typeof mod.fetch === "function") {
+    return { fetch: mod.fetch };
+  }
+  return null;
+}
+
+async function loadOptionalModule(specifier) {
+  try {
+    return await import(specifier);
+  } catch (e) {
+    return null;
+  }
+}
+
 async function loadOptionalModuleWithError(specifier) {
+  try {
+    const mod = await import(specifier);
+    return { mod, error: null };
+  } catch (e) {
+    return { mod: null, error: e && e.message ? e.message : String(e) };
+  }
+}
+
+async function resolveBotHandler() {
+  for (const path of BOT_MODULE_PATHS) {
+    const { mod } = await loadOptionalModuleWithError(path);
+    const handler = pickWorkerHandler(mod);
+    if (handler) {
+      return { handler, path };
+    }
+  }
+  return { handler: null, path: null };
+}
+
 async function getKv(env) {
   if (env && env.KV) return env.KV;
   if (env && env.SUBS_KV) return env.SUBS_KV;
