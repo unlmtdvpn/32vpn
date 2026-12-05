@@ -1,4 +1,4 @@
-#fix 1
+// #fix 3
 const ALLOWED_CLIENTS = ["happ", "incy", "v2raytun"];
 const LAST_SEEN_THROTTLE_SEC = 300; // Обновляем lastSeenAt не чаще раза в 5 минут
 
