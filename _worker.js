@@ -19,9 +19,9 @@ export default {
 
 async function handle() {
   const HWID = "B0C68E06-4B2B-D6FB-56DA-4131018AC445";
-  const UA = "INCY/3.9.9/windows 11 Dalvik/21.0.12+8-LTS";
+  const UA   = "INCY/3.9.9/windows 11 Dalvik/21.0.12+8-LTS";
 
-  // Только два источника, без VLESS-разделителя
+  // 1) основная, 2) резервная
   const SOURCES = [
     "https://sub.node-green.ru/TZkqb2PJ-yPXE2qJ",
     "https://newsub.chkav-vpn.space/-psgceQX7b8YZfpp"
@@ -30,6 +30,7 @@ async function handle() {
   const HEADERS = {
     "User-Agent": UA,
     "Accept": "*/*",
+    "Accept-Language": "en-US,en;q=0.9",
     "x-hwid": HWID,
     "hwid": HWID,
     "x-device-os": "windows",
@@ -39,6 +40,24 @@ async function handle() {
     "x-ver-core": "21.0.12+8-LTS",
     "x-app-version": "3.9.9"
   };
+
+  // ====== утилиты ======
+  function toBase64Utf8(str) {
+    const bytes = new TextEncoder().encode(str);
+    let binary = "";
+    const chunk = 0x2000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  function fromBase64Utf8(b64) {
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
 
   async function fetchSrc(url) {
     const u = new URL(url);
@@ -63,56 +82,210 @@ async function handle() {
         });
       }
 
-      if (!r.ok) return { text: null, userinfo: null };
+      if (!r.ok) return { text: "", userinfo: null };
       return {
         text: await r.text(),
         userinfo: r.headers.get("subscription-userinfo") || null
       };
     } catch (_) {
-      return { text: null, userinfo: null };
+      return { text: "", userinfo: null };
     } finally {
       clearTimeout(timer);
     }
   }
 
-  // Параллельно забираем оба источника
-  const [r1, r2] = await Promise.all([fetchSrc(SOURCES[0]), fetchSrc(SOURCES[1])]);
+  // ====== определение формата ======
+  function detectFormat(text) {
+    if (!text) return { type: "empty" };
+    const t = text.trim();
 
-  // Снимаем внешние [ ] у JSON-массива — без JSON.parse
-  function stripArr(s) {
-    if (!s) return null;
-    const t = s.trim();
-    if (!t.startsWith("[") || !t.endsWith("]")) return null;
-    return t.slice(1, -1).trim();
+    if (t.startsWith("[")) {
+      try { const v = JSON.parse(t); if (Array.isArray(v)) return { type: "json", value: v }; } catch (_) {}
+    }
+    if (t.startsWith("{")) {
+      try { const v = JSON.parse(t); if (v && typeof v === "object") return { type: "json", value: [v] }; } catch (_) {}
+    }
+
+    const c = t.replace(/\s+/g, "");
+    if (/^[A-Za-z0-9+/=]+$/.test(c) && c.length > 16) {
+      try {
+        const d = fromBase64Utf8(c).trim();
+        if (d.startsWith("[") || d.startsWith("{")) {
+          try {
+            const v = JSON.parse(d);
+            return { type: "json", value: Array.isArray(v) ? v : [v], wasB64: true };
+          } catch (_) {}
+        }
+        if (/:\/\//.test(d)) {
+          return {
+            type: "uris",
+            value: d.split(/\r?\n/).map(l => l.trim()).filter(Boolean),
+            wasB64: true
+          };
+        }
+      } catch (_) {}
+    }
+
+    if (/:\/\//.test(t)) {
+      return {
+        type: "uris",
+        value: t.split(/\r?\n/).map(l => l.trim()).filter(Boolean),
+        wasB64: false
+      };
+    }
+
+    return { type: "unknown", value: t };
   }
 
-  const i1 = stripArr(r1.text);
-  const i2 = stripArr(r2.text);
+  // ====== JSON xray-конфиг → vless URI ======
+  function xrayToVlessUri(cfg) {
+    if (!cfg || !Array.isArray(cfg.outbounds)) return null;
+    const ob = cfg.outbounds.find(o =>
+      o && o.protocol === "vless" &&
+      o.settings && o.settings.vnext && o.settings.vnext[0] &&
+      o.settings.vnext[0].users && o.settings.vnext[0].users[0]
+    );
+    if (!ob) return null;
+    const v = ob.settings.vnext[0];
+    const user = v.users[0];
+    const ss = ob.streamSettings || {};
+    const rs = ss.realitySettings || {};
+    const p = new URLSearchParams();
+    if (user.flow) p.set("flow", user.flow);
+    p.set("type", ss.network || "tcp");
+    p.set("security", ss.security || "none");
+    if (rs.fingerprint) p.set("fp", rs.fingerprint);
+    if (rs.serverName)  p.set("sni", rs.serverName);
+    if (rs.publicKey)   p.set("pbk", rs.publicKey);
+    if (rs.shortId)     p.set("sid", rs.shortId);
+    const label = cfg.remarks || "";
+    return `vless://${user.id}@${v.address}:${v.port}?${p.toString()}#${encodeURIComponent(label)}`;
+  }
 
-  // Склейка строк — быстрая и безопасная
-  let body;
-  if (i1 !== null && i2 !== null) {
-    const parts = [i1, i2].filter(x => x.length > 0);
-    body = "[" + parts.join(",") + "]";
-  } else if (i1 !== null) {
-    body = "[" + i1 + "]";
-  } else if (i2 !== null) {
-    body = "[" + i2 + "]";
+  // ====== vless URI → минимальный xray JSON ======
+  function vlessUriToXray(uri) {
+    try {
+      const rest = uri.slice("vless://".length);
+      const hashIdx = rest.indexOf("#");
+      const frag = hashIdx !== -1 ? rest.slice(hashIdx + 1) : "";
+      const main = hashIdx !== -1 ? rest.slice(0, hashIdx) : rest;
+      const qIdx = main.indexOf("?");
+      const userHost = qIdx !== -1 ? main.slice(0, qIdx) : main;
+      const query = qIdx !== -1 ? main.slice(qIdx + 1) : "";
+      const at = userHost.lastIndexOf("@");
+      if (at === -1) return null;
+      const uuid = userHost.slice(0, at);
+      const hostPort = userHost.slice(at + 1);
+
+      let address, port;
+      if (hostPort.startsWith("[")) {
+        const e = hostPort.indexOf("]");
+        address = hostPort.slice(1, e);
+        port = parseInt(hostPort.slice(e + 2), 10);
+      } else {
+        const ci = hostPort.lastIndexOf(":");
+        address = hostPort.slice(0, ci);
+        port = parseInt(hostPort.slice(ci + 1), 10);
+      }
+
+      const p = new URLSearchParams(query);
+      const stream = {
+        network: p.get("type") || "tcp",
+        security: p.get("security") || "none"
+      };
+      if (stream.security === "reality") {
+        stream.realitySettings = {
+          serverName: p.get("sni") || "",
+          publicKey: p.get("pbk") || "",
+          shortId: p.get("sid") || "",
+          fingerprint: p.get("fp") || "chrome"
+        };
+      }
+
+      return {
+        remarks: frag ? decodeURIComponent(frag) : "",
+        inbounds: [
+          { tag: "socks", port: 10808, listen: "127.0.0.1", protocol: "socks", settings: { udp: true } },
+          { tag: "http", port: 10809, listen: "127.0.0.1", protocol: "http" }
+        ],
+        outbounds: [
+          {
+            tag: "proxy",
+            protocol: "vless",
+            settings: { vnext: [{ address, port, users: [{ id: uuid, encryption: "none", flow: p.get("flow") || "" }] }] },
+            streamSettings: stream
+          },
+          { tag: "direct", protocol: "freedom" },
+          { tag: "block", protocol: "blackhole" }
+        ]
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ====== забираем оба источника параллельно ======
+  const [mainRes, backupRes] = await Promise.all([
+    fetchSrc(SOURCES[0]),
+    fetchSrc(SOURCES[1])
+  ]);
+
+  const mainFmt   = detectFormat(mainRes.text);
+  const backupFmt = detectFormat(backupRes.text);
+
+  // ====== склейка в формате основной подписки ======
+  let output, contentType;
+
+  if (mainFmt.type === "uris") {
+    const lines = [...mainFmt.value];
+    const seen = new Set(lines);
+
+    if (backupFmt.type === "uris") {
+      for (const l of backupFmt.value) if (!seen.has(l)) { seen.add(l); lines.push(l); }
+    } else if (backupFmt.type === "json") {
+      for (const cfg of backupFmt.value) {
+        const uri = xrayToVlessUri(cfg);
+        if (uri && !seen.has(uri)) { seen.add(uri); lines.push(uri); }
+      }
+    }
+
+    const joined = lines.join("\n") + "\n";
+    output = mainFmt.wasB64 ? toBase64Utf8(joined) : joined;
+    contentType = "text/plain; charset=utf-8";
+
+  } else if (mainFmt.type === "json") {
+    const arr = [...mainFmt.value];
+
+    if (backupFmt.type === "json") {
+      arr.push(...backupFmt.value);
+    } else if (backupFmt.type === "uris") {
+      for (const l of backupFmt.value) {
+        if (l.startsWith("vless://")) {
+          const cfg = vlessUriToXray(l);
+          if (cfg) arr.push(cfg);
+        }
+      }
+    }
+
+    output = JSON.stringify(arr, null, 2);
+    contentType = "application/json; charset=utf-8";
+
   } else {
-    // ни один не JSON — отдаём как есть (или пустой массив)
-    body = r1.text || r2.text || "[]";
+    // fallback — оба не распознали, склеиваем как есть
+    output = [mainRes.text, backupRes.text].filter(Boolean).join("\n");
+    contentType = "text/plain; charset=utf-8";
   }
 
+  // ====== заголовки (без expire) ======
   const outHeaders = {
-    "Content-Type": "application/json; charset=utf-8",
+    "Content-Type": contentType,
     "Access-Control-Allow-Origin": "*",
     "Cache-Control": "no-cache",
     "Profile-Title": "wlvpn",
     "Profile-Update-Interval": "6"
   };
 
-  // Subscription-Userinfo без expire (только трафик)
-  const uh = r1.userinfo || r2.userinfo;
+  const uh = mainRes.userinfo || backupRes.userinfo;
   if (uh) {
     const cleaned = uh
       .split(";")
@@ -122,5 +295,5 @@ async function handle() {
     if (cleaned) outHeaders["Subscription-Userinfo"] = cleaned;
   }
 
-  return new Response(body, { headers: outHeaders });
+  return new Response(output, { headers: outHeaders });
 }
