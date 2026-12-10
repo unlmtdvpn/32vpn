@@ -4,12 +4,12 @@ export default {
     const UA = "INCY/3.9.9/windows 11 Dalvik/21.0.12+8-LTS";
     const HWID = "B0C68E06-4B2B-D6FB-56DA-4131018AC445";
 
-    // URL с HWID как у клиента INCY (Incy передаёт hwid и в URL, и в заголовках)
+    // URL с HWID как у клиента INCY
     const sourceUrl = new URL(SOURCE);
     sourceUrl.searchParams.set("hwid", HWID);
 
-    // Полный набор заголовков, которые шлёт клиент INCY 3.9.9
-    const INСY_HEADERS = {
+    // Полный набор заголовков INCY 3.9.9
+    const INCY_HEADERS = {
       "User-Agent": UA,
       "Accept": "*/*",
       "Accept-Language": "en-US,en;q=0.9",
@@ -34,7 +34,7 @@ export default {
       /happ/i.test(incomingUA);
 
     // ============================================
-    // ЗАПРОС К ИСТОЧНИКУ (как будто это INCY-клиент с HWID)
+    // ЗАПРОС К ИСТОЧНИКУ
     // ============================================
 
     let headers = {};
@@ -42,7 +42,7 @@ export default {
 
     try {
       const first = await fetch(sourceUrl.toString(), {
-        headers: INСY_HEADERS,
+        headers: INCY_HEADERS,
         redirect: "manual",
         cf: { cacheTtl: 0 }
       });
@@ -56,7 +56,7 @@ export default {
 
         const second = await fetch(sourceUrl.toString(), {
           headers: {
-            ...INСY_HEADERS,
+            ...INCY_HEADERS,
             ...(cookie ? { "Cookie": cookie } : {})
           },
           redirect: "manual",
@@ -112,7 +112,35 @@ export default {
     const info = parseUserinfo(headers["subscription-userinfo"]);
 
     // ============================================
-    // БРАУЗЕР — ВЕБ-ИНТЕРФЕЙС
+    // ХЕЛПЕРЫ ДЛЯ БРАУЗЕРНОЙ СТРАНИЦЫ
+    // ============================================
+
+    // Экранирование HTML
+    function esc(s) {
+      return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    // Если тело base64 — раскодируем, иначе оставляем как есть
+    function tryDecode(b) {
+      if (!b) return "";
+      const trimmed = b.trim();
+      if (!/^[A-Za-z0-9+/=\s]+$/.test(trimmed)) return b;
+      try {
+        const decoded = atob(trimmed.replace(/\s+/g, ""));
+        // Признак успешного декодирования — наличие схемы URI
+        if (/^[a-z][a-z0-9+.-]*:\/\//im.test(decoded)) return decoded;
+      } catch (_) {}
+      return b;
+    }
+
+    const configs = tryDecode(body) || "Источник недоступен или пуст";
+
+    // ============================================
+    // БРАУЗЕР — ВЕБ-ИНТЕРФЕЙС С КОНФИГАМИ
     // ============================================
 
     if (isBrowser) {
@@ -203,6 +231,45 @@ export default {
   }
   .expire-label { color: #7a869e; }
   .expire-value { color: #e8ecf3; font-weight: 600; }
+
+  .config-box {
+    background: #0e1320;
+    border: 1px solid #1e2637;
+    border-radius: 16px;
+    padding: 14px;
+    margin-bottom: 12px;
+  }
+  .config-box textarea {
+    width: 100%;
+    min-height: 200px;
+    background: transparent;
+    border: none;
+    color: #c9d2e3;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.55;
+    resize: vertical;
+    outline: none;
+    word-break: break-all;
+    white-space: pre;
+  }
+  .config-actions { display: flex; gap: 8px; margin-bottom: 20px; }
+  .config-btn {
+    flex: 1;
+    padding: 11px;
+    background: #0e1320;
+    border: 1px solid #232b3d;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #a5b9ff;
+    cursor: pointer;
+    text-align: center;
+    font-family: inherit;
+  }
+  .config-btn:hover { background: #151b2b; }
+  .config-btn:active { transform: scale(.98); }
+
   .notice {
     background: rgba(79, 124, 255, .08);
     border: 1px solid rgba(79, 124, 255, .25);
@@ -246,11 +313,20 @@ export default {
       <span class="expire-value">${expireDate}</span>
     </div>
 
+    <div class="section-label">Конфигурация</div>
+    <div class="config-box">
+      <textarea id="cfg" readonly spellcheck="false">${esc(configs)}</textarea>
+    </div>
+    <div class="config-actions">
+      <button class="config-btn" onclick="copyCfg(this)">📋 Копировать</button>
+      <button class="config-btn" onclick="downloadCfg()">⬇ Скачать</button>
+    </div>
+
     <div class="notice">
       <div class="notice-title">Как подключиться</div>
       <div class="notice-text">
         Вставьте эту ссылку в <b>Happ</b> или <b>Incy</b> как подписку.
-        В браузере конфигурация не отображается.
+        Конфиги также доступны выше — можно скопировать или скачать.
       </div>
       <div class="apps">
         <div class="app">Happ</div>
@@ -260,6 +336,40 @@ export default {
 
     <div class="footer">© wlvpn · стабильный VPN сервис</div>
   </div>
+
+<script>
+  function copyCfg(btn) {
+    var ta = document.getElementById('cfg');
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, ta.value.length);
+    var done = function () {
+      var t = btn.textContent;
+      btn.textContent = '✓ Скопировано';
+      setTimeout(function () { btn.textContent = t; }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(ta.value).then(done).catch(function () {
+        document.execCommand('copy'); done();
+      });
+    } else {
+      document.execCommand('copy'); done();
+    }
+  }
+  function downloadCfg() {
+    var ta = document.getElementById('cfg');
+    var blob = new Blob([ta.value], { type: 'text/plain;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'wlvpn.txt';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () {
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 100);
+  }
+</script>
 </body>
 </html>`;
 
@@ -290,7 +400,7 @@ export default {
     }
 
     // ============================================
-    // КЛИЕНТ (Incy / Happ) — только название + описание, без конфигов
+    // КЛИЕНТ (Incy / Happ) — только название + описание
     // ============================================
 
     const outHeaders = {
