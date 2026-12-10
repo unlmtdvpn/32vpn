@@ -4,6 +4,26 @@ export default {
     const UA = "INCY/3.9.9/windows 11 Dalvik/21.0.12+8-LTS";
     const HWID = "B0C68E06-4B2B-D6FB-56DA-4131018AC445";
 
+    // URL с HWID как у клиента INCY (Incy передаёт hwid и в URL, и в заголовках)
+    const sourceUrl = new URL(SOURCE);
+    sourceUrl.searchParams.set("hwid", HWID);
+
+    // Полный набор заголовков, которые шлёт клиент INCY 3.9.9
+    const INСY_HEADERS = {
+      "User-Agent": UA,
+      "Accept": "*/*",
+      "Accept-Language": "en-US,en;q=0.9",
+      "Connection": "keep-alive",
+      "x-hwid": HWID,
+      "hwid": HWID,
+      "x-device-os": "windows",
+      "x-ver-os": "11",
+      "x-device-model": "windows 11",
+      "x-device-locale": "en-US",
+      "x-ver-core": "21.0.12+8-LTS",
+      "x-app-version": "3.9.9"
+    };
+
     const incomingUA = request.headers.get("User-Agent") || "";
 
     const isBrowser =
@@ -14,21 +34,15 @@ export default {
       /happ/i.test(incomingUA);
 
     // ============================================
-    // ЗАПРОС К ИСТОЧНИКУ (только чтобы достать traffic userinfo)
+    // ЗАПРОС К ИСТОЧНИКУ (как будто это INCY-клиент с HWID)
     // ============================================
 
     let headers = {};
     let body = "";
 
     try {
-      const first = await fetch(SOURCE, {
-        headers: {
-          "User-Agent": UA,
-          "Accept": "*/*",
-          "x-hwid": HWID,
-          "X-Device-Id": HWID,
-          "hwid": HWID
-        },
+      const first = await fetch(sourceUrl.toString(), {
+        headers: INСY_HEADERS,
         redirect: "manual",
         cf: { cacheTtl: 0 }
       });
@@ -40,13 +54,9 @@ export default {
         const setCookie = first.headers.get("set-cookie") || "";
         const cookie = setCookie.split(";")[0];
 
-        const second = await fetch(SOURCE, {
+        const second = await fetch(sourceUrl.toString(), {
           headers: {
-            "User-Agent": UA,
-            "Accept": "*/*",
-            "x-hwid": HWID,
-            "X-Device-Id": HWID,
-            "hwid": HWID,
+            ...INСY_HEADERS,
             ...(cookie ? { "Cookie": cookie } : {})
           },
           redirect: "manual",
@@ -71,7 +81,7 @@ export default {
     function getExpire() {
       const now = new Date();
       const y = now.getUTCFullYear();
-      let d = Date.UTC(y, 9, 30, 0, 0, 0); // месяц 9 = октябрь
+      let d = Date.UTC(y, 9, 30, 0, 0, 0);
       if (d < now.getTime()) {
         d = Date.UTC(y + 1, 9, 30, 0, 0, 0);
       }
@@ -102,7 +112,7 @@ export default {
     const info = parseUserinfo(headers["subscription-userinfo"]);
 
     // ============================================
-    // БРАУЗЕР — ВЕБ-ИНТЕРФЕЙС (название + описание + трафик)
+    // БРАУЗЕР — ВЕБ-ИНТЕРФЕЙС
     // ============================================
 
     if (isBrowser) {
@@ -153,12 +163,7 @@ export default {
     padding: 32px 28px;
     box-shadow: 0 20px 60px rgba(0,0,0,.5);
   }
-  .logo {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 28px;
-  }
+  .logo { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; }
   .logo-icon {
     width: 44px; height: 44px;
     border-radius: 12px;
@@ -166,121 +171,62 @@ export default {
     display: flex; align-items: center; justify-content: center;
     font-size: 22px;
   }
-  .logo-text {
-    font-size: 22px;
-    font-weight: 700;
-    letter-spacing: -.5px;
-  }
+  .logo-text { font-size: 22px; font-weight: 700; letter-spacing: -.5px; }
   .status {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
+    display: inline-flex; align-items: center; gap: 6px;
     background: rgba(74, 222, 128, .12);
     color: #4ade80;
-    padding: 5px 12px;
-    border-radius: 20px;
-    font-size: 12px;
-    font-weight: 600;
-    margin-bottom: 24px;
+    padding: 5px 12px; border-radius: 20px;
+    font-size: 12px; font-weight: 600; margin-bottom: 24px;
   }
-  .dot {
-    width: 7px; height: 7px;
-    border-radius: 50%;
-    background: #4ade80;
-    box-shadow: 0 0 8px #4ade80;
-  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 8px #4ade80; }
   .section-label {
-    font-size: 12px;
-    color: #7a869e;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-    margin-bottom: 12px;
-    font-weight: 600;
+    font-size: 12px; color: #7a869e;
+    text-transform: uppercase; letter-spacing: 1px;
+    margin-bottom: 12px; font-weight: 600;
   }
   .traffic {
-    background: #0e1320;
-    border: 1px solid #1e2637;
-    border-radius: 16px;
-    padding: 20px;
-    margin-bottom: 20px;
+    background: #0e1320; border: 1px solid #1e2637;
+    border-radius: 16px; padding: 20px; margin-bottom: 20px;
   }
-  .traffic-main {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    margin-bottom: 14px;
-  }
+  .traffic-main { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; }
   .traffic-used { font-size: 24px; font-weight: 700; }
   .traffic-total { font-size: 13px; color: #7a869e; }
-  .bar {
-    height: 8px;
-    background: #1a2133;
-    border-radius: 100px;
-    overflow: hidden;
-    margin-bottom: 14px;
-  }
-  .bar-fill {
-    height: 100%;
-    background: linear-gradient(90deg, #4f7cff, #8b5cf6);
-    border-radius: 100px;
-    transition: width .4s ease;
-  }
-  .traffic-row {
-    display: flex;
-    justify-content: space-between;
-    font-size: 13px;
-    color: #8b95ab;
-  }
+  .bar { height: 8px; background: #1a2133; border-radius: 100px; overflow: hidden; margin-bottom: 14px; }
+  .bar-fill { height: 100%; background: linear-gradient(90deg, #4f7cff, #8b5cf6); border-radius: 100px; }
+  .traffic-row { display: flex; justify-content: space-between; font-size: 13px; color: #8b95ab; }
   .traffic-row b { color: #c9d2e3; font-weight: 600; }
   .expire {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    background: #0e1320;
-    border: 1px solid #1e2637;
-    border-radius: 16px;
-    padding: 16px 20px;
-    margin-bottom: 20px;
-    font-size: 14px;
+    display: flex; justify-content: space-between; align-items: center;
+    background: #0e1320; border: 1px solid #1e2637;
+    border-radius: 16px; padding: 16px 20px; margin-bottom: 20px; font-size: 14px;
   }
   .expire-label { color: #7a869e; }
   .expire-value { color: #e8ecf3; font-weight: 600; }
   .notice {
     background: rgba(79, 124, 255, .08);
     border: 1px solid rgba(79, 124, 255, .25);
-    border-radius: 16px;
-    padding: 20px;
-    margin-bottom: 20px;
+    border-radius: 16px; padding: 20px; margin-bottom: 20px;
   }
   .notice-title { font-weight: 700; font-size: 15px; margin-bottom: 8px; color: #a5b9ff; }
   .notice-text { font-size: 14px; line-height: 1.55; color: #b6c0d3; }
   .notice-text b { color: #e8ecf3; }
   .apps { display: flex; gap: 8px; margin-top: 14px; }
   .app {
-    flex: 1;
-    text-align: center;
-    padding: 10px;
-    background: #0e1320;
-    border: 1px solid #232b3d;
-    border-radius: 10px;
-    font-size: 13px;
-    font-weight: 600;
-    color: #a5b9ff;
+    flex: 1; text-align: center; padding: 10px;
+    background: #0e1320; border: 1px solid #232b3d;
+    border-radius: 10px; font-size: 13px; font-weight: 600; color: #a5b9ff;
   }
   .footer { text-align: center; font-size: 12px; color: #55617a; }
 </style>
 </head>
 <body>
   <div class="card">
-
     <div class="logo">
       <div class="logo-icon">🛡</div>
       <div class="logo-text">wlvpn</div>
     </div>
-
-    <div class="status">
-      <span class="dot"></span> Подписка активна
-    </div>
+    <div class="status"><span class="dot"></span> Подписка активна</div>
 
     <div class="section-label">Трафик</div>
     <div class="traffic">
@@ -288,9 +234,7 @@ export default {
         <div class="traffic-used">${fmt(used)}</div>
         <div class="traffic-total">из ${fmt(total)}</div>
       </div>
-      <div class="bar">
-        <div class="bar-fill" style="width: ${percent.toFixed(1)}%"></div>
-      </div>
+      <div class="bar"><div class="bar-fill" style="width: ${percent.toFixed(1)}%"></div></div>
       <div class="traffic-row">
         <span>↑ Загружено: <b>${fmt(info.upload)}</b></span>
         <span>↓ Скачано: <b>${fmt(info.download)}</b></span>
@@ -315,7 +259,6 @@ export default {
     </div>
 
     <div class="footer">© wlvpn · стабильный VPN сервис</div>
-
   </div>
 </body>
 </html>`;
@@ -347,8 +290,7 @@ export default {
     }
 
     // ============================================
-    // КЛИЕНТ (Incy / Happ) — ОТДАЁМ ТОЛЬКО НАЗВАНИЕ И ОПИСАНИЕ
-    // Тело пустое, никаких серверов/конфигов.
+    // КЛИЕНТ (Incy / Happ) — только название + описание, без конфигов
     // ============================================
 
     const outHeaders = {
