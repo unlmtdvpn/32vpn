@@ -224,6 +224,21 @@ async function handle() {
     }
   }
 
+  // ====== фильтры ======
+  function isAutoStr(c) {
+    try {
+      const r = typeof c === 'string' ? decodeURIComponent(c).toLowerCase() : (c.remarks || "").toLowerCase();
+      return r.includes("авто") || r.includes("auto") || r.includes("самый быстрый");
+    } catch(_) { return false; }
+  }
+  
+  function isLTEStr(c) {
+    try {
+      const r = typeof c === 'string' ? decodeURIComponent(c).toLowerCase() : (c.remarks || "").toLowerCase();
+      return r.includes("lte");
+    } catch(_) { return false; }
+  }
+
   // ====== забираем оба источника параллельно ======
   const [mainRes, backupRes] = await Promise.all([
     fetchSrc(SOURCES[0]),
@@ -238,45 +253,106 @@ async function handle() {
 
   if (mainFmt.type === "uris") {
     const lines = [...mainFmt.value];
-    const seen = new Set(lines);
-
+    let backupLines = [];
+    
     if (backupFmt.type === "uris") {
-      for (const l of backupFmt.value) if (!seen.has(l)) { seen.add(l); lines.push(l); }
+      backupLines = backupFmt.value;
     } else if (backupFmt.type === "json") {
       for (const cfg of backupFmt.value) {
         const uri = xrayToVlessUri(cfg);
-        if (uri && !seen.has(uri)) { seen.add(uri); lines.push(uri); }
+        if (uri) backupLines.push(uri);
       }
     }
 
-    const joined = lines.join("\n") + "\n";
+    // Фильтр авто из бэкапа
+    const filteredBackup = backupLines.filter(l => !isAutoStr(l));
+
+    // Вставка перед LTE
+    const mainLteIndex = lines.findIndex(l => isLTEStr(l));
+    let finalLines = [];
+    
+    if (mainLteIndex !== -1) {
+      finalLines = [
+        ...lines.slice(0, mainLteIndex),
+        ...filteredBackup,
+        ...lines.slice(mainLteIndex)
+      ];
+    } else {
+      const backupLteIndex = filteredBackup.findIndex(l => isLTEStr(l));
+      if (backupLteIndex !== -1) {
+        finalLines = [
+          ...filteredBackup.slice(0, backupLteIndex),
+          ...lines,
+          ...filteredBackup.slice(backupLteIndex)
+        ];
+      } else {
+        finalLines = [...filteredBackup, ...lines];
+      }
+    }
+
+    // Удаление дубликатов
+    const seen = new Set();
+    const dedupedLines = [];
+    for (const l of finalLines) {
+      if (!seen.has(l)) {
+        seen.add(l);
+        dedupedLines.push(l);
+      }
+    }
+
+    const joined = dedupedLines.join("\n") + "\n";
     output = mainFmt.wasB64 ? toBase64Utf8(joined) : joined;
     contentType = "text/plain; charset=utf-8";
 
   } else if (mainFmt.type === "json") {
     const arr = [...mainFmt.value];
+    let backupArr = [];
 
     if (backupFmt.type === "json") {
-      arr.push(...backupFmt.value);
+      backupArr = backupFmt.value;
     } else if (backupFmt.type === "uris") {
       for (const l of backupFmt.value) {
         if (l.startsWith("vless://")) {
           const cfg = vlessUriToXray(l);
-          if (cfg) arr.push(cfg);
+          if (cfg) backupArr.push(cfg);
         }
       }
     }
 
-    output = JSON.stringify(arr, null, 2);
+    // Фильтр авто из бэкапа
+    const filteredBackupArr = backupArr.filter(c => !isAutoStr(c));
+
+    // Вставка перед LTE
+    const mainLteIndex = arr.findIndex(c => isLTEStr(c));
+    let finalArr = [];
+
+    if (mainLteIndex !== -1) {
+      finalArr = [
+        ...arr.slice(0, mainLteIndex),
+        ...filteredBackupArr,
+        ...arr.slice(mainLteIndex)
+      ];
+    } else {
+      const backupLteIndex = filteredBackupArr.findIndex(c => isLTEStr(c));
+      if (backupLteIndex !== -1) {
+        finalArr = [
+          ...filteredBackupArr.slice(0, backupLteIndex),
+          ...arr,
+          ...filteredBackupArr.slice(backupLteIndex)
+        ];
+      } else {
+        finalArr = [...filteredBackupArr, ...arr];
+      }
+    }
+
+    output = JSON.stringify(finalArr, null, 2);
     contentType = "application/json; charset=utf-8";
 
   } else {
-    // fallback — оба не распознали, склеиваем как есть
     output = [mainRes.text, backupRes.text].filter(Boolean).join("\n");
     contentType = "text/plain; charset=utf-8";
   }
 
-  // ====== заголовки (без expire) ======
   const outHeaders = {
     "Content-Type": contentType,
     "Access-Control-Allow-Origin": "*",
