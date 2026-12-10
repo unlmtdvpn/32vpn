@@ -137,6 +137,59 @@ async function handle() {
     return { type: "unknown", value: t };
   }
 
+  // ====== извлечение "чистого" имени для сопоставления ======
+  function getCleanName(item) {
+    let s = "";
+    if (typeof item === 'string') {
+      s = item;
+      const hash = s.indexOf('#');
+      if (hash !== -1) {
+        try { s = decodeURIComponent(s.slice(hash + 1)); } catch(e) { s = s.slice(hash + 1); }
+      } else {
+        s = "";
+      }
+    } else if (item && typeof item === 'object') {
+      s = item.remarks || item.tag || "";
+    }
+    
+    if (!s) return "";
+
+    // Удаляем эмодзи, флаги и спецсимволы
+    s = s.replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1F5FF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{1F900}-\u{1F9FF}\u{2600}-\u{27BF}\u{FE0F}\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}]/gu, ' ');
+    // Оставляем только буквы, цифры и пробелы
+    s = s.replace(/[^\p{L}\p{N}\s]+/gu, ' ');
+    s = s.toLowerCase().replace(/\s+/g, ' ').trim();
+    
+    // Слова, которые не несут смысла для сопоставления локации
+    const ignore = new Set([
+      'lte', 'антиглушилка', 'youtube', 'без', 'рекламы', 'для', 'востока', 'рф', 
+      'авто', 'самый', 'быстрый', 'рекомендуем', 'выбрать', 'именно', 'его',
+      'vless', 'tcp', 'reality', 'ws', 'tls', 'json', 'xhttp', 'сервер', 'источник',
+      'резервный', 'основной', 'подписка', 'хопноде', 'hopnode'
+    ]);
+
+    return s.split(' ').filter(w => w.length > 1 && !ignore.has(w) && !/^\d+$/.test(w)).join(' ');
+  }
+
+  // ====== идентификатор для проверки дубликатов ======
+  function getIdentity(item) {
+    if (typeof item === 'string') {
+      if (item.includes('://')) {
+        const hash = item.indexOf('#');
+        return hash !== -1 ? item.slice(0, hash) : item;
+      }
+      return item;
+    }
+    if (item && item.outbounds) {
+      const ob = item.outbounds.find(o => o.protocol === 'vless' || o.protocol === 'vmess' || o.protocol === 'trojan');
+      if (ob && ob.settings && ob.settings.vnext && ob.settings.vnext[0]) {
+        const v = ob.settings.vnext[0];
+        return v.address + ":" + v.port + ":" + (v.users[0]?.id || "");
+      }
+    }
+    return JSON.stringify(item);
+  }
+
   // ====== JSON xray-конфиг → vless URI ======
   function xrayToVlessUri(cfg) {
     if (!cfg || !Array.isArray(cfg.outbounds)) return null;
@@ -224,19 +277,68 @@ async function handle() {
     }
   }
 
-  // ====== фильтры ======
-  function isAutoStr(c) {
-    try {
-      const r = typeof c === 'string' ? decodeURIComponent(c).toLowerCase() : (c.remarks || "").toLowerCase();
-      return r.includes("авто") || r.includes("auto") || r.includes("самый быстрый");
-    } catch(_) { return false; }
-  }
-  
-  function isLTEStr(c) {
-    try {
-      const r = typeof c === 'string' ? decodeURIComponent(c).toLowerCase() : (c.remarks || "").toLowerCase();
-      return r.includes("lte");
-    } catch(_) { return false; }
+  // ====== умная склейка (сопоставление имен) ======
+  function mergeLists(mainList, backupList) {
+    const finalList = [];
+    const backupsByName = new Map();
+    const pending = [];
+
+    // Группируем резервные сервера по их чистым именам
+    for (const bItem of backupList) {
+      const bName = getCleanName(bItem);
+      if (!bName) {
+        pending.push(bItem);
+        continue;
+      }
+      if (!backupsByName.has(bName)) backupsByName.set(bName, []);
+      backupsByName.get(bName).push(bItem);
+    }
+
+    // Проходим по основным серверам
+    for (let i = 0; i < mainList.length; i++) {
+      const mItem = mainList[i];
+      finalList.push(mItem);
+      
+      const mName = getCleanName(mItem);
+      if (mName) {
+        // Ищем совпадения (точное или частичное вхождение)
+        for (const [bName, bItems] of backupsByName.entries()) {
+          if (mName === bName || mName.includes(bName) || bName.includes(mName)) {
+            for (const bItem of bItems) {
+              const bId = getIdentity(bItem);
+              const mId = getIdentity(mItem);
+              // Исключаем полные дубликаты
+              if (bId !== mId) {
+                const alreadyExists = finalList.some(f => getIdentity(f) === bId);
+                if (!alreadyExists) finalList.push(bItem);
+              }
+            }
+            backupsByName.delete(bName); // Удаляем, чтобы не дублировать ниже
+          }
+        }
+      }
+    }
+
+    // Остатки, которым не нашлось места, кидаем в pending
+    for (const bItems of backupsByName.values()) {
+      pending.push(...bItems);
+    }
+
+    // Вставляем pending (те, что не нашли совпадений) ПЕРЕД первым LTE
+    if (pending.length > 0) {
+      const lteIndex = finalList.findIndex(item => {
+        const rawName = typeof item === 'string' ? decodeURIComponent(item.split('#').pop() || "") : (item.remarks || "");
+        return rawName.toLowerCase().includes('lte');
+      });
+      
+      if (lteIndex !== -1) {
+        finalList.splice(lteIndex, 0, ...pending);
+      } else {
+        finalList.unshift(...pending); // Если LTE нет, кидаем наверх
+      }
+    }
+
+    return finalList;
   }
 
   // ====== забираем оба источника параллельно ======
@@ -251,101 +353,54 @@ async function handle() {
   // ====== склейка в формате основной подписки ======
   let output, contentType;
 
+  // Функция проверки на "Авто"
+  const isAuto = (item) => {
+    const raw = typeof item === 'string' ? decodeURIComponent(item.split('#').pop() || "") : (item.remarks || "");
+    const lower = raw.toLowerCase();
+    return lower.includes('авто') || lower.includes('auto') || lower.includes('самый быстрый');
+  };
+
   if (mainFmt.type === "uris") {
-    const lines = [...mainFmt.value];
-    let backupLines = [];
+    const mainList = [...mainFmt.value];
+    let backupList = [];
     
     if (backupFmt.type === "uris") {
-      backupLines = backupFmt.value;
+      backupList = backupFmt.value;
     } else if (backupFmt.type === "json") {
       for (const cfg of backupFmt.value) {
         const uri = xrayToVlessUri(cfg);
-        if (uri) backupLines.push(uri);
+        if (uri) backupList.push(uri);
       }
     }
 
-    // Фильтр авто из бэкапа
-    const filteredBackup = backupLines.filter(l => !isAutoStr(l));
-
-    // Вставка перед LTE
-    const mainLteIndex = lines.findIndex(l => isLTEStr(l));
-    let finalLines = [];
+    // Фильтруем "Авто" из резерва
+    const validBackups = backupList.filter(l => !isAuto(l));
+    const merged = mergeLists(mainList, validBackups);
     
-    if (mainLteIndex !== -1) {
-      finalLines = [
-        ...lines.slice(0, mainLteIndex),
-        ...filteredBackup,
-        ...lines.slice(mainLteIndex)
-      ];
-    } else {
-      const backupLteIndex = filteredBackup.findIndex(l => isLTEStr(l));
-      if (backupLteIndex !== -1) {
-        finalLines = [
-          ...filteredBackup.slice(0, backupLteIndex),
-          ...lines,
-          ...filteredBackup.slice(backupLteIndex)
-        ];
-      } else {
-        finalLines = [...filteredBackup, ...lines];
-      }
-    }
-
-    // Удаление дубликатов
-    const seen = new Set();
-    const dedupedLines = [];
-    for (const l of finalLines) {
-      if (!seen.has(l)) {
-        seen.add(l);
-        dedupedLines.push(l);
-      }
-    }
-
-    const joined = dedupedLines.join("\n") + "\n";
+    const joined = merged.join("\n") + "\n";
     output = mainFmt.wasB64 ? toBase64Utf8(joined) : joined;
     contentType = "text/plain; charset=utf-8";
 
   } else if (mainFmt.type === "json") {
-    const arr = [...mainFmt.value];
-    let backupArr = [];
+    const mainList = [...mainFmt.value];
+    let backupList = [];
 
     if (backupFmt.type === "json") {
-      backupArr = backupFmt.value;
+      backupList = backupFmt.value;
     } else if (backupFmt.type === "uris") {
       for (const l of backupFmt.value) {
         if (l.startsWith("vless://")) {
           const cfg = vlessUriToXray(l);
-          if (cfg) backupArr.push(cfg);
+          if (cfg) backupList.push(cfg);
         }
       }
     }
 
-    // Фильтр авто из бэкапа
-    const filteredBackupArr = backupArr.filter(c => !isAutoStr(c));
+    // Фильтруем "Авто" из резерва
+    const validBackups = backupList.filter(c => !isAuto(c));
+    const merged = mergeLists(mainList, validBackups);
 
-    // Вставка перед LTE
-    const mainLteIndex = arr.findIndex(c => isLTEStr(c));
-    let finalArr = [];
-
-    if (mainLteIndex !== -1) {
-      finalArr = [
-        ...arr.slice(0, mainLteIndex),
-        ...filteredBackupArr,
-        ...arr.slice(mainLteIndex)
-      ];
-    } else {
-      const backupLteIndex = filteredBackupArr.findIndex(c => isLTEStr(c));
-      if (backupLteIndex !== -1) {
-        finalArr = [
-          ...filteredBackupArr.slice(0, backupLteIndex),
-          ...arr,
-          ...filteredBackupArr.slice(backupLteIndex)
-        ];
-      } else {
-        finalArr = [...filteredBackupArr, ...arr];
-      }
-    }
-
-    output = JSON.stringify(finalArr, null, 2);
+    output = JSON.stringify(merged, null, 2);
     contentType = "application/json; charset=utf-8";
 
   } else {
@@ -353,6 +408,7 @@ async function handle() {
     contentType = "text/plain; charset=utf-8";
   }
 
+  // ====== заголовки (без expire) ======
   const outHeaders = {
     "Content-Type": contentType,
     "Access-Control-Allow-Origin": "*",
