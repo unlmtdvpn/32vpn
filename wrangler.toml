@@ -1,18 +1,7 @@
-name = "wlnew"
+name = "space"
 main = "_worker.js"
 compatibility_date = "2024-12-18"
 placement = { mode = "smart" }
-
-[[kv_namespaces]]
-binding = "KV"
-id = "ec7114802a554626a35c2fb97cd5c94f"
-
-[vars]
-BOT_TOKEN = "9015410034:AAHu1hiat5StbTHZ5E4BmtlXkXJjN0UGIik"
-CARD_ADMIN_USERNAME = "snokyu"
-DEFAULT_DEVICE_LIMIT = "3"
-ADMIN_PASSWORD = "wlvpn"
-TRAFFIC_API_KEY = "traffic-report-secret-2025"
 
 [observability.logs]
 enabled = true
