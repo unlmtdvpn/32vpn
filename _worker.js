@@ -1,10 +1,14 @@
 // _worker.js — Cloudflare Pages advanced mode
-// /        → логирует запрос и возвращает HWID этого запроса (text/html)
-// /get     → возвращает HWID последнего залогированного запроса (text/html)
-// /zapros  → показывает таблицу последних 10 запросов (text/html)
+// /        → логирует запрос, отдаёт заглушку vless://
+// /get     → отдаёт заглушку vless:// (тоже логирует)
+// /zapros  → таблица последних 10 запросов (text/html)
 
 const MAX = 10;
 const CACHE_URL = 'https://hwid-logger.internal/recent';
+
+// ⬇⬇⬇ ЗАМЕНИ НА СВОЮ ЗАГЛУШКУ ⬇⬇⬇
+const VLESS_STUB =
+  'vless://00000000-0000-0000-0000-000000000000@stub.example.com:443?encryption=none&security=tls&sni=stub.example.com&type=ws&host=stub.example.com&path=%2Fstub#Stub';
 
 let memoryLog = [];
 
@@ -53,13 +57,38 @@ function html(body, status = 200) {
   });
 }
 
+// отдаём vless-ссылку как plain text (чтобы копировалась чисто)
+function vless() {
+  return new Response(VLESS_STUB, {
+    headers: {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  });
+}
+
+async function logRequest(request, url, path, ctx) {
+  const entry = {
+    hwid: extractHwid(request, url),
+    userAgent: request.headers.get('user-agent') || 'unknown',
+    method: request.method,
+    path,
+    ip: request.headers.get('cf-connecting-ip'),
+    time: new Date().toISOString(),
+  };
+  const list = await readLog();
+  list.unshift(entry);
+  if (list.length > MAX) list.length = MAX;
+  ctx.waitUntil(writeLog(list));
+}
+
 export default {
   async fetch(request, env, ctx) {
     try {
       const url = new URL(request.url);
       const path = url.pathname;
 
-      // ===== /zapros — показать последние 10 запросов =====
+      // ===== /zapros — таблица последних 10 запросов =====
       if (path === '/zapros') {
         const list = await readLog();
         const rows = list
@@ -97,35 +126,20 @@ export default {
 </body></html>`);
       }
 
-      // ===== /get — вернуть HWID последнего залогированного запроса =====
+      // ===== /get — тоже логируем и отдаём vless-заглушку =====
       if (path === '/get') {
-        const list = await readLog();
-        const lastHwid = list[0]?.hwid ?? '—';
-        return html(escapeHtml(lastHwid));
+        await logRequest(request, url, path, ctx);
+        return vless();
       }
 
-      // ===== / (и любой другой путь) — логируем и возвращаем HWID =====
-      const hwid = extractHwid(request, url);
-
-      const entry = {
-        hwid,
-        userAgent: request.headers.get('user-agent') || 'unknown',
-        method: request.method,
-        path,
-        ip: request.headers.get('cf-connecting-ip'),
-        time: new Date().toISOString(),
-      };
-
-      // не блокируем ответ записью
-      const list = await readLog();
-      list.unshift(entry);
-      if (list.length > MAX) list.length = MAX;
-      ctx.waitUntil(writeLog(list));
-
-      // в ответе — только HWID текстом
-      return html(escapeHtml(hwid ?? 'no hwid'));
+      // ===== / и любой другой путь — логируем и отдаём vless-заглушку =====
+      await logRequest(request, url, path, ctx);
+      return vless();
     } catch (e) {
-      return html('error: ' + escapeHtml(e?.message || String(e)), 500);
+      return new Response('error: ' + String(e?.message || e), {
+        status: 500,
+        headers: { 'content-type': 'text/plain; charset=utf-8' },
+      });
     }
   },
 };
