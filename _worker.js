@@ -23,7 +23,7 @@ async function handle() {
 
   // Только два источника, без VLESS-разделителя
   const SOURCES = [
-    "https://newsub.chkav-vpn.space/XZvfAUEp-uYkE9aB",
+    "https://sub.node-green.ru/TZkqb2PJ-yPXE2qJ",
     "https://newsub.chkav-vpn.space/-psgceQX7b8YZfpp"
   ];
 
