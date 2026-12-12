@@ -24,7 +24,7 @@ async function handle() {
   // 1) основная, 2) резервная
   const SOURCES = [
     "https://sub.node-green.ru/TZkqb2PJ-yPXE2qJ",
-    "https://newsub.chkav-vpn.space/-psgceQX7b8YZfpp"
+    ""
   ];
 
   const HEADERS = {
