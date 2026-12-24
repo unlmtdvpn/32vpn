@@ -1,3 +1,5 @@
+const ADMIN_PASSWORD = "123456"; // пароль админки, поменяйте на свой
+
 export default {
   async fetch(request, env, ctx) {
     try {
@@ -67,11 +69,11 @@ function blockedResponse() {
 }
 
 async function admin(request, env, url) {
-  if (!env.ADMIN_PASSWORD || !env.DB) {
-    return new Response("Задайте секрет ADMIN_PASSWORD и KV-привязку DB", { status: 500 });
+  if (!env.DB) {
+    return new Response("Добавьте KV-привязку DB", { status: 500 });
   }
 
-  // Basic Auth: логин любой, пароль из секрета
+  // Basic Auth: логин любой, пароль из константы ADMIN_PASSWORD
   let pass = "";
   try {
     const decoded = atob((request.headers.get("authorization") || "").replace(/^Basic /i, ""));
@@ -80,7 +82,7 @@ async function admin(request, env, url) {
     pass = text.slice(text.indexOf(":") + 1);
   } catch (_) {}
 
-  if (await sha(pass) !== await sha(env.ADMIN_PASSWORD)) {
+  if (await sha(pass) !== await sha(ADMIN_PASSWORD)) {
     return new Response("Нужен пароль", {
       status: 401,
       headers: { "WWW-Authenticate": 'Basic realm="admin", charset="UTF-8"' }
