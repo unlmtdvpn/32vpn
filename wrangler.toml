@@ -3,6 +3,10 @@ main = "_worker.js"
 compatibility_date = "2024-12-18"
 placement = { mode = "smart" }
 
+[[kv_namespaces]]
+binding = "DB"
+id = "4a4222a01bf44768870ef00de960c000"
+
 [observability.logs]
 enabled = true
 head_sampling_rate = 1
