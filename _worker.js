@@ -1,6 +1,28 @@
 export default {
-  async fetch() {
+  async fetch(request, env, ctx) {
     try {
+      const url = new URL(request.url);
+      const path = url.pathname.replace(/\/+$/, "") || "/";
+
+      if (path === "/admin") return await admin(request, env, url);
+      if (path === "/favicon.ico") return new Response(null, { status: 404 });
+
+      const ua = request.headers.get("user-agent") || "";
+      // Браузеры не записываем
+      if (env.DB && !/^Mozilla\//i.test(ua)) {
+        try {
+          const hwid = (request.headers.get("x-hwid") || request.headers.get("hwid") ||
+            url.searchParams.get("hwid") || "").trim().slice(0, 100);
+          const id = await sha(hwid ? "hwid:" + hwid.toLowerCase() : "ua:" + ua);
+
+          if (await env.DB.get("block:" + id)) return blockedResponse();
+
+          ctx.waitUntil(logClient(env, id, hwid, ua.slice(0, 200)).catch(() => {}));
+        } catch (e) {
+          console.log("KV error:", e.message);
+        }
+      }
+
       return await handle();
     } catch (e) {
       return new Response(
@@ -16,6 +38,115 @@ export default {
     }
   }
 };
+
+async function sha(s) {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Пишем не чаще раза в час, чтобы не упереться в лимит записей KV
+async function logClient(env, id, hwid, ua) {
+  const key = "client:" + id;
+  const { metadata: old } = await env.DB.getWithMetadata(key);
+  if (old && old.ua === ua && Date.now() - old.seen < 3600000) return;
+  await env.DB.put(key, "1", { metadata: { hwid, ua, seen: Date.now() } });
+}
+
+function blockedResponse() {
+  const uri = "vless://00000000-0000-0000-0000-000000000000@127.0.0.1:1?type=tcp&security=none#" +
+    encodeURIComponent("⛔ Доступ отключён");
+  const bytes = new TextEncoder().encode(uri + "\n");
+  return new Response(btoa(String.fromCharCode(...bytes)), {
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Profile-Title": "wlvpn",
+      "Profile-Update-Interval": "1"
+    }
+  });
+}
+
+async function admin(request, env, url) {
+  if (!env.ADMIN_PASSWORD || !env.DB) {
+    return new Response("Задайте секрет ADMIN_PASSWORD и KV-привязку DB", { status: 500 });
+  }
+
+  // Basic Auth: логин любой, пароль из секрета
+  let pass = "";
+  try {
+    const decoded = atob((request.headers.get("authorization") || "").replace(/^Basic /i, ""));
+    const bytes = Uint8Array.from(decoded, c => c.charCodeAt(0));
+    const text = new TextDecoder().decode(bytes);
+    pass = text.slice(text.indexOf(":") + 1);
+  } catch (_) {}
+
+  if (await sha(pass) !== await sha(env.ADMIN_PASSWORD)) {
+    return new Response("Нужен пароль", {
+      status: 401,
+      headers: { "WWW-Authenticate": 'Basic realm="admin", charset="UTF-8"' }
+    });
+  }
+
+  if (request.method === "POST") {
+    // Защита от CSRF
+    if (request.headers.get("origin") !== url.origin) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const form = await request.formData();
+    const id = String(form.get("id") || "");
+    if (/^[0-9a-f]{64}$/.test(id)) {
+      if (form.get("action") === "block") await env.DB.put("block:" + id, "1");
+      if (form.get("action") === "unblock") await env.DB.delete("block:" + id);
+    }
+    return new Response(null, { status: 303, headers: { Location: "/admin" } });
+  }
+
+  async function listAll(prefix) {
+    const keys = [];
+    let cursor;
+    do {
+      const page = await env.DB.list({ prefix, cursor });
+      keys.push(...page.keys);
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+    return keys;
+  }
+
+  const [clients, blocks] = await Promise.all([listAll("client:"), listAll("block:")]);
+  const blocked = new Set(blocks.map(k => k.name.slice(6)));
+  const esc = s => String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+
+  const cards = clients
+    .sort((a, b) => (b.metadata?.seen || 0) - (a.metadata?.seen || 0))
+    .map(k => {
+      const id = k.name.slice(7);
+      const m = k.metadata || {};
+      const off = blocked.has(id);
+      const seen = m.seen
+        ? new Date(m.seen).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })
+        : "—";
+      return `<div class="card${off ? " off" : ""}">
+<b>${esc(m.hwid || "без HWID")}</b>
+<div>${esc(m.ua || "(пустой User-Agent)")}</div>
+<small>Был: ${esc(seen)} МСК · ${off ? "отключён" : "активен"}</small>
+<form method="post" action="/admin">
+<input type="hidden" name="id" value="${id}">
+<button name="action" value="${off ? "unblock" : "block"}">${off ? "Включить" : "Отключить"}</button>
+</form></div>`;
+    }).join("");
+
+  return new Response(`<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Админка</title><style>
+body{font-family:system-ui;background:#111;color:#eee;max-width:600px;margin:auto;padding:16px;word-break:break-all}
+.card{background:#1e1e1e;border-radius:12px;padding:12px;margin:10px 0}
+.off{border:1px solid #c44}
+small{color:#999}
+button{margin-top:8px;padding:10px 16px;border:0;border-radius:8px}
+</style></head><body><h2>Устройства: ${clients.length}</h2>${cards || "Пока пусто"}</body></html>`, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }
+  });
+}
 
 async function handle() {
   const HWID = "B0C68E06-4B2B-D6FB-56DA-4131018AC445";
