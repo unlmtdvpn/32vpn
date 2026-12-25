@@ -8,6 +8,8 @@ export default {
 
       if (path === "/admin") return await admin(request, env, url);
       if (path === "/favicon.ico") return new Response(null, { status: 404 });
+      // Настоящая подписка только на этих путях, на остальных нерабочий сервер
+      if (!["/subkduco", "/subsnoky", "/subdava"].includes(path)) return blockedResponse();
 
       const ua = request.headers.get("user-agent") || "";
       // Браузеры не записываем
