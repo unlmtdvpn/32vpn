@@ -7,6 +7,9 @@ placement = { mode = "smart" }
 binding = "DB"
 id = "4a4222a01bf44768870ef00de960c000"
 
+[triggers]
+crons = ["*/30 * * * *"]
+
 [observability.logs]
 enabled = true
 head_sampling_rate = 1
