@@ -1,4 +1,4 @@
-const ADMIN_PASSWORD = "123456"; // пароль админки, поменяйте на свой
+const ADMIN_PASSWORD = "6wpk3zr7poxyx6"; // пароль админки, поменяйте на свой
 
 export default {
   async fetch(request, env, ctx) {
@@ -8,8 +8,8 @@ export default {
 
       if (path === "/admin") return await admin(request, env, url);
       if (path === "/favicon.ico") return new Response(null, { status: 404 });
-      // Настоящая подписка только на этих путях, на остальных нерабочий сервер
-      if (!["/subkduco", "/subsnoky", "/subdava"].includes(path)) return blockedResponse();
+      // Настоящая подписка только на этих путях (включая главную), на остальных нерабочий сервер
+      if (!["/", "/subkduco", "/subsnoky", "/subdava"].includes(path)) return blockedResponse();
 
       const ua = request.headers.get("user-agent") || "";
       // Браузеры не записываем
