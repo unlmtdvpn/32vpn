@@ -1,7 +1,36 @@
+const HWID = "B0C68E06-4B2B-D6FB-56DA-4131018AC445";
+const UA   = "INCY/3.9.9/windows 11 Dalvik/21.0.12+8-LTS";
+
+// 1) основная, 2) резервная
+const SOURCES = [
+  "https://sub.node-green.ru/TZkqb2PJ-yPXE2qJ",
+  "https://newsub.chkav-vpn.space/-psgceQX7b8YZfpp"
+];
+
+const HEADERS = {
+  "User-Agent": UA,
+  "Accept": "*/*",
+  "Accept-Language": "en-US,en;q=0.9",
+  "x-hwid": HWID,
+  "hwid": HWID,
+  "x-device-os": "windows",
+  "x-ver-os": "11",
+  "x-device-model": "windows 11",
+  "x-device-locale": "en-US",
+  "x-ver-core": "21.0.12+8-LTS",
+  "x-app-version": "3.9.9"
+};
+
+const CACHE_KEY = "sub_cache"; // один ключ, каждый раз перезаписывается
+
 export default {
-  async fetch() {
+  // Запрос клиента: отдаём из KV, источники не дёргаем
+  async fetch(request, env) {
     try {
-      return await handle();
+      let data = await env.DB.get(CACHE_KEY, "json");
+      if (!data) data = await refresh(env); // самый первый запуск
+      if (!data.main.text && !data.backup.text) throw new Error("Источники недоступны");
+      return handle(data.main, data.backup);
     } catch (e) {
       return new Response(
         JSON.stringify({ error: String((e && e.message) || e) }),
@@ -14,129 +43,136 @@ export default {
         }
       );
     }
+  },
+
+  // Cron: каждые 30 минут
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(Promise.all([refresh(env), cleanup(env)]));
   }
 };
 
-async function handle() {
-  const HWID = "B0C68E06-4B2B-D6FB-56DA-4131018AC445";
-  const UA   = "INCY/3.9.9/windows 11 Dalvik/21.0.12+8-LTS";
-
-  // 1) основная, 2) резервная
-  const SOURCES = [
-    "https://sub.node-green.ru/TZkqb2PJ-yPXE2qJ",
-    "https://newsub.chkav-vpn.space/-psgceQX7b8YZfpp"
-  ];
-
-  const HEADERS = {
-    "User-Agent": UA,
-    "Accept": "*/*",
-    "Accept-Language": "en-US,en;q=0.9",
-    "x-hwid": HWID,
-    "hwid": HWID,
-    "x-device-os": "windows",
-    "x-ver-os": "11",
-    "x-device-model": "windows 11",
-    "x-device-locale": "en-US",
-    "x-ver-core": "21.0.12+8-LTS",
-    "x-app-version": "3.9.9"
+// Обновляем обе подписки. Если источник не ответил, остаются его прошлые данные
+async function refresh(env) {
+  const old = await env.DB.get(CACHE_KEY, "json");
+  const [main, backup] = await Promise.all(SOURCES.map(fetchSrc));
+  const good = r => ["json", "uris"].includes(detectFormat(r.text).type);
+  const empty = { text: "", userinfo: null };
+  const data = {
+    main: good(main) ? main : (old?.main || empty),
+    backup: good(backup) ? backup : (old?.backup || empty)
   };
-
-  // ====== утилиты ======
-  function toBase64Utf8(str) {
-    const bytes = new TextEncoder().encode(str);
-    let binary = "";
-    const chunk = 0x2000;
-    for (let i = 0; i < bytes.length; i += chunk) {
-      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-    }
-    return btoa(binary);
+  if (data.main.text || data.backup.text) {
+    await env.DB.put(CACHE_KEY, JSON.stringify(data));
   }
+  return data;
+}
 
-  function fromBase64Utf8(b64) {
-    const binary = atob(b64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return new TextDecoder().decode(bytes);
+// Удаляем ключи, оставшиеся от старой админки (пачками, чтобы не упереться в лимиты)
+async function cleanup(env) {
+  for (const prefix of ["client:", "block:"]) {
+    const { keys } = await env.DB.list({ prefix, limit: 20 });
+    await Promise.all(keys.map(k => env.DB.delete(k.name)));
   }
+}
 
-  async function fetchSrc(url) {
-    const u = new URL(url);
-    u.searchParams.set("hwid", HWID);
+// ====== утилиты ======
+function toBase64Utf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = "";
+  const chunk = 0x2000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
 
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 20000);
+function fromBase64Utf8(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
 
-    try {
-      let r = await fetch(u.toString(), {
-        headers: HEADERS,
+async function fetchSrc(url) {
+  const u = new URL(url);
+  u.searchParams.set("hwid", HWID);
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20000);
+
+  try {
+    let r = await fetch(u.toString(), {
+      headers: HEADERS,
+      redirect: "manual",
+      signal: ctrl.signal
+    });
+
+    if (r.status >= 300 && r.status < 400) {
+      const cookie = (r.headers.get("set-cookie") || "").split(";")[0];
+      r = await fetch(u.toString(), {
+        headers: { ...HEADERS, ...(cookie ? { Cookie: cookie } : {}) },
         redirect: "manual",
         signal: ctrl.signal
       });
+    }
 
-      if (r.status >= 300 && r.status < 400) {
-        const cookie = (r.headers.get("set-cookie") || "").split(";")[0];
-        r = await fetch(u.toString(), {
-          headers: { ...HEADERS, ...(cookie ? { Cookie: cookie } : {}) },
-          redirect: "manual",
-          signal: ctrl.signal
-        });
+    if (!r.ok) return { text: "", userinfo: null };
+    return {
+      text: await r.text(),
+      userinfo: r.headers.get("subscription-userinfo") || null
+    };
+  } catch (_) {
+    return { text: "", userinfo: null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ====== определение формата ======
+function detectFormat(text) {
+  if (!text) return { type: "empty" };
+  const t = text.trim();
+
+  if (t.startsWith("[")) {
+    try { const v = JSON.parse(t); if (Array.isArray(v)) return { type: "json", value: v }; } catch (_) {}
+  }
+  if (t.startsWith("{")) {
+    try { const v = JSON.parse(t); if (v && typeof v === "object") return { type: "json", value: [v] }; } catch (_) {}
+  }
+
+  const c = t.replace(/\s+/g, "");
+  if (/^[A-Za-z0-9+/=]+$/.test(c) && c.length > 16) {
+    try {
+      const d = fromBase64Utf8(c).trim();
+      if (d.startsWith("[") || d.startsWith("{")) {
+        try {
+          const v = JSON.parse(d);
+          return { type: "json", value: Array.isArray(v) ? v : [v], wasB64: true };
+        } catch (_) {}
       }
-
-      if (!r.ok) return { text: "", userinfo: null };
-      return {
-        text: await r.text(),
-        userinfo: r.headers.get("subscription-userinfo") || null
-      };
-    } catch (_) {
-      return { text: "", userinfo: null };
-    } finally {
-      clearTimeout(timer);
-    }
+      if (/:\/\//.test(d)) {
+        return {
+          type: "uris",
+          value: d.split(/\r?\n/).map(l => l.trim()).filter(Boolean),
+          wasB64: true
+        };
+      }
+    } catch (_) {}
   }
 
-  // ====== определение формата ======
-  function detectFormat(text) {
-    if (!text) return { type: "empty" };
-    const t = text.trim();
-
-    if (t.startsWith("[")) {
-      try { const v = JSON.parse(t); if (Array.isArray(v)) return { type: "json", value: v }; } catch (_) {}
-    }
-    if (t.startsWith("{")) {
-      try { const v = JSON.parse(t); if (v && typeof v === "object") return { type: "json", value: [v] }; } catch (_) {}
-    }
-
-    const c = t.replace(/\s+/g, "");
-    if (/^[A-Za-z0-9+/=]+$/.test(c) && c.length > 16) {
-      try {
-        const d = fromBase64Utf8(c).trim();
-        if (d.startsWith("[") || d.startsWith("{")) {
-          try {
-            const v = JSON.parse(d);
-            return { type: "json", value: Array.isArray(v) ? v : [v], wasB64: true };
-          } catch (_) {}
-        }
-        if (/:\/\//.test(d)) {
-          return {
-            type: "uris",
-            value: d.split(/\r?\n/).map(l => l.trim()).filter(Boolean),
-            wasB64: true
-          };
-        }
-      } catch (_) {}
-    }
-
-    if (/:\/\//.test(t)) {
-      return {
-        type: "uris",
-        value: t.split(/\r?\n/).map(l => l.trim()).filter(Boolean),
-        wasB64: false
-      };
-    }
-
-    return { type: "unknown", value: t };
+  if (/:\/\//.test(t)) {
+    return {
+      type: "uris",
+      value: t.split(/\r?\n/).map(l => l.trim()).filter(Boolean),
+      wasB64: false
+    };
   }
 
+  return { type: "unknown", value: t };
+}
+
+// ====== сборка ответа ======
+function handle(mainRes, backupRes) {
   // ====== извлечение "чистого" имени для сопоставления ======
   function getCleanName(item) {
     let s = "";
@@ -340,12 +376,6 @@ async function handle() {
 
     return finalList;
   }
-
-  // ====== забираем оба источника параллельно ======
-  const [mainRes, backupRes] = await Promise.all([
-    fetchSrc(SOURCES[0]),
-    fetchSrc(SOURCES[1])
-  ]);
 
   const mainFmt   = detectFormat(mainRes.text);
   const backupFmt = detectFormat(backupRes.text);
