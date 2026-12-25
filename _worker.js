@@ -377,6 +377,60 @@ function handle(mainRes, backupRes) {
     return finalList;
   }
 
+  // ====== убираем serverDescription ======
+  function stripDescription(item) {
+    if (typeof item === "string") {
+      if (!item.includes("://")) return item;
+      return item
+        .replace(/([?&])serverDescription=[^&#]*&?/gi, "$1")
+        .replace(/(%3F|%26)serverDescription(%3D|=)[^&#]*/gi, "")
+        .replace(/[?&](?=#|$)/, "");
+    }
+    if (Array.isArray(item)) return item.map(stripDescription);
+    if (item && typeof item === "object") {
+      return Object.fromEntries(Object.entries(item)
+        .filter(([k]) => k.toLowerCase() !== "serverdescription")
+        .map(([k, v]) => [k, stripDescription(v)]));
+    }
+    return item;
+  }
+
+  // ====== группировка по локациям и нумерация #1 #2 #3 ======
+  function getName(item) {
+    if (typeof item !== "string") return item?.remarks || "";
+    if (!item.includes("://") || !item.includes("#")) return "";
+    const frag = item.slice(item.indexOf("#") + 1);
+    try { return decodeURIComponent(frag); } catch (_) { return frag; }
+  }
+
+  function setName(item, name) {
+    if (typeof item !== "string") return { ...item, remarks: name };
+    return item.slice(0, item.indexOf("#") + 1) + encodeURIComponent(name);
+  }
+
+  function groupByLocation(list) {
+    const groups = new Map(); // порядок групп = порядок первого появления
+    list.forEach((item, i) => {
+      const name = getName(item);
+      const location = /авто|auto|самый быстрый/i.test(name) ? "" : getCleanName(name && "#" + encodeURIComponent(name));
+      const lte = /lte/i.test(name);
+      // Авто и серверы без локации оставляем как есть
+      const key = location ? location + (lte ? " lte" : "") : "single:" + i;
+      if (!groups.has(key)) groups.set(key, { location, lte, items: [] });
+      groups.get(key).items.push(item);
+    });
+
+    return [...groups.values()].flatMap(({ location, lte, items }) => {
+      if (!location) return items;
+      const first = getName(items[0]);
+      const flag = first.match(/[\u{1F1E6}-\u{1F1FF}]{2}/u)?.[0] || "";
+      const keep = new Set(location.split(" "));
+      const words = first.split(/[^\p{L}\p{N}]+/u).filter(w => keep.has(w.toLowerCase()));
+      const base = [flag, ...new Set(words), lte ? "LTE" : ""].filter(Boolean).join(" ");
+      return items.map((item, n) => setName(item, `${base} #${n + 1}`));
+    });
+  }
+
   const mainFmt   = detectFormat(mainRes.text);
   const backupFmt = detectFormat(backupRes.text);
 
@@ -391,7 +445,7 @@ function handle(mainRes, backupRes) {
   };
 
   if (mainFmt.type === "uris") {
-    const mainList = [...mainFmt.value];
+    const mainList = stripDescription(mainFmt.value);
     let backupList = [];
     
     if (backupFmt.type === "uris") {
@@ -404,15 +458,15 @@ function handle(mainRes, backupRes) {
     }
 
     // Фильтруем "Авто" из резерва
-    const validBackups = backupList.filter(l => !isAuto(l));
-    const merged = mergeLists(mainList, validBackups);
+    const validBackups = stripDescription(backupList).filter(l => !isAuto(l));
+    const merged = groupByLocation(mergeLists(mainList, validBackups));
     
     const joined = merged.join("\n") + "\n";
     output = mainFmt.wasB64 ? toBase64Utf8(joined) : joined;
     contentType = "text/plain; charset=utf-8";
 
   } else if (mainFmt.type === "json") {
-    const mainList = [...mainFmt.value];
+    const mainList = stripDescription(mainFmt.value);
     let backupList = [];
 
     if (backupFmt.type === "json") {
@@ -427,8 +481,8 @@ function handle(mainRes, backupRes) {
     }
 
     // Фильтруем "Авто" из резерва
-    const validBackups = backupList.filter(c => !isAuto(c));
-    const merged = mergeLists(mainList, validBackups);
+    const validBackups = stripDescription(backupList).filter(c => !isAuto(c));
+    const merged = groupByLocation(mergeLists(mainList, validBackups));
 
     output = JSON.stringify(merged, null, 2);
     contentType = "application/json; charset=utf-8";
