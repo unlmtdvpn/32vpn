@@ -1,79 +1,57 @@
 const HWID = "B0C68E06-4B2B-D6FB-56DA-4131018AC445";
 const UA   = "INCY/3.9.9/windows 11 Dalvik/21.0.12+8-LTS";
-
-// 1) основная, 2) резервная
 const SOURCES = [
   "https://sub.node-green.ru/TZkqb2PJ-yPXE2qJ",
   "https://newsub.chkav-vpn.space/-psgceQX7b8YZfpp"
 ];
-
 const HEADERS = {
   "User-Agent": UA,
   "Accept": "*/*",
-  "Accept-Language": "en-US,en;q=0.9",
-  "x-hwid": HWID,
   "hwid": HWID,
-  "x-device-os": "windows",
-  "x-ver-os": "11",
-  "x-device-model": "windows 11",
-  "x-device-locale": "en-US",
-  "x-ver-core": "21.0.12+8-LTS",
+  "x-hwid": HWID,
   "x-app-version": "3.9.9"
 };
-
-const CACHE_KEY = "sub_cache"; // один ключ, каждый раз перезаписывается
+const CACHE_KEY = "sub_cache";
 
 export default {
-  // Запрос клиента: отдаём из KV, источники не дёргаем
   async fetch(request, env) {
     try {
       let data = await env.DB.get(CACHE_KEY, "json");
-      if (!data) data = await refresh(env); // самый первый запуск
-      if (!data.main.text && !data.backup.text) throw new Error("Источники недоступны");
+      if (!data) data = await refresh(env);
       return handle(data.main, data.backup);
     } catch (e) {
-      return new Response(
-        JSON.stringify({ error: String((e && e.message) || e) }),
-        {
-          status: 500,
-          headers: {
-            "Content-Type": "application/json; charset=utf-8",
-            "Access-Control-Allow-Origin": "*"
-          }
-        }
-      );
+      return new Response(JSON.stringify({ error: e.message }), { status: 500 });
     }
   },
-
-  // Cron: каждые 30 минут
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(Promise.all([refresh(env), cleanup(env)]));
+    ctx.waitUntil(refresh(env));
   }
 };
 
-// Обновляем обе подписки. Если источник не ответил, остаются его прошлые данные
-async function refresh(env) {
-  const old = await env.DB.get(CACHE_KEY, "json");
-  const [main, backup] = await Promise.all(SOURCES.map(fetchSrc));
-  const good = r => ["json", "uris"].includes(detectFormat(r.text).type);
-  const empty = { text: "", userinfo: null };
-  const data = {
-    main: good(main) ? main : (old?.main || empty),
-    backup: good(backup) ? backup : (old?.backup || empty)
-  };
-  if (data.main.text || data.backup.text) {
-    await env.DB.put(CACHE_KEY, JSON.stringify(data));
+async function fetchSrc(url) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000); // Оптимизировано
+  try {
+    const r = await fetch(url + "?hwid=" + HWID, { headers: HEADERS, signal: ctrl.signal });
+    if (!r.ok) return { text: "", userinfo: null };
+    return { text: await r.text(), userinfo: r.headers.get("subscription-userinfo") };
+  } catch (e) {
+    console.error("Fetch failed:", url, e.message);
+    return { text: "", userinfo: null };
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+async function refresh(env) {
+  const [main, backup] = await Promise.all(SOURCES.map(fetchSrc));
+  const data = { main, backup };
+  if (main.text || backup.text) await env.DB.put(CACHE_KEY, JSON.stringify(data));
   return data;
 }
 
-// Удаляем ключи, оставшиеся от старой админки (пачками, чтобы не упереться в лимиты)
-async function cleanup(env) {
-  for (const prefix of ["client:", "block:"]) {
-    const { keys } = await env.DB.list({ prefix, limit: 20 });
-    await Promise.all(keys.map(k => env.DB.delete(k.name)));
-  }
-}
+// ... остальной код (handle, detectFormat и т.д. остаются без изменений)
+// (Не забудь вставить функции handle и утилиты из твоего старого файла ниже)
 
 // ====== утилиты ======
 function toBase64Utf8(str) {
