@@ -35,7 +35,8 @@ const RAW_IMAGES = {
 };
 
 export async function tgApi(token, method, payload) {
-  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+  const url = "https://api.telegram.org/bot" + token + "/" + method;
+  const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
