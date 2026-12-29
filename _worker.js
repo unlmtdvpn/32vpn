@@ -18,12 +18,6 @@ const SUBS_KEY = "subscriptions_db";
 const WEBHOOK_LOGS_KEY = "tg_webhook_logs";
 const DEFAULT_SUB_ID = "default_sub";
 
-const MB_BYTES = 1024 * 1024;
-const GB_BYTES = 1024 * 1024 * 1024;
-const BASE_TRAFFIC_GB = 10;
-const DAILY_TRAFFIC_GB = 2;
-const REFRESH_TRAFFIC_MB = 100; // ~0.1 GB за обновление
-
 export default {
   async fetch(request, env) {
     try {
@@ -125,11 +119,9 @@ export default {
         });
       }
 
-      // 8. Начисление персонального трафика (раз в день +2 ГБ, при каждом обновлении +100 МБ)
-      // 8. Начисление персонального трафика (убрано — безлимитный режим)
       await saveSubscriptions(env, subs);
 
-      // 9. Получение кэшированных конфигов или обновление
+      // 8. Получение кэшированных конфигов или обновление
       let data = await env.DB.get(CACHE_KEY, "json");
       if (!data) {
         data = await refresh(env, settings.sources);
@@ -149,33 +141,6 @@ export default {
     ctx.waitUntil(refresh(env, settings.sources));
   }
 };
-
-function getTodayKey() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function applyAccountTraffic(sub, { isRefresh = false } = {}) {
-  if (!sub || typeof sub !== "object") return sub;
-  const today = getTodayKey();
-
-  if (typeof sub.traffic_total_bytes !== "number" || sub.traffic_total_bytes <= 0) {
-    sub.traffic_total_bytes = BASE_TRAFFIC_GB * GB_BYTES;
-  }
-  if (typeof sub.traffic_used_bytes !== "number" || sub.traffic_used_bytes < 0) {
-    sub.traffic_used_bytes = 0;
-  }
-
-  if (sub.last_traffic_day !== today) {
-    sub.traffic_total_bytes += DAILY_TRAFFIC_GB * GB_BYTES;
-    sub.last_traffic_day = today;
-  }
-
-  if (isRefresh) {
-    sub.traffic_total_bytes += REFRESH_TRAFFIC_MB * MB_BYTES;
-  }
-
-  return sub;
-}
 
 function simpleHash(str) {
   let hash = 0;
@@ -227,9 +192,6 @@ async function getSubscriptions(env) {
         enabled: true,
         max_devices: 5,
         devices: [],
-        traffic_used_bytes: 0,
-        traffic_total_bytes: BASE_TRAFFIC_GB * GB_BYTES,
-        last_traffic_day: getTodayKey(),
         created_at: Date.now()
       };
       await env.DB.put(SUBS_KEY, JSON.stringify(subs));
@@ -556,17 +518,12 @@ function handleSub(mainRes, backupRes, sub = null) {
     contentType = "text/plain; charset=utf-8";
   }
 
-  // Персональный Subscription-Userinfo вместо общего 400 ГБ от источника
-  const expireSec = sub?.expire_at ? Math.floor(Number(sub.expire_at) / 1000) : 0;
-  const usedBytes = Math.max(0, Math.floor(Number(sub?.traffic_used_bytes || 0)));
-  const totalBytes = Math.max(
-    BASE_TRAFFIC_GB * GB_BYTES,
   // Безлимитный Subscription-Userinfo (total=0 понимают Happ / Incy)
   const expireSec = sub?.expire_at ? Math.floor(Number(sub.expire_at) / 1000) : 0;
   const userinfo = [
-    `upload=0`,
-    `download=0`,
-    `total=0`,
+    "upload=0",
+    "download=0",
+    "total=0",
     ...(expireSec > 0 ? [`expire=${expireSec}`] : [])
   ].join("; ");
 
