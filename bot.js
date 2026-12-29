@@ -11,15 +11,19 @@ export const BOT_USERNAME = "vpnwlproxy_bot";
 export const BRAND_NAME = "WLVPN 🎄❄️";
 export const REFERRAL_BONUS_DAYS = 3;
 export const TRIAL_DAYS = 3;
+
 const TG_STATE_PREFIX = "tg_state_";
 const PROMOS_KEY = "promo_codes_db";
 const DAY_MS = 24 * 60 * 60 * 1000;
+const GB_BYTES = 1024 * 1024 * 1024;
+const BASE_TRAFFIC_GB = 10;
+const DAILY_TRAFFIC_GB = 2;
 
 const RAW_IMAGES = {
-  main: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image1.jpeg",
-  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image2.jpeg",
-  plans: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image3.jpeg",
-  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image4.jpeg"
+  main: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image1.jpeg",
+  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image2.jpeg",
+  plans: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image3.jpeg",
+  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image4.jpeg"
 };
 
 export async function tgApi(token, method, payload) {
@@ -77,6 +81,37 @@ export function findSubByTgUser(subs, username, userId) {
     }
   }
   return null;
+}
+
+function getTodayKey() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function ensureDailyTraffic(sub) {
+  if (!sub || typeof sub !== "object") return false;
+  let changed = false;
+  const today = getTodayKey();
+
+  if (typeof sub.traffic_total_bytes !== "number" || sub.traffic_total_bytes <= 0) {
+    sub.traffic_total_bytes = BASE_TRAFFIC_GB * GB_BYTES;
+    changed = true;
+  }
+  if (typeof sub.traffic_used_bytes !== "number" || sub.traffic_used_bytes < 0) {
+    sub.traffic_used_bytes = 0;
+    changed = true;
+  }
+  if (sub.last_traffic_day !== today) {
+    sub.traffic_total_bytes += DAILY_TRAFFIC_GB * GB_BYTES;
+    sub.last_traffic_day = today;
+    changed = true;
+  }
+  return changed;
+}
+
+function formatBytes(bytes) {
+  const b = Math.max(0, Number(bytes) || 0);
+  if (b >= GB_BYTES) return `${(b / GB_BYTES).toFixed(2)} ГБ`;
+  return `${Math.round(b / (1024 * 1024))} МБ`;
 }
 
 function formatExpire(ts) {
@@ -245,13 +280,9 @@ async function fetchPhotoFormData(chatId, photoUrl, caption, replyMarkup) {
       headers: { "User-Agent": "WLVPN-Bot/1.0" },
       signal: ctrl.signal
     });
-    if (!res.ok) {
-      return { ok: false, reason: `fetch_status_${res.status}` };
-    }
+    if (!res.ok) return { ok: false, reason: `fetch_status_${res.status}` };
     const buf = await res.arrayBuffer();
-    if (!buf || buf.byteLength === 0) {
-      return { ok: false, reason: "fetch_empty_body" };
-    }
+    if (!buf || buf.byteLength === 0) return { ok: false, reason: "fetch_empty_body" };
     const contentType = res.headers.get("content-type") || "image/jpeg";
     const ext = contentType.includes("png") ? "png" : "jpeg";
     const blob = new Blob([buf], { type: contentType });
@@ -261,9 +292,7 @@ async function fetchPhotoFormData(chatId, photoUrl, caption, replyMarkup) {
     fd.append("photo", blob, `screen.${ext}`);
     fd.append("caption", caption);
     fd.append("parse_mode", "Markdown");
-    if (replyMarkup) {
-      fd.append("reply_markup", JSON.stringify(replyMarkup));
-    }
+    if (replyMarkup) fd.append("reply_markup", JSON.stringify(replyMarkup));
     return { ok: true, formData: fd };
   } catch (e) {
     return { ok: false, reason: `fetch_error:${e?.message || e}` };
@@ -365,6 +394,7 @@ function ensureUserSub(subs, tgId, username, displayName, defaultDays = 0) {
     if (displayName) existing.sub.name = displayName;
     if (!Array.isArray(existing.sub.devices)) existing.sub.devices = [];
     if (!existing.sub.max_devices) existing.sub.max_devices = 5;
+    ensureDailyTraffic(existing.sub);
     return existing;
   }
 
@@ -378,6 +408,9 @@ function ensureUserSub(subs, tgId, username, displayName, defaultDays = 0) {
     enabled: true,
     max_devices: 5,
     devices: [],
+    traffic_used_bytes: 0,
+    traffic_total_bytes: BASE_TRAFFIC_GB * GB_BYTES,
+    last_traffic_day: getTodayKey(),
     expire_at: defaultDays > 0 ? now + defaultDays * DAY_MS : 0,
     created_at: now
   };
@@ -390,6 +423,22 @@ function extendSubDays(sub, days) {
   const next = base + Number(days) * DAY_MS;
   sub.expire_at = Math.max(now, next);
   sub.enabled = true;
+}
+
+function buildNeedSubPromoResponse(trialAlreadyUsed) {
+  const rows = [];
+  if (!trialAlreadyUsed) {
+    rows.push([{ text: `🎁 Пробный период (${TRIAL_DAYS} дн.)`, callback_data: "claim_trial" }]);
+  }
+  rows.push([{ text: "🛒 Тарифы", callback_data: "menu_plans" }]);
+  rows.push([{ text: "⬅️ Назад", callback_data: "menu_main" }]);
+  return {
+    text:
+      `🎟 *Промокоды*\n\n` +
+      `Сначала оформите ${trialAlreadyUsed ? "подписку" : "пробный доступ или подписку"}, ` +
+      `чтобы бонусные дни не сгорели впустую.`,
+    replyMarkup: { inline_keyboard: rows }
+  };
 }
 
 export async function handleTelegramWebhook(request, env, origin, deps) {
@@ -415,9 +464,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
     }
 
     const update = await request.json().catch(() => null);
-    if (!update) {
-      return new Response("OK", { status: 200 });
-    }
+    if (!update) return new Response("OK", { status: 200 });
 
     if (update.pre_checkout_query) {
       await tgApi(token, "answerPreCheckoutQuery", {
@@ -449,7 +496,8 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
         text:
           `✅ *Оплата прошла!* (${escapeTgMarkdown(BRAND_NAME)})\n\n` +
           `Тариф: *${escapeTgMarkdown(plan.title)}*\n` +
-          `Действует до: *${escapeTgMarkdown(formatExpire(sub.expire_at))}*\n\n` +
+          `Действует до: *${escapeTgMarkdown(formatExpire(sub.expire_at))}*\n` +
+          `Трафик: *${formatBytes(sub.traffic_used_bytes)} / ${formatBytes(sub.traffic_total_bytes)}*\n\n` +
           `Ссылка подписки:\n\`${subUrl}\``,
         reply_markup: getMainKeyboard(true)
       });
@@ -470,9 +518,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       if (!chatId) return new Response("OK", { status: 200 });
 
       if (data.startsWith("adm_")) {
-        if (!isAdminUser(from)) {
-          return new Response("OK", { status: 200 });
-        }
+        if (!isAdminUser(from)) return new Response("OK", { status: 200 });
 
         if (data === "adm_close") {
           await clearUserState(env, tgId);
@@ -594,6 +640,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
             `TG: ${s.tg_username ? `@${escapeTgMarkdown(s.tg_username)}` : "—"} (ID: \`${escapeTgMarkdown(s.tg_id || "—")}\`)\n` +
             `Статус: *${s.enabled === false ? "Выключена" : "Активна"}*\n` +
             `До: *${escapeTgMarkdown(formatExpire(s.expire_at))}*\n` +
+            `Трафик: *${formatBytes(s.traffic_used_bytes || 0)} / ${formatBytes(s.traffic_total_bytes || BASE_TRAFFIC_GB * GB_BYTES)}*\n` +
             `Устройств: *${devs.length}/${s.max_devices || 5}*`;
 
           const kb = {
@@ -743,6 +790,10 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       const found = findSubByTgUser(subs, username, tgId);
       const hasSub = Boolean(found);
 
+      if (found && ensureDailyTraffic(found.sub)) {
+        await saveSubscriptions(env, subs);
+      }
+
       if (data === "claim_trial") {
         const trialFlagKey = `trial_used_${tgId}`;
         const alreadyUsed = await env.DB.get(trialFlagKey);
@@ -767,7 +818,8 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           chatId,
           messageId,
           `🎁 *Пробный период активирован!* (+${TRIAL_DAYS} дн.)\n\n` +
-            `Действует до: *${escapeTgMarkdown(formatExpire(sub.expire_at))}*\n\n` +
+            `Действует до: *${escapeTgMarkdown(formatExpire(sub.expire_at))}*\n` +
+            `Трафик: *${formatBytes(sub.traffic_used_bytes)} / ${formatBytes(sub.traffic_total_bytes)}*\n\n` +
             `Ссылка подписки:\n\`${subUrl}\``,
           getMainKeyboard(true),
           null,
@@ -785,11 +837,14 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
                   ? "Истекла ⌛"
                   : `Активна ✅ (до ${formatExpire(found.sub.expire_at)})`))
           : "Нет подписки";
+        const trafficLine = found
+          ? `\nТрафик: *${formatBytes(found.sub.traffic_used_bytes)} / ${formatBytes(found.sub.traffic_total_bytes)}* (+${DAILY_TRAFFIC_GB} ГБ/день)`
+          : "";
         await renderScreen(
           token,
           chatId,
           messageId,
-          `🚀 *${escapeTgMarkdown(BRAND_NAME)} — главное меню*\n\nСтатус: *${escapeTgMarkdown(statusText)}*`,
+          `🚀 *${escapeTgMarkdown(BRAND_NAME)} — главное меню*\n\nСтатус: *${escapeTgMarkdown(statusText)}*${trafficLine}`,
           getMainKeyboard(hasSub),
           RAW_IMAGES.main,
           logFn
@@ -812,6 +867,14 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       }
 
       if (data === "menu_promo") {
+        if (!found) {
+          await clearUserState(env, tgId);
+          const alreadyUsed = Boolean(await env.DB.get(`trial_used_${tgId}`));
+          const prompt = buildNeedSubPromoResponse(alreadyUsed);
+          await renderScreen(token, chatId, messageId, prompt.text, prompt.replyMarkup, null, logFn);
+          return new Response("OK", { status: 200 });
+        }
+
         await setUserState(env, tgId, { action: "redeem_promo" });
         await renderScreen(
           token,
@@ -831,12 +894,11 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
             token,
             chatId,
             messageId,
-            `📋 *Моя подписка*\n\nАктивной подписки пока нет. Выбери тариф, активируй промокод или возьми пробный период.`,
+            `📋 *Моя подписка*\n\nАктивной подписки пока нет. Выбери тариф или возьми пробный период.`,
             {
               inline_keyboard: [
                 [{ text: "🛒 Тарифы", callback_data: "menu_plans" }],
                 [{ text: `🎁 Пробный период (${TRIAL_DAYS} дн.)`, callback_data: "claim_trial" }],
-                [{ text: "🎟 Промокоды", callback_data: "menu_promo" }],
                 [{ text: "⬅️ Назад", callback_data: "menu_main" }]
               ]
             },
@@ -854,6 +916,8 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           `📋 *Моя подписка*\n\n` +
             `Статус: *${found.sub.enabled === false ? "Выключена 🔴" : "Активна ✅"}*\n` +
             `Действует до: *${escapeTgMarkdown(formatExpire(found.sub.expire_at))}*\n` +
+            `Трафик: *${formatBytes(found.sub.traffic_used_bytes)} / ${formatBytes(found.sub.traffic_total_bytes)}*\n` +
+            `Бонус: *+${DAILY_TRAFFIC_GB} ГБ/день* и *+0.1 ГБ* за обновление\n` +
             `Устройств: *${devs.length}/${found.sub.max_devices || 5}*\n\n` +
             `Ссылка:\n\`${subUrl}\``,
           getMySubKeyboard(),
@@ -988,21 +1052,16 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
     }
 
     const msg = update.message;
-    if (!msg?.text) {
-      return new Response("OK", { status: 200 });
-    }
+    if (!msg?.text) return new Response("OK", { status: 200 });
 
     const chatId = msg.chat.id;
     const from = msg.from || {};
     const tgId = String(from.id || chatId);
     const username = from.username || "";
-    const displayName = [from.first_name, from.last_name].filter(Boolean).join(" ") || (username ? `@${username}` : `User ${tgId}`);
     const text = msg.text.trim();
 
     if (/^\/admin\b/i.test(text)) {
-      if (!isAdminUser(from)) {
-        return new Response("OK", { status: 200 });
-      }
+      if (!isAdminUser(from)) return new Response("OK", { status: 200 });
       await clearUserState(env, tgId);
       const curSettings = await getSettings(env);
       const subs = await getSubscriptions(env);
@@ -1066,6 +1125,21 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
     }
 
     if (state?.action === "redeem_promo") {
+      const subs = await getSubscriptions(env);
+      const found = findSubByTgUser(subs, username, tgId);
+      if (!found) {
+        await clearUserState(env, tgId);
+        const alreadyUsed = Boolean(await env.DB.get(`trial_used_${tgId}`));
+        const prompt = buildNeedSubPromoResponse(alreadyUsed);
+        await tgApi(token, "sendMessage", {
+          chat_id: chatId,
+          text: prompt.text,
+          parse_mode: "Markdown",
+          reply_markup: prompt.replyMarkup
+        });
+        return new Response("OK", { status: 200 });
+      }
+
       const code = text.toUpperCase().replace(/\s+/g, "");
       const promos = await getPromos(env);
       const promo = promos[code];
@@ -1098,9 +1172,8 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
         return new Response("OK", { status: 200 });
       }
 
-      const subs = await getSubscriptions(env);
-      const { id: subId, sub } = ensureUserSub(subs, tgId, username, displayName, 0);
-      extendSubDays(sub, Number(promo.days || 1));
+      ensureDailyTraffic(found.sub);
+      extendSubDays(found.sub, Number(promo.days || 1));
       await saveSubscriptions(env, subs);
 
       promo.used_by = [...usedBy, tgId];
@@ -1108,13 +1181,14 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       await savePromos(env, promos);
       await clearUserState(env, tgId);
 
-      const subUrl = buildSubUrl(origin, subId);
+      const subUrl = buildSubUrl(origin, found.id);
       await tgApi(token, "sendMessage", {
         chat_id: chatId,
         parse_mode: "Markdown",
         text:
           `✅ Промокод \`${escapeTgMarkdown(code)}\` активирован (*+${promo.days} дней*).\n` +
-          `Действует до: *${escapeTgMarkdown(formatExpire(sub.expire_at))}*\n\n` +
+          `Действует до: *${escapeTgMarkdown(formatExpire(found.sub.expire_at))}*\n` +
+          `Трафик: *${formatBytes(found.sub.traffic_used_bytes)} / ${formatBytes(found.sub.traffic_total_bytes)}*\n\n` +
           `Ссылка подписки:\n\`${subUrl}\``,
         reply_markup: getMainKeyboard(true)
       });
@@ -1146,6 +1220,10 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       const found = findSubByTgUser(subs, username, tgId);
       const hasSub = Boolean(found);
 
+      if (found && ensureDailyTraffic(found.sub)) {
+        await saveSubscriptions(env, subs);
+      }
+
       const statusText = found
         ? (found.sub.enabled === false
             ? "Выключена 🔴"
@@ -1153,12 +1231,15 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
                 ? "Истекла ⌛"
                 : `Активна ✅ (до ${formatExpire(found.sub.expire_at)})`))
         : "Нет подписки";
+      const trafficLine = found
+        ? `\nТрафик: *${formatBytes(found.sub.traffic_used_bytes)} / ${formatBytes(found.sub.traffic_total_bytes)}* (+${DAILY_TRAFFIC_GB} ГБ/день)`
+        : "";
 
       await renderScreen(
         token,
         chatId,
         null,
-        `🚀 *${escapeTgMarkdown(BRAND_NAME)} — главное меню*\n\nСтатус: *${escapeTgMarkdown(statusText)}*`,
+        `🚀 *${escapeTgMarkdown(BRAND_NAME)} — главное меню*\n\nСтатус: *${escapeTgMarkdown(statusText)}*${trafficLine}`,
         getMainKeyboard(hasSub),
         RAW_IMAGES.main,
         logFn
