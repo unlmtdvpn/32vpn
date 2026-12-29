@@ -44,7 +44,6 @@ async function fetchSrc(url) {
       signal: ctrl.signal
     });
 
-    // Обработка редиректов
     if (r.status >= 300 && r.status < 400) {
       const cookie = (r.headers.get("set-cookie") || "").split(";")[0];
       r = await fetch(u.toString(), {
@@ -95,46 +94,24 @@ function fromBase64Utf8(b64) {
 function detectFormat(text) {
   if (!text) return { type: "empty" };
   const t = text.trim();
-
-  if (t.startsWith("[")) {
-    try { const v = JSON.parse(t); if (Array.isArray(v)) return { type: "json", value: v }; } catch (_) {}
-  }
-  if (t.startsWith("{")) {
-    try { const v = JSON.parse(t); if (v && typeof v === "object") return { type: "json", value: [v] }; } catch (_) {}
-  }
+  if (t.startsWith("[")) { try { const v = JSON.parse(t); if (Array.isArray(v)) return { type: "json", value: v }; } catch (_) {} }
+  if (t.startsWith("{")) { try { const v = JSON.parse(t); if (v && typeof v === "object") return { type: "json", value: [v] }; } catch (_) {} }
 
   const c = t.replace(/\s+/g, "");
   if (/^[A-Za-z0-9+/=]+$/.test(c) && c.length > 16) {
     try {
       const d = fromBase64Utf8(c).trim();
       if (d.startsWith("[") || d.startsWith("{")) {
-        try {
-          const v = JSON.parse(d);
-          return { type: "json", value: Array.isArray(v) ? v : [v], wasB64: true };
-        } catch (_) {}
+        try { const v = JSON.parse(d); return { type: "json", value: Array.isArray(v) ? v : [v], wasB64: true }; } catch (_) {}
       }
-      if (/:\/\//.test(d)) {
-        return {
-          type: "uris",
-          value: d.split(/\r?\n/).map(l => l.trim()).filter(Boolean),
-          wasB64: true
-        };
-      }
+      if (/:\/\//.test(d)) return { type: "uris", value: d.split(/\r?\n/).map(l => l.trim()).filter(Boolean), wasB64: true };
     } catch (_) {}
   }
-
-  if (/:\/\//.test(t)) {
-    return {
-      type: "uris",
-      value: t.split(/\r?\n/).map(l => l.trim()).filter(Boolean),
-      wasB64: false
-    };
-  }
-
+  if (/:\/\//.test(t)) return { type: "uris", value: t.split(/\r?\n/).map(l => l.trim()).filter(Boolean), wasB64: false };
   return { type: "unknown", value: t };
 }
 
-// ====== Основной обработчик (handle) ======
+// ====== Основной обработчик ======
 function handle(mainRes, backupRes) {
   function getCleanName(item) {
     let s = typeof item === 'string' ? (item.includes('#') ? decodeURIComponent(item.split('#').pop()) : "") : (item?.remarks || item?.tag || "");
@@ -171,16 +148,6 @@ function handle(mainRes, backupRes) {
     return `vless://${user.id}@${v.address}:${v.port}?${p.toString()}#${encodeURIComponent(cfg.remarks || "")}`;
   }
 
-  function vlessUriToXray(uri) {
-    try {
-      const parts = uri.replace("vless://", "").split("#");
-      const [userHost, query] = parts[0].split("?");
-      const [uuid, addrPort] = userHost.split("@");
-      const [address, port] = addrPort.split(":");
-      return { remarks: decodeURIComponent(parts[1] || ""), outbounds: [{ protocol: "vless", settings: { vnext: [{ address, port: parseInt(port), users: [{ id: uuid }] }] } }] };
-    } catch (_) { return null; }
-  }
-
   function mergeLists(mainList, backupList) {
     const finalList = [...mainList];
     const backupsByName = new Map();
@@ -191,7 +158,6 @@ function handle(mainRes, backupRes) {
         backupsByName.get(name).push(b);
       }
     });
-    
     finalList.forEach(m => {
       const mName = getCleanName(m);
       if (mName && backupsByName.has(mName)) {
@@ -230,6 +196,7 @@ function handle(mainRes, backupRes) {
     headers: { 
       "Content-Type": contentType, 
       "Access-Control-Allow-Origin": "*",
+      "Profile-Title": "vpn",
       "Subscription-Userinfo": (mainRes.userinfo || backupRes.userinfo || "").replace(/expire=\d+/i, "")
     } 
   });
