@@ -118,7 +118,7 @@ export default {
       // Все проверки пройдены — отдаём конфиги из кэша или обновляем
       let data = await env.DB.get(CACHE_KEY, "json");
       if (!data) data = await refresh(env, settings.sources);
-      return handleSub(data.main, data.backup);
+      return handleSub(data.main, data.backup, sub);
     } catch (e) {
       return new Response(JSON.stringify({ error: e.message }), {
         status: 500,
@@ -215,11 +215,12 @@ async function saveSubscriptions(env, subs) {
 
 // ====== Тарифы Telegram-бота ======
 const BOT_PLANS = [
-  { id: "1m", label: "1 месяц — 120 ₽", days: 30, price: 120 },
-  { id: "3m", label: "3 месяца — 340 ₽", days: 90, price: 340 },
-  { id: "6m", label: "6 месяцев — 620 ₽", days: 180, price: 620 },
-  { id: "12m", label: "1 год — 860 ₽", days: 365, price: 860 }
+  { id: "1m", label: "1 месяц — 120 ₽", period: "1 месяц", days: 30, price: 120 },
+  { id: "3m", label: "3 месяца — 340 ₽", period: "3 месяца", days: 90, price: 340 },
+  { id: "6m", label: "6 месяцев — 620 ₽", period: "6 месяцев", days: 180, price: 620 },
+  { id: "12m", label: "1 год — 860 ₽", period: "1 год", days: 365, price: 860 }
 ];
+const TG_SUPPORT_USERNAME = "snokyxyz";
 
 // ====== Telegram Bot API Helper ======
 async function tgApi(token, method, payload) {
@@ -383,42 +384,21 @@ async function handleTelegramWebhook(request, env, origin) {
         const planId = data.replace("buy_", "");
         const plan = BOT_PLANS.find(p => p.id === planId);
         if (plan) {
-          const now = Date.now();
-          if (!userSub) {
-            const subId = (from.username ? from.username.toLowerCase().replace(/[^a-z0-9_]/g, "") : `tg_${tgId}`) + "_" + Math.random().toString(36).slice(2, 6);
-            subs[subId] = {
-              id: subId,
-              name: `${displayName} (${username || "TG"})`,
-              tg_id: tgId,
-              tg_username: username,
-              plan: plan.label,
-              enabled: true,
-              max_devices: 5,
-              devices: [],
-              trial_used: true,
-              expire_at: now + plan.days * 24 * 60 * 60 * 1000,
-              created_at: now
-            };
-            userSub = subs[subId];
-          } else {
-            const baseTime = userSub.expire_at && userSub.expire_at > now ? userSub.expire_at : now;
-            userSub.expire_at = baseTime + plan.days * 24 * 60 * 60 * 1000;
-            userSub.plan = plan.label;
-            userSub.enabled = true;
-            if (username && !userSub.tg_username) userSub.tg_username = username;
-            if (!userSub.tg_id) userSub.tg_id = tgId;
-          }
-          await saveSubscriptions(env, subs);
+          const requestText = `Хочу купить подписку на "${plan.period}" "${plan.price} ₽"`;
+          const dmUrl = `https://t.me/${TG_SUPPORT_USERNAME}?text=${encodeURIComponent(requestText)}`;
 
           await tgApi(token, "sendMessage", {
             chat_id: chatId,
             text:
-              `✅ *Оформлен тариф: ${plan.label}*\n` +
-              `⏳ Подписка активна до: ${formatExpire(userSub.expire_at)}\n` +
-              `🔗 Ваша ссылка:\n\`${origin}/${userSub.id}\`\n\n` +
-              `_(Заглушка оплаты: для приёма реальных платежей подключите Telegram Payments / CryptoBot / ЮKassa перед активацией.)_`,
+              `📩 Для оформления тарифа *${plan.label}* отправьте сообщение в ЛС @${TG_SUPPORT_USERNAME}:\n\n` +
+              `\`${requestText}\``,
             parse_mode: "Markdown",
-            reply_markup: getMainKeyboard()
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: `✉️ Написать @${TG_SUPPORT_USERNAME}`, url: dmUrl }],
+                [{ text: "⬅️ Назад к тарифам", callback_data: "menu_buy" }]
+              ]
+            }
           });
         }
       }
@@ -808,7 +788,7 @@ function detectFormat(text) {
   return { type: "unknown", value: t };
 }
 
-function handleSub(mainRes, backupRes) {
+function handleSub(mainRes, backupRes, sub = null) {
   function getCleanName(item) {
     let s = typeof item === "string" ? (item.includes("#") ? decodeURIComponent(item.split("#").pop()) : "") : (item?.remarks || item?.tag || "");
     if (!s) return "";
@@ -895,12 +875,23 @@ function handleSub(mainRes, backupRes) {
     contentType = "application/json; charset=utf-8";
   }
 
+  // Формируем Subscription-Userinfo с expire в секундах из текущей подписки (если задан expire_at)
+  const rawUserinfo = mainRes.userinfo || backupRes.userinfo || "";
+  const baseUserinfo = rawUserinfo
+    .split(";")
+    .map(part => part.trim())
+    .filter(part => part && !/^expire=/i.test(part));
+  const expireSec = sub?.expire_at ? Math.floor(Number(sub.expire_at) / 1000) : 0;
+  if (expireSec > 0) {
+    baseUserinfo.push(`expire=${expireSec}`);
+  }
+
   return new Response(output, {
     headers: {
       "Content-Type": contentType,
       "Access-Control-Allow-Origin": "*",
       "Profile-Title": "vpn",
-      "Subscription-Userinfo": (mainRes.userinfo || backupRes.userinfo || "").replace(/expire=\d+/i, "")
+      "Subscription-Userinfo": baseUserinfo.join("; ")
     }
   });
 }
