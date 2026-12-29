@@ -7,6 +7,7 @@ const DEFAULT_UA = "INCY/3.9.9/windows 11 Dalvik/21.0.12+8-LTS";
 const CACHE_KEY = "sub_cache";
 const SETTINGS_KEY = "admin_settings";
 const SUBS_KEY = "subscriptions_db";
+const DEFAULT_SUB_ID = "default_sub";
 
 export default {
   async fetch(request, env) {
@@ -14,43 +15,80 @@ export default {
       const url = new URL(request.url);
       const path = url.pathname;
 
-      // Handle Admin Panel & Admin API
+      // Обработка админ-панели и API
       if (path.startsWith("/admin")) {
         return handleAdmin(request, env);
       }
 
-      // Main subscription endpoint (/)
       const settings = await getSettings(env);
-      
-      // 1. Check Global Master Switch
+
+      // 1. Проверка глобального рубильника
       if (!settings.global_enabled) {
-        return createDisabledResponse();
+        return createMessageResponse("Подписка отключена");
       }
 
-      // 2. Check User-Agent (Must be Happ or Incy)
+      // 2. Проверка User-Agent (должен быть Happ или Incy)
       const ua = request.headers.get("user-agent") || "";
       if (!/happ|incy/i.test(ua)) {
-        return createDisabledResponse();
+        return createMessageResponse("Подписка отключена");
       }
 
-      // 3. Check HWID
-      const hwid = url.searchParams.get("hwid") || request.headers.get("hwid") || request.headers.get("x-hwid") || "";
-      if (!hwid) {
-        return createDisabledResponse();
+      // 3. Определение токена подписки (если запрос на "/", используем созданную по умолчанию default_sub)
+      let subToken = url.searchParams.get("sub");
+      if (!subToken) {
+        if (path === "/" || path === "") {
+          subToken = DEFAULT_SUB_ID;
+        } else {
+          subToken = path.replace(/^\/+/, "");
+        }
       }
 
       const subs = await getSubscriptions(env);
-      const sub = subs[hwid];
-      if (!sub || !sub.enabled) {
-        return createDisabledResponse();
+
+      // Если подписка не найдена в базе
+      if (!subToken || !subs[subToken]) {
+        return createMessageResponse("Подписка не найдена");
       }
 
-      // All checks passed, serve subscription
+      const sub = subs[subToken];
+      if (!sub.enabled) {
+        return createMessageResponse("Подписка отключена");
+      }
+
+      // 4. Идентификация устройства (HWID или fallback на IP + хэш UA)
+      let hwid = url.searchParams.get("hwid") || request.headers.get("hwid") || request.headers.get("x-hwid");
+      if (!hwid) {
+        const ip = request.headers.get("cf-connecting-ip") || "unknown-ip";
+        hwid = ip + "_" + simpleHash(ua);
+      }
+
+      if (!Array.isArray(sub.devices)) {
+        sub.devices = [];
+      }
+
+      // 5. Проверка лимита устройств (по умолчанию 5 на подписку)
+      const maxDevices = Number(sub.max_devices) > 0 ? Number(sub.max_devices) : 5;
+      const isAlreadyRegistered = sub.devices.includes(hwid);
+
+      if (!isAlreadyRegistered) {
+        if (sub.devices.length >= maxDevices) {
+          // Лимит достигнут — отдаём 1 нерабочий сервер "Лимит устройств"
+          return createMessageResponse("Лимит устройств");
+        }
+        // Регистрируем новое устройство
+        sub.devices.push(hwid);
+        await saveSubscriptions(env, subs);
+      }
+
+      // Все проверки пройдены — отдаём конфиги из кэша или обновляем
       let data = await env.DB.get(CACHE_KEY, "json");
       if (!data) data = await refresh(env, settings.sources);
       return handleSub(data.main, data.backup);
     } catch (e) {
-      return new Response(JSON.stringify({ error: e.message }), { status: 500, headers: { "Content-Type": "application/json" } });
+      return new Response(JSON.stringify({ error: e.message }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" }
+      });
     }
   },
 
@@ -60,7 +98,17 @@ export default {
   }
 };
 
-// ====== Settings & Subscriptions Management in KV ======
+// ====== Простой хэш для резервного HWID ======
+function simpleHash(str) {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = ((hash << 5) - hash) + str.charCodeAt(i);
+    hash |= 0;
+  }
+  return Math.abs(hash).toString(36);
+}
+
+// ====== Настройки и подписки в KV ======
 
 async function getSettings(env) {
   try {
@@ -91,14 +139,27 @@ async function getSubscriptions(env) {
   try {
     let subs = await env.DB.get(SUBS_KEY, "json");
     if (!subs) {
-      // Default initial subscription with DEFAULT_HWID enabled
+      // Создаём основную подписку для "/" сразу при первом запуске
       subs = {
-        [DEFAULT_HWID]: {
-          hwid: DEFAULT_HWID,
-          name: "Default Client (Incy)",
+        [DEFAULT_SUB_ID]: {
+          id: DEFAULT_SUB_ID,
+          name: "Основная подписка (/)",
           enabled: true,
+          max_devices: 5,
+          devices: [],
           created_at: Date.now()
         }
+      };
+      await env.DB.put(SUBS_KEY, JSON.stringify(subs));
+    } else if (!subs[DEFAULT_SUB_ID]) {
+      // Гарантируем наличие основной подписки на "/", даже если база уже была создана ранее
+      subs[DEFAULT_SUB_ID] = {
+        id: DEFAULT_SUB_ID,
+        name: "Основная подписка (/)",
+        enabled: true,
+        max_devices: 5,
+        devices: [],
+        created_at: Date.now()
       };
       await env.DB.put(SUBS_KEY, JSON.stringify(subs));
     }
@@ -112,32 +173,31 @@ async function saveSubscriptions(env, subs) {
   await env.DB.put(SUBS_KEY, JSON.stringify(subs));
 }
 
-// ====== Disabled Response (1 empty server) ======
-function createDisabledResponse() {
-  const disabledUri = "vless://00000000-0000-0000-0000-000000000000@127.0.0.1:443?type=tcp&security=none#Подписка отключена";
-  const b64 = toBase64Utf8(disabledUri + "\n");
+// ====== Ответ с 1 нерабочим сервером-сообщением ======
+function createMessageResponse(msg) {
+  const uri = `vless://00000000-0000-0000-0000-000000000000@127.0.0.1:443?type=tcp&security=none#${encodeURIComponent(msg)}`;
+  const b64 = toBase64Utf8(uri + "\n");
   return new Response(b64, {
     status: 200,
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       "Access-Control-Allow-Origin": "*",
-      "Profile-Title": "Подписка отключена",
+      "Profile-Title": msg,
       "Subscription-Userinfo": "upload=0; download=0; total=0; expire=0"
     }
   });
 }
 
-// ====== Admin Panel & API Handler ======
+// ====== Админ-панель и API ======
 async function handleAdmin(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method;
 
-  // Simple token/cookie or header check for API endpoints
   if (path.startsWith("/admin/api/")) {
     const authHeader = request.headers.get("Authorization") || "";
     const settings = await getSettings(env);
-    
+
     if (path === "/admin/api/login" && method === "POST") {
       try {
         const body = await request.json();
@@ -146,20 +206,28 @@ async function handleAdmin(request, env) {
             headers: { "Content-Type": "application/json" }
           });
         }
-        return new Response(JSON.stringify({ success: false, error: "Неверный пароль" }), { status: 401, headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ success: false, error: "Неверный пароль" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" }
+        });
       } catch {
-        return new Response(JSON.stringify({ success: false, error: "Bad request" }), { status: 400, headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ success: false, error: "Bad request" }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
       }
     }
 
-    // Protect all other admin API endpoints
     if (authHeader !== `Bearer ${settings.admin_password}`) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { "Content-Type": "application/json" } });
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" }
+      });
     }
 
     if (path === "/admin/api/data" && method === "GET") {
       const subs = await getSubscriptions(env);
-      return new Response(JSON.stringify({ settings, subscriptions: subs }), {
+      return new Response(JSON.stringify({ settings, subscriptions: subs, host: url.host }), {
         headers: { "Content-Type": "application/json" }
       });
     }
@@ -169,80 +237,125 @@ async function handleAdmin(request, env) {
         const body = await request.json();
         settings.global_enabled = Boolean(body.global_enabled);
         if (Array.isArray(body.sources)) {
-          settings.sources = body.sources.filter(s => typeof s === 'string' && s.trim().length > 0);
+          settings.sources = body.sources.filter(s => typeof s === "string" && s.trim().length > 0);
         }
         if (body.new_password && body.new_password.trim().length > 0) {
           settings.admin_password = body.new_password.trim();
         }
         await saveSettings(env, settings);
-        return new Response(JSON.stringify({ success: true, settings }), { headers: { "Content-Type": "application/json" } });
+        // Сбрасываем кэш, чтобы новые источники применились при следующем запросе
+        await env.DB.delete(CACHE_KEY);
+        return new Response(JSON.stringify({ success: true, settings }), {
+          headers: { "Content-Type": "application/json" }
+        });
       } catch (e) {
-        return new Response(JSON.stringify({ success: false, error: e.message }), { status: 400, headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
       }
     }
 
     if (path === "/admin/api/subscription" && method === "POST") {
       try {
         const body = await request.json();
-        const hwid = (body.hwid || "").trim();
         const name = (body.name || "").trim() || "Без имени";
-        if (!hwid) {
-          return new Response(JSON.stringify({ success: false, error: "HWID обязателен" }), { status: 400, headers: { "Content-Type": "application/json" } });
-        }
+        const max_devices = parseInt(body.max_devices, 10) || 5;
+        const id = (body.id || "").trim() || "sub_" + Math.random().toString(36).substring(2, 9);
+
         const subs = await getSubscriptions(env);
-        subs[hwid] = {
-          hwid,
+        subs[id] = {
+          id,
           name,
+          max_devices,
           enabled: body.enabled !== false,
-          created_at: subs[hwid]?.created_at || Date.now()
+          devices: subs[id]?.devices || [],
+          created_at: subs[id]?.created_at || Date.now()
         };
         await saveSubscriptions(env, subs);
-        return new Response(JSON.stringify({ success: true, subscriptions: subs }), { headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
+          headers: { "Content-Type": "application/json" }
+        });
       } catch (e) {
-        return new Response(JSON.stringify({ success: false, error: e.message }), { status: 400, headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
       }
     }
 
     if (path === "/admin/api/subscription/toggle" && method === "POST") {
       try {
         const body = await request.json();
-        const hwid = body.hwid;
+        const id = body.id;
         const subs = await getSubscriptions(env);
-        if (subs[hwid]) {
-          subs[hwid].enabled = !subs[hwid].enabled;
+        if (subs[id]) {
+          subs[id].enabled = !subs[id].enabled;
           await saveSubscriptions(env, subs);
         }
-        return new Response(JSON.stringify({ success: true, subscriptions: subs }), { headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
+          headers: { "Content-Type": "application/json" }
+        });
       } catch (e) {
-        return new Response(JSON.stringify({ success: false, error: e.message }), { status: 400, headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+
+    if (path === "/admin/api/subscription/reset-devices" && method === "POST") {
+      try {
+        const body = await request.json();
+        const id = body.id;
+        const subs = await getSubscriptions(env);
+        if (subs[id]) {
+          subs[id].devices = [];
+          await saveSubscriptions(env, subs);
+        }
+        return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
       }
     }
 
     if (path === "/admin/api/subscription/delete" && method === "POST") {
       try {
         const body = await request.json();
-        const hwid = body.hwid;
+        const id = body.id;
         const subs = await getSubscriptions(env);
-        if (subs[hwid]) {
-          delete subs[hwid];
+        if (subs[id]) {
+          delete subs[id];
           await saveSubscriptions(env, subs);
         }
-        return new Response(JSON.stringify({ success: true, subscriptions: subs }), { headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
+          headers: { "Content-Type": "application/json" }
+        });
       } catch (e) {
-        return new Response(JSON.stringify({ success: false, error: e.message }), { status: 400, headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
       }
     }
 
-    return new Response(JSON.stringify({ error: "Not found" }), { status: 404, headers: { "Content-Type": "application/json" } });
+    return new Response(JSON.stringify({ error: "Not found" }), {
+      status: 404,
+      headers: { "Content-Type": "application/json" }
+    });
   }
 
-  // Render Admin HTML UI
   return new Response(getAdminHtml(), {
     headers: { "Content-Type": "text/html; charset=utf-8" }
   });
 }
 
-// ====== Worker Subscription Logic ======
+// ====== Логика получения и объединения подписок ======
 
 async function fetchSrc(url) {
   const u = new URL(url);
@@ -294,7 +407,9 @@ async function fetchSrc(url) {
 
 async function refresh(env, sources) {
   const srcList = (sources && sources.length > 0) ? sources : DEFAULT_SOURCES;
-  const [main, backup] = await Promise.all(srcList.map(fetchSrc));
+  const results = await Promise.all(srcList.map(fetchSrc));
+  const main = results[0] || { text: "", userinfo: null };
+  const backup = results[1] || { text: "", userinfo: null };
   const data = { main, backup };
   if (main.text || backup.text) await env.DB.put(CACHE_KEY, JSON.stringify(data));
   return data;
@@ -339,22 +454,22 @@ function detectFormat(text) {
 
 function handleSub(mainRes, backupRes) {
   function getCleanName(item) {
-    let s = typeof item === 'string' ? (item.includes('#') ? decodeURIComponent(item.split('#').pop()) : "") : (item?.remarks || item?.tag || "");
+    let s = typeof item === "string" ? (item.includes("#") ? decodeURIComponent(item.split("#").pop()) : "") : (item?.remarks || item?.tag || "");
     if (!s) return "";
-    s = s.replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1F5FF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{1F900}-\u{1F9FF}\u{2600}-\u{27BF}\u{FE0F}\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}]/gu, ' ');
-    s = s.replace(/[^\p{L}\p{N}\s]+/gu, ' ');
-    s = s.toLowerCase().replace(/\s+/g, ' ').trim();
-    const ignore = new Set(['lte', 'антиглушилка', 'youtube', 'без', 'рекламы', 'для', 'востока', 'рф', 'авто', 'самый', 'быстрый', 'рекомендуем', 'выбрать', 'именно', 'его', 'vless', 'tcp', 'reality', 'ws', 'tls', 'json', 'xhttp', 'сервер', 'источник', 'резервный', 'основной', 'подписка', 'хопноде', 'hopnode']);
-    return s.split(' ').filter(w => w.length > 1 && !ignore.has(w) && !/^\d+$/.test(w)).join(' ');
+    s = s.replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1F5FF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{1F900}-\u{1F9FF}\u{2600}-\u{27BF}\u{FE0F}\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}]/gu, " ");
+    s = s.replace(/[^\p{L}\p{N}\s]+/gu, " ");
+    s = s.toLowerCase().replace(/\s+/g, " ").trim();
+    const ignore = new Set(["lte", "антиглушилка", "youtube", "без", "рекламы", "для", "востока", "рф", "авто", "самый", "быстрый", "рекомендуем", "выбрать", "именно", "его", "vless", "tcp", "reality", "ws", "tls", "json", "xhttp", "сервер", "источник", "резервный", "основной", "подписка", "хопноде", "hopnode"]);
+    return s.split(" ").filter(w => w.length > 1 && !ignore.has(w) && !/^\d+$/.test(w)).join(" ");
   }
 
   function getIdentity(item) {
-    if (typeof item === 'string') {
-      const hash = item.indexOf('#');
+    if (typeof item === "string") {
+      const hash = item.indexOf("#");
       return hash !== -1 ? item.slice(0, hash) : item;
     }
     if (item?.outbounds) {
-      const ob = item.outbounds.find(o => ['vless', 'vmess', 'trojan'].includes(o.protocol));
+      const ob = item.outbounds.find(o => ["vless", "vmess", "trojan"].includes(o.protocol));
       if (ob?.settings?.vnext?.[0]) return ob.settings.vnext[0].address + ":" + ob.settings.vnext[0].port;
     }
     return JSON.stringify(item);
@@ -398,13 +513,20 @@ function handleSub(mainRes, backupRes) {
   function stripDescription(item) {
     if (typeof item === "string") return item.replace(/[?&]serverDescription=[^&#]*/gi, "");
     if (Array.isArray(item)) return item.map(stripDescription);
-    if (item && typeof item === "object") return Object.fromEntries(Object.entries(item).filter(([k]) => k.toLowerCase() !== "serverdescription").map(([k, v]) => [k, stripDescription(v)]));
+    if (item && typeof item === "object") {
+      return Object.fromEntries(
+        Object.entries(item)
+          .filter(([k]) => k.toLowerCase() !== "serverdescription")
+          .map(([k, v]) => [k, stripDescription(v)])
+      );
+    }
     return item;
   }
 
-  const mainFmt = detectFormat(mainRes.text), backupFmt = detectFormat(backupRes.text);
+  const mainFmt = detectFormat(mainRes.text);
+  const backupFmt = detectFormat(backupRes.text);
   let output, contentType;
-  const isAuto = (item) => (typeof item === 'string' ? decodeURIComponent(item.split('#').pop() || "") : (item.remarks || "")).toLowerCase().includes('auto');
+  const isAuto = (item) => (typeof item === "string" ? decodeURIComponent(item.split("#").pop() || "") : (item.remarks || "")).toLowerCase().includes("auto");
 
   if (mainFmt.type === "uris") {
     const mainList = stripDescription(mainFmt.value);
@@ -417,17 +539,17 @@ function handleSub(mainRes, backupRes) {
     contentType = "application/json; charset=utf-8";
   }
 
-  return new Response(output, { 
-    headers: { 
-      "Content-Type": contentType, 
+  return new Response(output, {
+    headers: {
+      "Content-Type": contentType,
       "Access-Control-Allow-Origin": "*",
       "Profile-Title": "vpn",
       "Subscription-Userinfo": (mainRes.userinfo || backupRes.userinfo || "").replace(/expire=\d+/i, "")
-    } 
+    }
   });
 }
 
-// ====== Admin Panel HTML Design (Tailwind CSS, Glassmorphism) ======
+// ====== HTML дизайн админ-панели ======
 function getAdminHtml() {
   return `<!DOCTYPE html>
 <html lang="ru" class="dark">
@@ -442,9 +564,7 @@ function getAdminHtml() {
             darkMode: 'class',
             theme: {
                 extend: {
-                    colors: {
-                        brand: { 500: '#6366f1', 600: '#4f46e5' }
-                    }
+                    colors: { brand: { 500: '#6366f1', 600: '#4f46e5' } }
                 }
             }
         }
@@ -455,7 +575,10 @@ function getAdminHtml() {
 </head>
 <body class="bg-slate-950 text-slate-100 font-sans min-h-screen selection:bg-indigo-500 selection:text-white">
 
-    <!-- Login Modal / Screen -->
+    <!-- Toast уведомление -->
+    <div id="toast" class="fixed bottom-5 right-5 z-[100] hidden px-4 py-3 rounded-xl glass border border-indigo-500/40 text-sm text-white shadow-xl transition-all"></div>
+
+    <!-- Экран входа -->
     <div id="loginScreen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 backdrop-blur-md">
         <div class="glass p-8 rounded-2xl w-full max-w-md shadow-2xl border border-slate-800">
             <div class="text-center mb-6">
@@ -478,9 +601,8 @@ function getAdminHtml() {
         </div>
     </div>
 
-    <!-- Main Admin Dashboard -->
+    <!-- Основная панель -->
     <div id="dashboard" class="hidden min-h-screen flex flex-col">
-        <!-- Header -->
         <header class="glass border-b border-slate-800 sticky top-0 z-30">
             <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
                 <div class="flex items-center gap-3">
@@ -497,16 +619,12 @@ function getAdminHtml() {
             </div>
         </header>
 
-        <!-- Content -->
         <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-grow w-full space-y-8">
-            
-            <!-- Top Controls Grid -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <!-- Global Master Switch Card -->
                 <div class="glass p-6 rounded-2xl border border-slate-800 flex items-center justify-between">
                     <div>
-                        <h3 class="text-white font-bold text-base">Главный рубильник (Выдача по /)</h3>
-                        <p class="text-slate-400 text-xs mt-1">При выключении все клиенты получат пустой сервер «Подписка отключена»</p>
+                        <h3 class="text-white font-bold text-base">Главный рубильник (Выдача)</h3>
+                        <p class="text-slate-400 text-xs mt-1">При выключении все подписки отдают «Подписка отключена»</p>
                     </div>
                     <label class="relative inline-flex items-center cursor-pointer">
                         <input type="checkbox" id="globalToggle" onchange="toggleGlobal()" class="sr-only peer">
@@ -514,10 +632,9 @@ function getAdminHtml() {
                     </label>
                 </div>
 
-                <!-- Sources Management Card -->
                 <div class="glass p-6 rounded-2xl border border-slate-800">
                     <h3 class="text-white font-bold text-base mb-2">Источники (Ссылки)</h3>
-                    <p class="text-slate-400 text-xs mb-4">Укажите ссылки на конфигурации (по одной на строку)</p>
+                    <p class="text-slate-400 text-xs mb-4">Ссылки на конфигурации (по одной на строку)</p>
                     <form onsubmit="saveSourcesForm(event)" class="space-y-3">
                         <textarea id="sourcesInput" rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"></textarea>
                         <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500 transition-all">
@@ -527,38 +644,33 @@ function getAdminHtml() {
                 </div>
             </div>
 
-            <!-- Subscriptions Section -->
             <div class="glass p-6 rounded-2xl border border-slate-800">
                 <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
                     <div>
-                        <h3 class="text-white font-bold text-lg">Управление подписками (HWID)</h3>
-                        <p class="text-slate-400 text-xs mt-0.5">Только клиенты Happ или Incy с разрешенным HWID могут получать конфиги</p>
+                        <h3 class="text-white font-bold text-lg">Управление подписками и лимитами</h3>
+                        <p class="text-slate-400 text-xs mt-0.5">Основная подписка работает по корневой ссылке <code class="text-indigo-300">/</code> (лимит 5 устройств)</p>
                     </div>
                     <button onclick="openAddModal()" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-semibold text-xs shadow-lg shadow-indigo-600/20 hover:scale-105 transition-all flex items-center gap-2">
-                        <i class="fa-solid fa-plus"></i> Добавить подписку
+                        <i class="fa-solid fa-plus"></i> Создать подписку
                     </button>
                 </div>
 
-                <!-- Subscriptions Table -->
                 <div class="overflow-x-auto">
                     <table class="w-full text-left border-collapse">
                         <thead>
                             <tr class="border-b border-slate-800 text-slate-400 text-xs font-semibold">
-                                <th class="py-3 px-4">Имя / Описание</th>
-                                <th class="py-3 px-4">HWID</th>
+                                <th class="py-3 px-4">Имя подписки</th>
+                                <th class="py-3 px-4">Ссылка / Токен</th>
+                                <th class="py-3 px-4">Устройства (Лимит)</th>
                                 <th class="py-3 px-4">Статус</th>
-                                <th class="py-3 px-4">Создано</th>
                                 <th class="py-3 px-4 text-right">Действия</th>
                             </tr>
                         </thead>
-                        <tbody id="subsTableBody" class="divide-y divide-slate-800/60 text-sm">
-                            <!-- Populated via JS -->
-                        </tbody>
+                        <tbody id="subsTableBody" class="divide-y divide-slate-800/60 text-sm"></tbody>
                     </table>
                 </div>
             </div>
 
-            <!-- Settings / Password Section -->
             <div class="glass p-6 rounded-2xl border border-slate-800 max-w-md">
                 <h3 class="text-white font-bold text-base mb-2">Сменить пароль администратора</h3>
                 <form onsubmit="changePassword(event)" class="space-y-3">
@@ -571,26 +683,30 @@ function getAdminHtml() {
         </main>
     </div>
 
-    <!-- Add/Edit Subscription Modal -->
+    <!-- Модальное окно создания подписки -->
     <div id="subModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm hidden">
         <div class="glass p-6 rounded-2xl w-full max-w-md border border-slate-800 shadow-2xl">
-            <h3 id="modalTitle" class="text-lg font-bold text-white mb-4">Добавить подписку</h3>
+            <h3 class="text-lg font-bold text-white mb-4">Создать новую подписку</h3>
             <form onsubmit="saveSubscription(event)" class="space-y-4">
                 <div>
-                    <label class="block text-xs font-medium text-slate-400 mb-1">Имя / Устройство</label>
-                    <input type="text" id="subName" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-sm focus:outline-none focus:border-indigo-500" placeholder="Телефон Ивана (Incy)">
+                    <label class="block text-xs font-medium text-slate-400 mb-1">Имя подписки / Клиент</label>
+                    <input type="text" id="subName" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-sm focus:outline-none focus:border-indigo-500" placeholder="Иван (Incy)">
                 </div>
                 <div>
-                    <label class="block text-xs font-medium text-slate-400 mb-1">HWID</label>
-                    <input type="text" id="subHwid" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-sm font-mono focus:outline-none focus:border-indigo-500" placeholder="B0C68E06-4B2B-D6FB-56DA-4131018AC445">
+                    <label class="block text-xs font-medium text-slate-400 mb-1">Токен / Путь (оставьте пустым для автогенерации)</label>
+                    <input type="text" id="subId" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-sm font-mono focus:outline-none focus:border-indigo-500" placeholder="ivan_sub_2026">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-400 mb-1">Лимит устройств</label>
+                    <input type="number" id="subMaxDevices" min="1" max="100" value="5" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-sm focus:outline-none focus:border-indigo-500">
                 </div>
                 <div class="flex items-center gap-2">
                     <input type="checkbox" id="subEnabled" checked class="w-4 h-4 rounded bg-slate-900 border-slate-800 text-indigo-600 focus:ring-indigo-500">
-                    <label for="subEnabled" class="text-sm text-slate-300">Активна (разрешать выдачу)</label>
+                    <label for="subEnabled" class="text-sm text-slate-300">Активна</label>
                 </div>
                 <div class="flex justify-end gap-3 pt-2">
                     <button type="button" onclick="closeSubModal()" class="px-4 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-xs font-medium hover:bg-slate-800">Отмена</button>
-                    <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500">Сохранить</button>
+                    <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500">Создать</button>
                 </div>
             </form>
         </div>
@@ -598,6 +714,17 @@ function getAdminHtml() {
 
     <script>
         let authToken = localStorage.getItem('vpn_admin_token') || '';
+        let serverHost = location.host;
+        const DEFAULT_SUB_ID = 'default_sub';
+
+        function showToast(msg, isError = false) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.className = 'fixed bottom-5 right-5 z-[100] px-4 py-3 rounded-xl glass text-sm text-white shadow-xl border ' +
+                (isError ? 'border-rose-500/50 text-rose-200' : 'border-emerald-500/50 text-emerald-200');
+            toast.classList.remove('hidden');
+            setTimeout(() => toast.classList.add('hidden'), 3000);
+        }
 
         if (authToken) {
             checkAuthAndLoad();
@@ -626,7 +753,7 @@ function getAdminHtml() {
                     errDiv.textContent = data.error || 'Ошибка входа';
                     errDiv.classList.remove('hidden');
                 }
-            } catch (err) {
+            } catch {
                 errDiv.textContent = 'Ошибка сети';
                 errDiv.classList.remove('hidden');
             }
@@ -661,59 +788,12 @@ function getAdminHtml() {
                     headers: { 'Authorization': 'Bearer ' + authToken }
                 });
                 const data = await res.json();
-                
-                // Set global toggle
+                serverHost = data.host || location.host;
                 document.getElementById('globalToggle').checked = data.settings.global_enabled;
-                
-                // Set sources
                 document.getElementById('sourcesInput').value = (data.settings.sources || []).join('\\n');
-
-                // Render subscriptions table
                 renderSubsTable(data.subscriptions);
             } catch (err) {
-                console.error(err);
-            }
-        }
-
-        async function toggleGlobal() {
-            const enabled = document.getElementById('globalToggle').checked;
-            try {
-                const res = await fetch('/admin/api/settings', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': 'Bearer ' + authToken
-                    },
-                    body: JSON.stringify({ global_enabled: enabled, sources: getSourcesArray() })
-                });
-                const data = await res.json();
-                if (!data.success) alert('Ошибка сохранения');
-            } catch (err) {
-                alert('Ошибка сети');
-            }
-        }
-
-        async function saveSourcesForm(e) {
-            e.preventDefault();
-            const sources = getSourcesArray();
-            const enabled = document.getElementById('globalToggle').checked;
-            try {
-                const res = await fetch('/admin/api/settings', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': 'Bearer ' + authToken
-                    },
-                    body: JSON.stringify({ global_enabled: enabled, sources })
-                });
-                const data = await res.json();
-                if (data.success) {
-                    alert('Источники успешно сохранены!');
-                } else {
-                    alert('Ошибка: ' + data.error);
-                }
-            } catch {
-                alert('Ошибка сети');
+                showToast('Ошибка загрузки данных', true);
             }
         }
 
@@ -721,62 +801,87 @@ function getAdminHtml() {
             return document.getElementById('sourcesInput').value.split('\\n').map(s => s.trim()).filter(Boolean);
         }
 
+        async function toggleGlobal() {
+            const enabled = document.getElementById('globalToggle').checked;
+            await fetch('/admin/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+                body: JSON.stringify({ global_enabled: enabled, sources: getSourcesArray() })
+            });
+            showToast(enabled ? 'Выдача включена' : 'Выдача отключена');
+        }
+
+        async function saveSourcesForm(e) {
+            e.preventDefault();
+            const sources = getSourcesArray();
+            const enabled = document.getElementById('globalToggle').checked;
+            const res = await fetch('/admin/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+                body: JSON.stringify({ global_enabled: enabled, sources })
+            });
+            const data = await res.json();
+            if (data.success) showToast('Источники сохранены, кэш сброшен!');
+        }
+
         async function changePassword(e) {
             e.preventDefault();
             const new_password = document.getElementById('newPassInput').value;
             const enabled = document.getElementById('globalToggle').checked;
-            try {
-                const res = await fetch('/admin/api/settings', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': 'Bearer ' + authToken
-                    },
-                    body: JSON.stringify({ global_enabled: enabled, sources: getSourcesArray(), new_password })
-                });
-                const data = await res.json();
-                if (data.success) {
-                    authToken = new_password;
-                    localStorage.setItem('vpn_admin_token', authToken);
-                    alert('Пароль успешно изменен!');
-                    document.getElementById('newPassInput').value = '';
-                } else {
-                    alert('Ошибка');
-                }
-            } catch {
-                alert('Ошибка сети');
+            const res = await fetch('/admin/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+                body: JSON.stringify({ global_enabled: enabled, sources: getSourcesArray(), new_password })
+            });
+            const data = await res.json();
+            if (data.success) {
+                authToken = new_password;
+                localStorage.setItem('vpn_admin_token', authToken);
+                showToast('Пароль успешно изменён!');
+                document.getElementById('newPassInput').value = '';
             }
         }
 
         function renderSubsTable(subs) {
             const tbody = document.getElementById('subsTableBody');
             tbody.innerHTML = '';
-            const keys = Object.keys(subs);
+            const keys = Object.keys(subs || {});
             if (keys.length === 0) {
-                tbody.innerHTML = \`<tr><td colspan="5" class="py-6 text-center text-slate-500 text-xs">Нет добавленных подписок</td></tr>\`;
+                tbody.innerHTML = '<tr><td colspan="5" class="py-6 text-center text-slate-500 text-xs">Нет подписок</td></tr>';
                 return;
             }
 
-            keys.forEach(hwid => {
-                const sub = subs[hwid];
-                const dateStr = new Date(sub.created_at || Date.now()).toLocaleDateString();
+            keys.forEach(id => {
+                const sub = subs[id];
+                const devicesCount = (sub.devices || []).length;
+                const maxDevices = sub.max_devices || 5;
+                const isRoot = sub.id === DEFAULT_SUB_ID;
+                const displayPath = isRoot ? '/' : '/' + sub.id;
+                const subLink = isRoot ? ('https://' + serverHost + '/') : ('https://' + serverHost + '/' + sub.id);
+
                 const tr = document.createElement('tr');
                 tr.className = 'hover:bg-slate-900/40 transition-colors';
                 tr.innerHTML = \`
                     <td class="py-3 px-4 font-medium text-white">\${escapeHtml(sub.name)}</td>
-                    <td class="py-3 px-4 font-mono text-xs text-indigo-300">\${escapeHtml(sub.hwid)}</td>
+                    <td class="py-3 px-4 font-mono text-xs text-indigo-300">
+                        <a href="\${displayPath}" target="_blank" class="underline hover:text-indigo-200">\${displayPath}</a>
+                        <button onclick="copyLink('\${subLink}')" class="ml-2 text-slate-400 hover:text-white" title="Копировать ссылку"><i class="fa-regular fa-copy"></i></button>
+                    </td>
+                    <td class="py-3 px-4 text-xs font-mono \${devicesCount >= maxDevices ? 'text-amber-400' : 'text-slate-300'}">
+                        \${devicesCount} / \${maxDevices} устройств
+                        <button onclick="resetDevices('\${sub.id}')" class="ml-2 text-slate-400 hover:text-indigo-300 underline text-[10px]" title="Сбросить список устройств">сброс</button>
+                    </td>
                     <td class="py-3 px-4">
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium \${sub.enabled ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'}">
                             <span class="w-1.5 h-1.5 rounded-full \${sub.enabled ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
                             \${sub.enabled ? 'Активна' : 'Отключена'}
                         </span>
                     </td>
-                    <td class="py-3 px-4 text-xs text-slate-400">\${dateStr}</td>
                     <td class="py-3 px-4 text-right space-x-2">
-                        <button onclick="toggleSub('\${sub.hwid}')" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 hover:text-white text-xs transition-colors" title="Включить/Выключить">
+                        <button onclick="toggleSub('\${sub.id}')" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 hover:text-white text-xs transition-colors" title="Включить/Выключить">
                             <i class="fa-solid \${sub.enabled ? 'fa-toggle-on text-emerald-400' : 'fa-toggle-off text-slate-500'}"></i>
                         </button>
-                        <button onclick="deleteSub('\${sub.hwid}')" class="px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 text-xs transition-colors" title="Удалить">
+                        <button onclick="deleteSub('\${sub.id}')" class="px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 text-xs transition-colors" title="Удалить">
                             <i class="fa-solid fa-trash"></i>
                         </button>
                     </td>
@@ -785,9 +890,14 @@ function getAdminHtml() {
             });
         }
 
+        function copyLink(link) {
+            navigator.clipboard.writeText(link).then(() => showToast('Ссылка скопирована!'));
+        }
+
         function openAddModal() {
             document.getElementById('subName').value = '';
-            document.getElementById('subHwid').value = '';
+            document.getElementById('subId').value = '';
+            document.getElementById('subMaxDevices').value = '5';
             document.getElementById('subEnabled').checked = true;
             document.getElementById('subModal').classList.remove('hidden');
         }
@@ -799,71 +909,63 @@ function getAdminHtml() {
         async function saveSubscription(e) {
             e.preventDefault();
             const name = document.getElementById('subName').value;
-            const hwid = document.getElementById('subHwid').value;
+            const id = document.getElementById('subId').value;
+            const max_devices = document.getElementById('subMaxDevices').value;
             const enabled = document.getElementById('subEnabled').checked;
 
-            try {
-                const res = await fetch('/admin/api/subscription', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': 'Bearer ' + authToken
-                    },
-                    body: JSON.stringify({ name, hwid, enabled })
-                });
-                const data = await res.json();
-                if (data.success) {
-                    closeSubModal();
-                    renderSubsTable(data.subscriptions);
-                } else {
-                    alert('Ошибка: ' + data.error);
-                }
-            } catch {
-                alert('Ошибка сети');
+            const res = await fetch('/admin/api/subscription', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+                body: JSON.stringify({ name, id, max_devices, enabled })
+            });
+            const data = await res.json();
+            if (data.success) {
+                closeSubModal();
+                renderSubsTable(data.subscriptions);
+                showToast('Подписка создана!');
+            } else {
+                showToast('Ошибка: ' + data.error, true);
             }
         }
 
-        async function toggleSub(hwid) {
-            try {
-                const res = await fetch('/admin/api/subscription/toggle', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': 'Bearer ' + authToken
-                    },
-                    body: JSON.stringify({ hwid })
-                });
-                const data = await res.json();
-                if (data.success) {
-                    renderSubsTable(data.subscriptions);
-                }
-            } catch {
-                alert('Ошибка сети');
+        async function toggleSub(id) {
+            const res = await fetch('/admin/api/subscription/toggle', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+                body: JSON.stringify({ id })
+            });
+            const data = await res.json();
+            if (data.success) renderSubsTable(data.subscriptions);
+        }
+
+        async function resetDevices(id) {
+            const res = await fetch('/admin/api/subscription/reset-devices', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+                body: JSON.stringify({ id })
+            });
+            const data = await res.json();
+            if (data.success) {
+                renderSubsTable(data.subscriptions);
+                showToast('Список устройств сброшен');
             }
         }
 
-        async function deleteSub(hwid) {
-            if (!confirm('Удалить эту подписку?')) return;
-            try {
-                const res = await fetch('/admin/api/subscription/delete', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': 'Bearer ' + authToken
-                    },
-                    body: JSON.stringify({ hwid })
-                });
-                const data = await res.json();
-                if (data.success) {
-                    renderSubsTable(data.subscriptions);
-                }
-            } catch {
-                alert('Ошибка сети');
+        async function deleteSub(id) {
+            const res = await fetch('/admin/api/subscription/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+                body: JSON.stringify({ id })
+            });
+            const data = await res.json();
+            if (data.success) {
+                renderSubsTable(data.subscriptions);
+                showToast('Подписка удалена');
             }
         }
 
         function escapeHtml(str) {
-            return (str || '').replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(0, "&#039;");
+            return String(str || '').replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
         }
     </script>
 </body>
