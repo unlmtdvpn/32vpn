@@ -22,15 +22,16 @@ export const TELEGRAM_PROXY = {
 };
 
 const TG_STATE_PREFIX = "tg_state_";
+const TG_PROXY_PREFIX = "tg_proxy_";
 const PROMOS_KEY = "promo_codes_db";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const GB_BYTES = 1024 * 1024 * 1024;
 
 const RAW_IMAGES = {
-  main: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image1.jpeg",
-  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image2.jpeg",
-  plans: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image3.jpeg",
-  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image4.jpeg"
+  main: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image1.png",
+  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image2.png",
+  plans: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image3.png",
+  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image4.png"
 };
 
 export async function tgApi(token, method, payload) {
@@ -638,13 +639,15 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
 
       if (data === "menu_main") {
         await clearUserState(env, tgId);
+        const proxyApplied = Boolean(await env.DB.get(TG_PROXY_PREFIX + tgId));
         const statusText = found
           ? (found.sub.enabled === false ? "Выключена 🔴" : (found.sub.expire_at && Date.now() > Number(found.sub.expire_at) ? "Истекла ⌛" : "Активна ✅ (до " + formatExpire(found.sub.expire_at) + ")"))
           : "Нет подписки";
         const trafficLine = found ? "\nТрафик: *" + escapeTgMarkdown(formatUnlimitedTraffic(found.sub)) + "*" : "";
+        const proxyLine = "\nWEB-прокси: *" + (proxyApplied ? "применён ✅" : "не применён") + "*";
         await renderScreen(
           token, chatId, messageId,
-          "🚀 *" + escapeTgMarkdown(BRAND_NAME) + " — главное меню*\n\nСтатус: *" + escapeTgMarkdown(statusText) + "*" + trafficLine,
+          "🚀 *" + escapeTgMarkdown(BRAND_NAME) + " — главное меню*\n\nСтатус: *" + escapeTgMarkdown(statusText) + "*" + trafficLine + proxyLine,
           getMainKeyboard(hasSub), RAW_IMAGES.main, logFn
         );
         return new Response("OK", { status: 200 });
@@ -733,22 +736,29 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       }
 
       if (data === "menu_proxy") {
+        const proxyApplied = Boolean(await env.DB.get(TG_PROXY_PREFIX + tgId));
         await renderScreen(
           token, chatId, messageId,
           "🌐 *Прокси-сервер для Telegram*\n\n" +
           "• Тип: *" + escapeTgMarkdown(TELEGRAM_PROXY.type) + "*\n" +
           "• Страна: *" + escapeTgMarkdown(TELEGRAM_PROXY.country) + "*\n" +
           "• Сервер: `" + escapeTgMarkdown(TELEGRAM_PROXY.server) + "`\n" +
-          "• Ключ: `" + escapeTgMarkdown(TELEGRAM_PROXY.secret) + "`",
+          "• Ключ: `" + escapeTgMarkdown(TELEGRAM_PROXY.secret) + "`\n" +
+          "• Состояние: *" + (proxyApplied ? "применён ✅" : "не применён") + "*",
           getProxyKeyboard(), null, logFn
         );
         return new Response("OK", { status: 200 });
       }
 
       if (data === "apply_proxy") {
+        await env.DB.put(TG_PROXY_PREFIX + tgId, JSON.stringify({
+          enabled: true,
+          server: TELEGRAM_PROXY.server,
+          applied_at: Date.now()
+        }));
         await renderScreen(
           token, chatId, messageId,
-          "✅ *WEB-прокси применён*\n\nСервер: `" + escapeTgMarkdown(TELEGRAM_PROXY.server) + "`",
+          "✅ *WEB-прокси применён*\n\nСервер: `" + escapeTgMarkdown(TELEGRAM_PROXY.server) + "`\nСтатус сохранён в вашем профиле бота.",
           { inline_keyboard: [[{ text: "⬅️ В меню", callback_data: "menu_main" }]] },
           null, logFn
         );
@@ -790,12 +800,14 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       await clearUserState(env, tgId);
       const subs = await getSubscriptions(env);
       const found = findSubByTgUser(subs, username, tgId);
+      const proxyApplied = Boolean(await env.DB.get(TG_PROXY_PREFIX + tgId));
       const statusText = found
         ? (found.sub.enabled === false ? "Выключена 🔴" : (found.sub.expire_at && Date.now() > Number(found.sub.expire_at) ? "Истекла ⌛" : "Активна ✅ (до " + formatExpire(found.sub.expire_at) + ")"))
         : "Нет подписки";
+      const proxyLine = "\nWEB-прокси: *" + (proxyApplied ? "применён ✅" : "не применён") + "*";
       await renderScreen(
         token, chatId, null,
-        "🚀 *" + escapeTgMarkdown(BRAND_NAME) + " — главное меню*\n\nСтатус: *" + escapeTgMarkdown(statusText) + "*",
+        "🚀 *" + escapeTgMarkdown(BRAND_NAME) + " — главное меню*\n\nСтатус: *" + escapeTgMarkdown(statusText) + "*" + proxyLine,
         getMainKeyboard(Boolean(found)), RAW_IMAGES.main, logFn
       );
       return new Response("OK", { status: 200 });
