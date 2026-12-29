@@ -8,7 +8,7 @@ export const BOT_PLANS = [
 
 export const TG_SUPPORT_USERNAME = "snokyxyz";
 export const BOT_USERNAME = "vpnwlproxy_bot";
-export const BRAND_NAME = "WLVPN";
+export const BRAND_NAME = "WLVPN 🎄❄️";
 export const REFERRAL_BONUS_DAYS = 3;
 const TG_STATE_PREFIX = "tg_state_";
 
@@ -136,63 +136,38 @@ function getMainKeyboard(hasSub) {
     { text: "👥 Реферальная система", callback_data: "menu_ref" },
     { text: "💬 Поддержка", url: `https://t.me/${TG_SUPPORT_USERNAME}` }
   ]);
-  return { inline_keyboard: rows };
-}
-
-function getPlansKeyboard() {
-  return {
-    inline_keyboard: [
-      ...BOT_PLANS.map(p => [{ text: p.label, callback_data: `buy_${p.id}` }]),
-      [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
-    ]
-  };
-}
-
-function getMySubKeyboard() {
-  return {
-    inline_keyboard: [
-      [
-        { text: "📱 Устройства", callback_data: "my_devices" },
-        { text: "👥 Рефералы", callback_data: "menu_ref" }
-      ],
-      [{ text: "🛒 Продлить / Тарифы", callback_data: "menu_buy" }],
-      [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
-    ]
-  };
-}
-
-function getDevicesListKeyboard(devices) {
-  const rows = devices.map((d, idx) => ([
-    {
-      text: `${d.enabled === false ? "🔒" : "📱"} ${d.label || detectDeviceModel(d.ua)}`,
-      callback_data: `dev_view_${idx}`
-    }
-  ]));
   rows.push([
-    { text: "⬅️ Назад", callback_data: "menu_my_sub" },
-    { text: "🏠 В меню", callback_data: "menu_home" }
+    { text: "📄 Пользовательское соглашение", callback_data: "menu_terms" }
   ]);
   return { inline_keyboard: rows };
 }
+// ====== Отправка или редактирование сообщения в одном окне (с поддержкой фото) ======
+async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMode = "Markdown", photoUrl = null) {
+  if (photoUrl) {
+    if (messageId) {
+      const editedMedia = await tgApi(token, "editMessageMedia", {
+        chat_id: chatId,
+        message_id: messageId,
+        media: {
+          type: "photo",
+          media: photoUrl,
+          caption: text,
+          parse_mode: parseMode
+        },
+        reply_markup: replyMarkup
+      });
+      if (editedMedia?.ok) return editedMedia;
+      await tgApi(token, "deleteMessage", { chat_id: chatId, message_id: messageId });
+    }
+    return tgApi(token, "sendPhoto", {
+      chat_id: chatId,
+      photo: photoUrl,
+      caption: text,
+      parse_mode: parseMode,
+      reply_markup: replyMarkup
+    });
+  }
 
-function getDeviceActionKeyboard(idx, enabled) {
-  return {
-    inline_keyboard: [
-      [
-        { text: "✏️ Переименовать", callback_data: `dev_rename_${idx}` },
-        { text: enabled ? "🔒 Заблокировать" : "🔓 Разблокировать", callback_data: `dev_toggle_${idx}` }
-      ],
-      [{ text: "🗑 Удалить устройство", callback_data: `dev_delete_${idx}` }],
-      [
-        { text: "⬅️ Назад к списку", callback_data: "my_devices" },
-        { text: "🏠 В меню", callback_data: "menu_home" }
-      ]
-    ]
-  };
-}
-
-// ====== Отправка или редактирование сообщения в одном окне ======
-async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMode = "Markdown") {
   if (messageId) {
     const edited = await tgApi(token, "editMessageText", {
       chat_id: chatId,
@@ -239,46 +214,15 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
     const chatId = message?.chat?.id || cb?.message?.chat?.id;
     const cbMessageId = cb?.message?.message_id || null;
     if (!from || !chatId) {
-      await appendWebhookLog(env, {
-        ok: false,
-        event: "missing_from_or_chat",
-        detail: JSON.stringify(update).slice(0, 300)
-      });
-      return new Response("OK", { status: 200 });
-    }
-
-    const tgId = from.id;
-    const username = from.username ? `@${from.username}` : "";
-    const displayName = from.first_name || username || `User ${tgId}`;
-    const subs = await getSubscriptions(env);
-    const userSub = findSubByTgUser(subs, from.username, tgId);
-
-    // 2. Команда /start (поддержка реферальной ссылки /start ref_<id>)
-    if (message?.text && message.text.startsWith("/start")) {
-      await clearUserState(env, tgId);
-      const parts = message.text.trim().split(/\s+/);
-      const startParam = parts[1] || "";
-
-      if (startParam.startsWith("ref_") && !userSub) {
-        const refTgId = startParam.replace(/^ref_/, "");
-        if (refTgId && String(refTgId) !== String(tgId)) {
-          await setUserState(env, tgId, { pending_referrer: refTgId });
-        }
-      }
-
-      const text = !userSub
-        ? `🚀 *${BRAND_NAME} — быстрый и безопасный VPN*\n\n` +
-          `Привет, *${escapeTgMarkdown(displayName)}*! 👋\n` +
-          `• Стабильная работа и высокая скорость\n` +
-          `• Поддержка до 5 устройств на подписку\n` +
-          `• *+3 дня бесплатно* новым пользователям\n\n` +
-          `Выберите действие ниже:`
-        : `🚀 *${BRAND_NAME} — личный кабинет*\n\n` +
-          `С возвращением, *${escapeTgMarkdown(displayName)}*! 👋\n` +
-          `Статус: *${userSub.enabled ? "Активна ✅" : "Отключена 🔒"}*\n` +
-          `Действует до: *${formatExpire(userSub.expire_at)}*`;
-
-      const sent = await renderScreen(token, chatId, null, text, getMainKeyboard(Boolean(userSub)));
+      const sent = await renderScreen(
+        token,
+        chatId,
+        null,
+        text,
+        getMainKeyboard(Boolean(userSub)),
+        "Markdown",
+        `${origin}/image1.jpeg`
+      );
       await appendWebhookLog(env, {
         ok: Boolean(sent?.ok),
         event: userSub ? "start_existing_user" : "start_new_user",
@@ -287,7 +231,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       return new Response("OK", { status: 200 });
     }
 
-    // 3. Нажатия inline-кнопок (все в одном окне через editMessageText)
+    // 3. Нажатия inline-кнопок (все в одном окне через editMessageText / editMessageMedia)
     if (cb?.data) {
       await tgApi(token, "answerCallbackQuery", { callback_query_id: cb.id });
       const data = cb.data;
@@ -303,7 +247,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           : `🚀 *${BRAND_NAME} — главное меню*\n\n` +
             `Статус: *${userSub.enabled ? "Активна ✅" : "Отключена 🔒"}*\n` +
             `Действует до: *${formatExpire(userSub.expire_at)}*`;
-        await renderScreen(token, chatId, cbMessageId, text, getMainKeyboard(Boolean(userSub)));
+        await renderScreen(token, chatId, cbMessageId, text, getMainKeyboard(Boolean(userSub)), "Markdown", `${origin}/image1.jpeg`);
       } else if (data === "menu_ref") {
         await clearUserState(env, tgId);
         const refCount = Number(userSub?.referrals_count || 0);
@@ -316,15 +260,46 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           `🔗 Твоя ссылка:\n\`${refLink}\`\n\n` +
           `📊 Приглашено друзей: *${refCount}*\n` +
           `🎉 Получено бонусных дней: *${bonusDays}*`;
-        await renderScreen(token, chatId, cbMessageId, text, {
-          inline_keyboard: [
-            [{ text: "📨 Поделиться ссылкой", url: `https://t.me/share/url?url=${encodeURIComponent(refLink)}&text=${encodeURIComponent(`Попробуй ${BRAND_NAME} — быстрый VPN с 3 днями бесплатно!`)}` }],
-            [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
-          ]
-        });
+        await renderScreen(
+          token,
+          chatId,
+          cbMessageId,
+          text,
+          {
+            inline_keyboard: [
+              [{ text: "📨 Поделиться ссылкой", url: `https://t.me/share/url?url=${encodeURIComponent(refLink)}&text=${encodeURIComponent(`Попробуй ${BRAND_NAME} — быстрый VPN с 3 днями бесплатно!`)}` }],
+              [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
+            ]
+          },
+          "Markdown",
+          `${origin}/image2.jpeg`
+        );
       } else if (data === "menu_buy") {
         await clearUserState(env, tgId);
-        await renderScreen(token, chatId, cbMessageId, `🛒 *Тарифы ${BRAND_NAME}*\n\nВыберите подходящий период:`, getPlansKeyboard());
+        await renderScreen(
+          token,
+          chatId,
+          cbMessageId,
+          `🛒 *Тарифы ${BRAND_NAME}*\n\nВыберите подходящий период:`,
+          getPlansKeyboard(),
+          "Markdown",
+          `${origin}/image3.jpeg`
+        );
+      } else if (data === "menu_terms") {
+        await clearUserState(env, tgId);
+        await renderScreen(
+          token,
+          chatId,
+          cbMessageId,
+          `📄 *Пользовательское соглашение ${BRAND_NAME}*\n\nРаздел скоро будет добавлен.`,
+          {
+            inline_keyboard: [
+              [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
+            ]
+          },
+          "Markdown",
+          `${origin}/image4.jpeg`
+        );
       } else if (data.startsWith("buy_")) {
         const planId = data.replace(/^buy_/, "");
         const plan = BOT_PLANS.find(p => p.id === planId) || BOT_PLANS[0];
