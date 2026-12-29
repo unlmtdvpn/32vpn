@@ -257,6 +257,15 @@ function escapeTgMarkdown(str) {
   return String(str || "").replace(/([_*`\[])/g, "\\$1");
 }
 
+function getMainKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: "🛒 Купить подписку", callback_data: "menu_buy" }],
+      [{ text: "📋 Моя подписка", callback_data: "menu_my_sub" }]
+    ]
+  };
+}
+
 function getPlansKeyboard() {
   return {
     inline_keyboard: [
@@ -429,6 +438,7 @@ async function handleTelegramWebhook(request, env, origin) {
 
     return new Response("OK", { status: 200 });
   } catch (e) {
+    console.error("TG Webhook error:", e);
     return new Response("OK", { status: 200 });
   }
 }
