@@ -1,1237 +1,537 @@
-// ====== Тарифы и константы Telegram-бота ======
-export const BOT_PLANS = [
-  { id: "1m", label: "🔥 1 месяц — 120 ₽", period: "1 месяц", days: 30, price: 120 },
-  { id: "3m", label: "⚡️ 3 месяца — 340 ₽", period: "3 месяца", days: 90, price: 340 },
-  { id: "6m", label: "💎 6 месяцев — 620 ₽", period: "6 месяцев", days: 180, price: 620 },
-  { id: "12m", label: "👑 1 год — 860 ₽", period: "1 год", days: 365, price: 860 }
+import { handleAdmin } from "./admin.js";
+import {
+  handleTelegramWebhook,
+  tgApi,
+  detectDeviceModel,
+  normalizeSubDevices
+} from "./bot.js";
+
+const DEFAULT_SOURCES = [
+  "https://sub.node-green.ru/TZkqb2PJ-yPXE2qJ",
+  "https://newsub.chkav-vpn.space/-psgceQX7b8YZfpp"
 ];
+const DEFAULT_HWID = "B0C68E06-4B2B-D6FB-56DA-4131018AC445";
+const DEFAULT_UA = "INCY/3.9.9/windows 11 Dalvik/21.0.12+8-LTS";
+const CACHE_KEY = "sub_cache";
+const SETTINGS_KEY = "admin_settings";
+const SUBS_KEY = "subscriptions_db";
+const WEBHOOK_LOGS_KEY = "tg_webhook_logs";
+const DEFAULT_SUB_ID = "default_sub";
 
-export const TG_SUPPORT_USERNAME = "snokyxyz";
-export const BOT_USERNAME = "vpnwlproxy_bot";
-export const BRAND_NAME = "WLVPN 🎄❄️";
-export const REFERRAL_BONUS_DAYS = 3;
-const TG_STATE_PREFIX = "tg_state_";
+export default {
+  async fetch(request, env) {
+    try {
+      const url = new URL(request.url);
+      const path = url.pathname;
 
-// ====== Telegram Bot API Helper ======
-export async function tgApi(token, method, payload) {
-  if (!token) return null;
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    return await res.json();
-  } catch {
-    return null;
-  }
-}
+      // 1. Админ-панель и API
+      if (path.startsWith("/admin")) {
+        return handleAdmin(request, env, {
+          getSettings,
+          saveSettings,
+          getSubscriptions,
+          saveSubscriptions,
+          tgApi,
+          cacheKey: CACHE_KEY,
+          defaultSubId: DEFAULT_SUB_ID
+        });
+      }
 
-// ====== Определение модели устройства по User-Agent ======
-export function detectDeviceModel(ua) {
-  const s = String(ua || "");
-  if (/iqoo/i.test(s)) return "iQOO";
-  if (/vivo/i.test(s)) return "Vivo";
-  if (/samsung|sm-|galaxy/i.test(s)) return "Samsung";
-  if (/iphone/i.test(s)) return "iPhone";
-  if (/ipad/i.test(s)) return "iPad";
-  if (/xiaomi|redmi|poco/i.test(s)) return "Xiaomi";
-  if (/realme/i.test(s)) return "Realme";
-  if (/oneplus/i.test(s)) return "OnePlus";
-  if (/huawei|honor/i.test(s)) return "Huawei";
-  if (/pixel/i.test(s)) return "Google Pixel";
-  if (/windows/i.test(s)) return "Windows PC";
-  if (/macintosh|mac os/i.test(s)) return "Mac";
-  if (/android/i.test(s)) return "Android";
-  return "Устройство";
-}
+      // 2. Просмотр логов вебхука Telegram
+      if (path === "/webhook") {
+        return handleWebhookLogView(request, env);
+      }
 
-// ====== Нормализация устройств подписки ======
-export function normalizeSubDevices(sub) {
-  if (!sub) return [];
-  if (!Array.isArray(sub.devices)) sub.devices = [];
-  let changed = false;
-  sub.devices = sub.devices.map((d, idx) => {
-    if (typeof d === "string") {
-      changed = true;
-      return {
-        hwid: d,
-        label: `Устройство ${idx + 1}`,
-        enabled: true,
-        ua: "—",
-        last_seen: Date.now()
-      };
-    }
-    const label = d.label || detectDeviceModel(d.ua) || `Устройство ${idx + 1}`;
-    if (!d.label) changed = true;
-    return {
-      hwid: d.hwid,
-      label,
-      enabled: d.enabled !== false,
-      ua: d.ua || "—",
-      last_seen: d.last_seen || Date.now()
-    };
-  });
-  return sub.devices;
-}
+      // 3. Webhook Telegram-бота
+      if (path === "/tg/webhook" && request.method === "POST") {
+        return handleTelegramWebhook(request, env, url.origin, {
+          getSettings,
+          getSubscriptions,
+          saveSubscriptions,
+          appendWebhookLog,
+          defaultSubId: DEFAULT_SUB_ID
+        });
+      }
 
-// ====== Поиск подписки по Telegram username или tg_id ======
-export function findSubByTgUser(subs, username, userId) {
-  const cleanUser = (username || "").toLowerCase().replace(/^@/, "");
-  const entries = Object.values(subs || {});
-  if (cleanUser) {
-    const byName = entries.find(s => (s.tg_username || "").toLowerCase().replace(/^@/, "") === cleanUser);
-    if (byName) return byName;
-  }
-  return entries.find(s => String(s.tg_id) === String(userId)) || null;
-}
+      const settings = await getSettings(env);
 
-function formatExpire(ts) {
-  if (!ts) return "Безлимит";
-  return new Date(ts).toLocaleString("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
-  });
-}
+      // 4. Глобальный рубильник
+      if (!settings.global_enabled) {
+        return createMessageResponse("Подписка отключена");
+      }
 
-function escapeTgMarkdown(str) {
-  return String(str || "").replace(/([_*`\[])/g, "\\$1");
-}
+      // 5. Проверка клиента (Happ / Incy)
+      const ua = request.headers.get("user-agent") || "";
+      if (!/happ|incy/i.test(ua)) {
+        return createMessageResponse("Подписка отключена");
+      }
 
-// ====== Состояние ожидания ввода (например, переименование устройства) ======
-async function getUserState(env, tgId) {
-  try {
-    return await env.DB.get(`${TG_STATE_PREFIX}${tgId}`, "json");
-  } catch {
-    return null;
-  }
-}
+      // 6. Поиск подписки по токену или корню "/"
+      let subToken = url.searchParams.get("sub");
+      if (!subToken) {
+        subToken = (path === "/" || path === "") ? DEFAULT_SUB_ID : path.replace(/^\/+/, "");
+      }
 
-async function setUserState(env, tgId, state) {
-  try {
-    await env.DB.put(`${TG_STATE_PREFIX}${tgId}`, JSON.stringify(state), { expirationTtl: 600 });
-  } catch (_) {}
-}
+      const subs = await getSubscriptions(env);
+      if (!subToken || !subs[subToken]) {
+        return createMessageResponse("Подписка не найдена");
+      }
 
-async function clearUserState(env, tgId) {
-  try {
-    await env.DB.delete(`${TG_STATE_PREFIX}${tgId}`);
-  } catch (_) {}
-}
+      const sub = subs[subToken];
+      if (!sub.enabled) {
+        return createMessageResponse("Подписка отключена");
+      }
+      if (sub.expire_at && Date.now() > Number(sub.expire_at)) {
+        return createMessageResponse("Подписка истекла");
+      }
 
-// ====== Клавиатуры (на каждом экране есть «Назад» / «В меню») ======
-function getMainKeyboard(hasSub) {
-  const rows = [];
-  if (!hasSub) {
-    rows.push([{ text: "🎁 Попробовать бесплатно (3 дня)", callback_data: "activate_trial" }]);
-  }
-  rows.push([
-    { text: "🛒 Тарифы", callback_data: "menu_buy" },
-    { text: "📋 Моя подписка", callback_data: "menu_my_sub" }
-  ]);
-  rows.push([
-    { text: "👥 Реферальная система", callback_data: "menu_ref" },
-    { text: "💬 Поддержка", url: `https://t.me/${TG_SUPPORT_USERNAME}` }
-  ]);
-  rows.push([
-    { text: "📄 Пользовательское соглашение", callback_data: "menu_terms" }
-  ]);
-  return { inline_keyboard: rows };
-}
+      // 7. Идентификация устройства и проверка лимита
+      let hwid =
+        url.searchParams.get("hwid") ||
+        request.headers.get("hwid") ||
+        request.headers.get("x-hwid");
+      if (!hwid) {
+        const ip = request.headers.get("cf-connecting-ip") || "unknown-ip";
+        hwid = ip + "_" + simpleHash(ua);
+      }
 
-function getPlansKeyboard() {
-  return {
-    inline_keyboard: [
-      ...BOT_PLANS.map(p => [{ text: p.label, callback_data: `buy_${p.id}` }]),
-      [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
-    ]
-  };
-}
+      const devices = normalizeSubDevices(sub);
+      const maxDevices = Number(sub.max_devices) > 0 ? Number(sub.max_devices) : 5;
+      const existingDevice = devices.find(d => d.hwid === hwid);
 
-function getMySubKeyboard() {
-  return {
-    inline_keyboard: [
-      [{ text: "📱 Устройства", callback_data: "my_devices" }],
-      [
-        { text: "🛒 Тарифы", callback_data: "menu_buy" },
-        { text: "🏠 В меню", callback_data: "menu_home" }
-      ]
-    ]
-  };
-}
+      if (existingDevice) {
+        if (existingDevice.enabled === false) {
+          return createMessageResponse("Устройство отключено");
+        }
+        existingDevice.last_seen = Date.now();
+        existingDevice.ua = ua.slice(0, 80);
+        await saveSubscriptions(env, subs);
+      } else {
+        const activeCount = devices.filter(d => d.enabled !== false).length;
+        if (activeCount >= maxDevices) {
+          return createMessageResponse("Лимит устройств");
+        }
+        devices.push({
+          hwid,
+          label: detectDeviceModel(ua),
+          enabled: true,
+          ua: ua.slice(0, 80),
+          last_seen: Date.now()
+        });
+        await saveSubscriptions(env, subs);
+      }
 
-function getDevicesListKeyboard(devices) {
-  const rows = (devices || []).map((d, i) => [
-    {
-      text: `${d.enabled === false ? "🔒" : "📱"} ${d.label || `Устройство ${i + 1}`}`,
-      callback_data: `dev_view_${i}`
-    }
-  ]);
-  rows.push([
-    { text: "⬅️ К подписке", callback_data: "menu_my_sub" },
-    { text: "🏠 В меню", callback_data: "menu_home" }
-  ]);
-  return { inline_keyboard: rows };
-}
+      // 8. Получение кэшированных конфигов или обновление
+      let data = await env.DB.get(CACHE_KEY, "json");
+      if (!data) {
+        data = await refresh(env, settings.sources);
+      }
 
-function getDeviceActionKeyboard(idx, isEnabled) {
-  return {
-    inline_keyboard: [
-      [
-        { text: "✏️ Переименовать", callback_data: `dev_rename_${idx}` },
-        { text: isEnabled ? "🔒 Заблокировать" : "✅ Разблокировать", callback_data: `dev_toggle_${idx}` }
-      ],
-      [{ text: "🗑 Удалить устройство", callback_data: `dev_delete_${idx}` }],
-      [
-        { text: "⬅️ К устройствам", callback_data: "my_devices" },
-        { text: "🏠 В меню", callback_data: "menu_home" }
-      ]
-    ]
-  };
-}
-
-// ====== Отправка или редактирование сообщения в одном окне (с поддержкой фото) ======
-async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMode = "Markdown", photoUrl = null) {
-  if (photoUrl) {
-    if (messageId) {
-      const editedMedia = await tgApi(token, "editMessageMedia", {
-        chat_id: chatId,
-        message_id: messageId,
-        media: {
-          type: "photo",
-          media: photoUrl,
-          caption: text,
-          parse_mode: parseMode
-        },
-        reply_markup: replyMarkup
+      return handleSub(data.main, data.backup, sub);
+    } catch (e) {
+      return new Response(JSON.stringify({ error: e.message }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" }
       });
-      if (editedMedia?.ok) return editedMedia;
-      await tgApi(token, "deleteMessage", { chat_id: chatId, message_id: messageId });
     }
-    return tgApi(token, "sendPhoto", {
-      chat_id: chatId,
-      photo: photoUrl,
-      caption: text,
-      parse_mode: parseMode,
-      reply_markup: replyMarkup
-    });
-  }
+  },
 
-  if (messageId) {
-    const edited = await tgApi(token, "editMessageText", {
-      chat_id: chatId,
-      message_id: messageId,
-      text,
-      parse_mode: parseMode,
-      reply_markup: replyMarkup,
-      disable_web_page_preview: true
-    });
-    if (edited?.ok) return edited;
-  }
-  return tgApi(token, "sendMessage", {
-    chat_id: chatId,
-    text,
-    parse_mode: parseMode,
-    reply_markup: replyMarkup,
-    disable_web_page_preview: true
-  });
-}
-
-// ====== Обработчик Webhook от Telegram ======
-export async function handleTelegramWebhook(request, env, origin, deps) {
-  const {
-    getSettings,
-    getSubscriptions,
-    saveSubscriptions,
-    appendWebhookLog,
-    defaultSubId
-  } = deps;
-
-  try {
+  async scheduled(event, env, ctx) {
     const settings = await getSettings(env);
-    const token = (settings.tg_bot_token || "").trim();
-    if (!token) {
-      await appendWebhookLog(env, { ok: false, event: "missing_token", detail: "tg_bot_token is empty" });
-      return new Response("Bot token not configured", { status: 200 });
-    }
-
-    const update = await request.json();
-    const message = update.message;
-    const cb = update.callback_query;
-
-    const from = message?.from || cb?.from;
-    const chatId = message?.chat?.id || cb?.message?.chat?.id;
-    const cbMessageId = cb?.message?.message_id || null;
-    if (!from || !chatId) {
-      await appendWebhookLog(env, {
-        ok: false,
-        event: "missing_from_or_chat",
-        detail: JSON.stringify(update).slice(0, 300)
-      });
-      return new Response("OK", { status: 200 });
-    }
-
-    const tgId = from.id;
-    const username = from.username ? `@${from.username}` : "";
-    const displayName = from.first_name || username || `User ${tgId}`;
-    const subs = await getSubscriptions(env);
-    const userSub = findSubByTgUser(subs, from.username, tgId);
-
-    // 1. Обработка текстовых сообщений (состояние переименования устройства)
-    if (message?.text && !message.text.startsWith("/start")) {
-      const state = await getUserState(env, tgId);
-      if (state?.action === "rename_device" && userSub) {
-        const newLabel = message.text.trim().slice(0, 32);
-        const devices = normalizeSubDevices(userSub);
-        const dev = devices[state.deviceIndex];
-        if (dev && newLabel) {
-          dev.label = newLabel;
-          await saveSubscriptions(env, subs);
-          await clearUserState(env, tgId);
-          await renderScreen(
-            token,
-            chatId,
-            state.messageId || null,
-            `✅ Устройство переименовано в *${escapeTgMarkdown(newLabel)}*\n\n` +
-            `Статус: *${dev.enabled === false ? "Заблокировано 🔒" : "Активно ✅"}*\n` +
-            `Клиент: \`${escapeTgMarkdown(dev.ua || "—")}\``,
-            getDeviceActionKeyboard(state.deviceIndex, dev.enabled !== false)
-          );
-        }
-        return new Response("OK", { status: 200 });
-      }
-    }
-
-    // 2. Команда /start (поддержка реферальной ссылки /start ref_<id>)
-    if (message?.text && message.text.startsWith("/start")) {
-      await clearUserState(env, tgId);
-      const parts = message.text.trim().split(/\s+/);
-      const payload = parts[1] || "";
-      if (payload.startsWith("ref_") && !userSub) {
-        const refId = payload.replace(/^ref_/, "");
-        if (refId && String(refId) !== String(tgId)) {
-          await setUserState(env, tgId, { pending_referrer: refId });
-        }
-      }
-
-      const text = !userSub
-        ? `🚀 *${BRAND_NAME} — быстрый и безопасный VPN*\n\n` +
-          `• Высокая скорость без лишних настроек\n` +
-          `• До 5 устройств на одной подписке\n` +
-          `• Бонусные дни за приглашение друзей\n\n` +
-          `Нажмите *«Попробовать бесплатно»*, чтобы получить 3 дня:`
-        : `🚀 *${BRAND_NAME} — главное меню*\n\n` +
-          `Статус: *${userSub.enabled ? "Активна ✅" : "Отключена 🔒"}*\n` +
-          `Действует до: *${formatExpire(userSub.expire_at)}*`;
-
-      const sent = await renderScreen(
-        token,
-        chatId,
-        null,
-        text,
-        getMainKeyboard(Boolean(userSub)),
-        "Markdown",
-        `${origin}/image1.jpeg`
-      );
-      await appendWebhookLog(env, {
-        ok: Boolean(sent?.ok),
-        event: userSub ? "start_existing_user" : "start_new_user",
-        detail: `chatId=${chatId} user=${username || tgId}`
-      });
-      return new Response("OK", { status: 200 });
-    }
-
-    // 3. Нажатия inline-кнопок (все в одном окне через editMessageText / editMessageMedia)
-    if (cb?.data) {
-      await tgApi(token, "answerCallbackQuery", { callback_query_id: cb.id });
-      const data = cb.data;
-
-      if (data === "menu_home") {
-        await clearUserState(env, tgId);
-        const text = !userSub
-          ? `🚀 *${BRAND_NAME} — быстрый и безопасный VPN*\n\n` +
-            `• Высокая скорость без лишних настроек\n` +
-            `• До 5 устройств на одной подписке\n` +
-            `• Бонусные дни за приглашение друзей\n\n` +
-            `Выберите раздел:`
-          : `🚀 *${BRAND_NAME} — главное меню*\n\n` +
-            `Статус: *${userSub.enabled ? "Активна ✅" : "Отключена 🔒"}*\n` +
-            `Действует до: *${formatExpire(userSub.expire_at)}*`;
-        await renderScreen(token, chatId, cbMessageId, text, getMainKeyboard(Boolean(userSub)), "Markdown", `${origin}/image1.jpeg`);
-      } else if (data === "menu_ref") {
-        await clearUserState(env, tgId);
-        const refCount = Number(userSub?.referrals_count || 0);
-        const bonusDays = Number(userSub?.referral_bonus_days || 0);
-        const botName = settings.tg_bot_username || BOT_USERNAME;
-        const refLink = `https://t.me/${botName}?start=ref_${tgId}`;
-        const text =
-          `👥 *Реферальная система ${BRAND_NAME}*\n\n` +
-          `Приглашай друзей по своей ссылке и получай *+${REFERRAL_BONUS_DAYS} дн.* к подписке за каждого нового пользователя! 🎁\n\n` +
-          `🔗 Твоя ссылка:\n\`${refLink}\`\n\n` +
-          `📊 Приглашено друзей: *${refCount}*\n` +
-          `🎉 Получено бонусных дней: *${bonusDays}*`;
-        await renderScreen(
-          token,
-          chatId,
-          cbMessageId,
-          text,
-          {
-            inline_keyboard: [
-              [{ text: "📨 Поделиться ссылкой", url: `https://t.me/share/url?url=${encodeURIComponent(refLink)}&text=${encodeURIComponent(`Попробуй ${BRAND_NAME} — быстрый VPN с 3 днями бесплатно!`)}` }],
-              [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
-            ]
-          },
-          "Markdown",
-          `${origin}/image2.jpeg`
-        );
-      } else if (data === "menu_buy") {
-        await clearUserState(env, tgId);
-        await renderScreen(
-          token,
-          chatId,
-          cbMessageId,
-          `🛒 *Тарифы ${BRAND_NAME}*\n\nВыберите подходящий период:`,
-          getPlansKeyboard(),
-          "Markdown",
-          `${origin}/image3.jpeg`
-        );
-      } else if (data === "menu_terms") {
-        await clearUserState(env, tgId);
-        await renderScreen(
-          token,
-          chatId,
-          cbMessageId,
-          `📄 *Пользовательское соглашение ${BRAND_NAME}*\n\nРаздел скоро будет добавлен.`,
-          {
-            inline_keyboard: [
-              [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
-            ]
-          },
-          "Markdown",
-          `${origin}/image4.jpeg`
-        );
-      } else if (data.startsWith("buy_")) {
-        const planId = data.replace(/^buy_/, "");
-        const plan = BOT_PLANS.find(p => p.id === planId) || BOT_PLANS[0];
-        const msgText = `Хочу купить подписку ${BRAND_NAME} на "${plan.period}" "${plan.price} ₽"`;
-        const buyUrl = `https://t.me/${TG_SUPPORT_USERNAME}?text=${encodeURIComponent(msgText)}`;
-        await renderScreen(
-          token,
-          chatId,
-          cbMessageId,
-          `💳 Тариф: *${plan.label}*\n\n` +
-          `Для оформления отправьте сообщение в ЛС @${TG_SUPPORT_USERNAME}:\n\`${msgText}\``,
-          {
-            inline_keyboard: [
-              [{ text: `✉️ Написать @${TG_SUPPORT_USERNAME}`, url: buyUrl }],
-              [
-                { text: "⬅️ Назад к тарифам", callback_data: "menu_buy" },
-                { text: "🏠 В меню", callback_data: "menu_home" }
-              ]
-            ]
-          }
-        );
-      } else if (data === "activate_trial") {
-        if (!userSub) {
-          const state = await getUserState(env, tgId);
-          const pendingRef = state?.pending_referrer || null;
-          let bonusForInvitee = 0;
-
-          if (pendingRef && String(pendingRef) !== String(tgId)) {
-            const refSub = findSubByTgUser(subs, "", pendingRef);
-            if (refSub) {
-              const now = Date.now();
-              const baseExpire = refSub.expire_at && Number(refSub.expire_at) > now ? Number(refSub.expire_at) : now;
-              refSub.expire_at = baseExpire + REFERRAL_BONUS_DAYS * 24 * 60 * 60 * 1000;
-              refSub.referrals_count = Number(refSub.referrals_count || 0) + 1;
-              refSub.referral_bonus_days = Number(refSub.referral_bonus_days || 0) + REFERRAL_BONUS_DAYS;
-              bonusForInvitee = 0;
-            }
-          }
-
-          const subId = "tg_" + tgId + "_" + Math.random().toString(36).slice(2, 6);
-          subs[subId] = {
-            id: subId,
-            name: displayName,
-            plan: "Пробный (3 дня)",
-            tg_id: tgId,
-            tg_username: username,
-            referred_by: pendingRef,
-            referrals_count: 0,
-            referral_bonus_days: bonusForInvitee,
-            enabled: true,
-            max_devices: 5,
-            devices: [],
-            expire_at: Date.now() + 3 * 24 * 60 * 60 * 1000,
-            created_at: Date.now()
-          };
-          await saveSubscriptions(env, subs);
-          await clearUserState(env, tgId);
-        }
-        const activeSub = findSubByTgUser(subs, from.username, tgId);
-        const subUrl = activeSub.id === defaultSubId ? `${origin}/` : `${origin}/${activeSub.id}`;
-        await renderScreen(
-          token,
-          chatId,
-          cbMessageId,
-          `🎁 *Пробный доступ ${BRAND_NAME} активирован!*\n\n` +
-          `Ссылка: \`${subUrl}\`\n` +
-          `Действует до: *${formatExpire(activeSub.expire_at)}*`,
-          getMySubKeyboard()
-        );
-      } else if (data === "menu_my_sub") {
-        await clearUserState(env, tgId);
-        if (!userSub) {
-          await renderScreen(
-            token,
-            chatId,
-            cbMessageId,
-            "Подписка не найдена. Активируйте пробный доступ или выберите тариф.",
-            {
-              inline_keyboard: [
-                [{ text: "🎁 Пробный доступ (3 дня)", callback_data: "activate_trial" }],
-                [{ text: "🛒 Купить подписку", callback_data: "menu_buy" }],
-                [{ text: "⬅️ Назад", callback_data: "menu_home" }]
-              ]
-            }
-          );
-        } else {
-          const devices = normalizeSubDevices(userSub);
-          const activeCount = devices.filter(d => d.enabled !== false).length;
-          const maxDevices = Number(userSub.max_devices) || 5;
-          const subUrl = userSub.id === defaultSubId ? `${origin}/` : `${origin}/${userSub.id}`;
-          await renderScreen(
-            token,
-            chatId,
-            cbMessageId,
-            `📋 *Моя подписка*\n` +
-            `Тариф: *${escapeTgMarkdown(userSub.plan || userSub.name || "Основной")}*\n` +
-            `Статус: *${userSub.enabled ? "Активна ✅" : "Отключена 🔒"}*\n` +
-            `Срок: *${formatExpire(userSub.expire_at)}*\n` +
-            `Устройства: *${activeCount} / ${maxDevices}*\n` +
-            `Ссылка: \`${subUrl}\``,
-            getMySubKeyboard()
-          );
-        }
-      } else if (data === "my_devices") {
-        await clearUserState(env, tgId);
-        if (!userSub) {
-          await renderScreen(token, chatId, cbMessageId, "Подписка не найдена.", getMainKeyboard(false));
-        } else {
-          const devices = normalizeSubDevices(userSub);
-          const text = devices.length
-            ? `📱 *Все твои устройства (${devices.length})*\nВыберите устройство ниже для управления:`
-            : "📱 *Устройств пока нет*\nПодключите ссылку подписки в клиенте — устройство появится здесь.";
-          await renderScreen(token, chatId, cbMessageId, text, getDevicesListKeyboard(devices));
-        }
-      } else if (data.startsWith("dev_view_")) {
-        const idx = Number(data.replace("dev_view_", ""));
-        const devices = normalizeSubDevices(userSub);
-        const dev = devices[idx];
-        if (!dev) {
-          await renderScreen(token, chatId, cbMessageId, "Устройство не найдено.", getDevicesListKeyboard(devices));
-        } else {
-          await renderScreen(
-            token,
-            chatId,
-            cbMessageId,
-            `📱 *${escapeTgMarkdown(dev.label)}*\n` +
-            `Статус: *${dev.enabled === false ? "Заблокировано 🔒" : "Активно ✅"}*\n` +
-            `Клиент: \`${escapeTgMarkdown(dev.ua || "—")}\``,
-            getDeviceActionKeyboard(idx, dev.enabled !== false)
-          );
-        }
-      } else if (data.startsWith("dev_toggle_")) {
-        const idx = Number(data.replace("dev_toggle_", ""));
-        const devices = normalizeSubDevices(userSub);
-        const dev = devices[idx];
-        if (dev) {
-          dev.enabled = dev.enabled === false;
-          await saveSubscriptions(env, subs);
-          await renderScreen(
-            token,
-            chatId,
-            cbMessageId,
-            `📱 *${escapeTgMarkdown(dev.label)}*\n` +
-            `Статус: *${dev.enabled === false ? "Заблокировано 🔒" : "Активно ✅"}*\n` +
-            `Клиент: \`${escapeTgMarkdown(dev.ua || "—")}\``,
-            getDeviceActionKeyboard(idx, dev.enabled !== false)
-          );
-        }
-      } else if (data.startsWith("dev_delete_")) {
-        const idx = Number(data.replace("dev_delete_", ""));
-        const devices = normalizeSubDevices(userSub);
-        if (devices[idx]) {
-          devices.splice(idx, 1);
-          await saveSubscriptions(env, subs);
-        }
-        const text = devices.length
-          ? `🗑 Устройство удалено.\n\n📱 *Все твои устройства (${devices.length}):*`
-          : "🗑 Устройство удалено. Список устройств пуст.";
-        await renderScreen(token, chatId, cbMessageId, text, getDevicesListKeyboard(devices));
-      } else if (data.startsWith("dev_rename_")) {
-        const idx = Number(data.replace("dev_rename_", ""));
-        const devices = normalizeSubDevices(userSub);
-        const dev = devices[idx];
-        if (dev) {
-          await setUserState(env, tgId, {
-            action: "rename_device",
-            deviceIndex: idx,
-            messageId: cbMessageId
-          });
-          await renderScreen(
-            token,
-            chatId,
-            cbMessageId,
-            `✏️ *Переименование: ${escapeTgMarkdown(dev.label)}*\n\n` +
-            `Отправьте новое название одним сообщением (например: \`iQOO 12\`, \`iPhone 16\`, \`Samsung S24\`).`,
-            {
-              inline_keyboard: [
-                [
-                  { text: "⬅️ Назад", callback_data: `dev_view_${idx}` },
-                  { text: "🏠 В меню", callback_data: "menu_home" }
-                ]
-              ]
-            }
-          );
-        }
-      }
-
-      await appendWebhookLog(env, {
-        ok: true,
-        event: "callback_query",
-        detail: `chatId=${chatId} user=${username || tgId} data=${data}`
-      });
-    }
-
-    return new Response("OK", { status: 200 });
-  } catch (e) {
-    await appendWebhookLog(env, {
-      ok: false,
-      event: "exception",
-      detail: e && e.stack ? e.stack.slice(0, 400) : String(e)
-    });
-    return new Response("OK", { status: 200 });
+    ctx.waitUntil(refresh(env, settings.sources));
   }
-}// ====== Тарифы и константы Telegram-бота ======
-export const BOT_PLANS = [
-  { id: "1m", label: "🔥 1 месяц — 120 ₽", period: "1 месяц", days: 30, price: 120 },
-  { id: "3m", label: "⚡️ 3 месяца — 340 ₽", period: "3 месяца", days: 90, price: 340 },
-  { id: "6m", label: "💎 6 месяцев — 620 ₽", period: "6 месяцев", days: 180, price: 620 },
-  { id: "12m", label: "👑 1 год — 860 ₽", period: "1 год", days: 365, price: 860 }
-];
+};
 
-export const TG_SUPPORT_USERNAME = "snokyxyz";
-export const BOT_USERNAME = "vpnwlproxy_bot";
-export const BRAND_NAME = "WLVPN 🎄❄️";
-export const REFERRAL_BONUS_DAYS = 3;
-const TG_STATE_PREFIX = "tg_state_";
+function simpleHash(str) {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = ((hash << 5) - hash) + str.charCodeAt(i);
+    hash |= 0;
+  }
+  return Math.abs(hash).toString(36);
+}
 
-// ====== Telegram Bot API Helper ======
-export async function tgApi(token, method, payload) {
-  if (!token) return null;
+async function getSettings(env) {
   try {
-    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    return await res.json();
-  } catch {
-    return null;
-  }
-}
-
-// ====== Определение модели устройства по User-Agent ======
-export function detectDeviceModel(ua) {
-  const s = String(ua || "");
-  if (/iqoo/i.test(s)) return "iQOO";
-  if (/vivo/i.test(s)) return "Vivo";
-  if (/samsung|sm-|galaxy/i.test(s)) return "Samsung";
-  if (/iphone/i.test(s)) return "iPhone";
-  if (/ipad/i.test(s)) return "iPad";
-  if (/xiaomi|redmi|poco/i.test(s)) return "Xiaomi";
-  if (/realme/i.test(s)) return "Realme";
-  if (/oneplus/i.test(s)) return "OnePlus";
-  if (/huawei|honor/i.test(s)) return "Huawei";
-  if (/pixel/i.test(s)) return "Google Pixel";
-  if (/windows/i.test(s)) return "Windows PC";
-  if (/macintosh|mac os/i.test(s)) return "Mac";
-  if (/android/i.test(s)) return "Android";
-  return "Устройство";
-}
-
-// ====== Нормализация устройств подписки ======
-export function normalizeSubDevices(sub) {
-  if (!sub) return [];
-  if (!Array.isArray(sub.devices)) sub.devices = [];
-  let changed = false;
-  sub.devices = sub.devices.map((d, idx) => {
-    if (typeof d === "string") {
-      changed = true;
-      return {
-        hwid: d,
-        label: `Устройство ${idx + 1}`,
-        enabled: true,
-        ua: "—",
-        last_seen: Date.now()
+    let s = await env.DB.get(SETTINGS_KEY, "json");
+    if (!s) {
+      s = {
+        global_enabled: true,
+        sources: DEFAULT_SOURCES,
+        admin_password: "admin123",
+        tg_bot_token: "9120158390:AAFgpqaFhoZ2oDyfvGOmjqSQWuX_B4uYcyA"
       };
+      await env.DB.put(SETTINGS_KEY, JSON.stringify(s));
+    } else if (!s.tg_bot_token) {
+      s.tg_bot_token = "9120158390:AAFgpqaFhoZ2oDyfvGOmjqSQWuX_B4uYcyA";
+      await env.DB.put(SETTINGS_KEY, JSON.stringify(s));
     }
-    const label = d.label || detectDeviceModel(d.ua) || `Устройство ${idx + 1}`;
-    if (!d.label) changed = true;
-    return {
-      hwid: d.hwid,
-      label,
-      enabled: d.enabled !== false,
-      ua: d.ua || "—",
-      last_seen: d.last_seen || Date.now()
-    };
-  });
-  return sub.devices;
-}
-
-// ====== Поиск подписки по Telegram username или tg_id ======
-export function findSubByTgUser(subs, username, userId) {
-  const cleanUser = (username || "").toLowerCase().replace(/^@/, "");
-  const entries = Object.values(subs || {});
-  if (cleanUser) {
-    const byName = entries.find(s => (s.tg_username || "").toLowerCase().replace(/^@/, "") === cleanUser);
-    if (byName) return byName;
-  }
-  return entries.find(s => String(s.tg_id) === String(userId)) || null;
-}
-
-function formatExpire(ts) {
-  if (!ts) return "Безлимит";
-  return new Date(ts).toLocaleString("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
-  });
-}
-
-function escapeTgMarkdown(str) {
-  return String(str || "").replace(/([_*`\[])/g, "\\$1");
-}
-
-// ====== Состояние ожидания ввода (например, переименование устройства) ======
-async function getUserState(env, tgId) {
-  try {
-    return await env.DB.get(`${TG_STATE_PREFIX}${tgId}`, "json");
+    return s;
   } catch {
-    return null;
+    return {
+      global_enabled: true,
+      sources: DEFAULT_SOURCES,
+      admin_password: "admin123",
+      tg_bot_token: "9120158390:AAFgpqaFhoZ2oDyfvGOmjqSQWuX_B4uYcyA"
+    };
   }
 }
 
-async function setUserState(env, tgId, state) {
+async function saveSettings(env, settings) {
+  await env.DB.put(SETTINGS_KEY, JSON.stringify(settings));
+}
+
+async function getSubscriptions(env) {
   try {
-    await env.DB.put(`${TG_STATE_PREFIX}${tgId}`, JSON.stringify(state), { expirationTtl: 600 });
+    let subs = await env.DB.get(SUBS_KEY, "json");
+    if (!subs) subs = {};
+    if (!subs[DEFAULT_SUB_ID]) {
+      subs[DEFAULT_SUB_ID] = {
+        id: DEFAULT_SUB_ID,
+        name: "Подписка (/)",
+        enabled: true,
+        max_devices: 5,
+        devices: [],
+        created_at: Date.now()
+      };
+      await env.DB.put(SUBS_KEY, JSON.stringify(subs));
+    }
+    return subs;
+  } catch {
+    return {};
+  }
+}
+
+async function saveSubscriptions(env, subs) {
+  await env.DB.put(SUBS_KEY, JSON.stringify(subs));
+}
+
+async function appendWebhookLog(env, entry) {
+  try {
+    let logs = await env.DB.get(WEBHOOK_LOGS_KEY, "json");
+    if (!Array.isArray(logs)) logs = [];
+    logs.unshift({
+      ts: new Date().toISOString(),
+      ...entry
+    });
+    await env.DB.put(WEBHOOK_LOGS_KEY, JSON.stringify(logs.slice(0, 50)));
   } catch (_) {}
 }
 
-async function clearUserState(env, tgId) {
+async function handleWebhookLogView(request, env) {
+  const esc = (str) => String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+  const url = new URL(request.url);
+  if (url.searchParams.get("clear") === "1") {
+    await env.DB.delete(WEBHOOK_LOGS_KEY);
+    return new Response(JSON.stringify({ cleared: true }), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
+  }
+
+  const settings = await getSettings(env);
+  const token = (settings.tg_bot_token || "").trim();
+  const webhookInfo = token ? await tgApi(token, "getWebhookInfo", {}) : null;
+
+  let logs = [];
   try {
-    await env.DB.delete(`${TG_STATE_PREFIX}${tgId}`);
+    const raw = await env.DB.get(WEBHOOK_LOGS_KEY, "json");
+    if (Array.isArray(raw)) logs = raw;
   } catch (_) {}
-}
 
-// ====== Клавиатуры (на каждом экране есть «Назад» / «В меню») ======
-function getMainKeyboard(hasSub) {
-  const rows = [];
-  if (!hasSub) {
-    rows.push([{ text: "🎁 Попробовать бесплатно (3 дня)", callback_data: "activate_trial" }]);
-  }
-  rows.push([
-    { text: "🛒 Тарифы", callback_data: "menu_buy" },
-    { text: "📋 Моя подписка", callback_data: "menu_my_sub" }
-  ]);
-  rows.push([
-    { text: "👥 Реферальная система", callback_data: "menu_ref" },
-    { text: "💬 Поддержка", url: `https://t.me/${TG_SUPPORT_USERNAME}` }
-  ]);
-  rows.push([
-    { text: "📄 Пользовательское соглашение", callback_data: "menu_terms" }
-  ]);
-  return { inline_keyboard: rows };
-}
-
-function getPlansKeyboard() {
-  return {
-    inline_keyboard: [
-      ...BOT_PLANS.map(p => [{ text: p.label, callback_data: `buy_${p.id}` }]),
-      [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
-    ]
-  };
-}
-
-function getMySubKeyboard() {
-  return {
-    inline_keyboard: [
-      [{ text: "📱 Устройства", callback_data: "my_devices" }],
-      [
-        { text: "🛒 Тарифы", callback_data: "menu_buy" },
-        { text: "🏠 В меню", callback_data: "menu_home" }
-      ]
-    ]
-  };
-}
-
-function getDevicesListKeyboard(devices) {
-  const rows = (devices || []).map((d, i) => [
-    {
-      text: `${d.enabled === false ? "🔒" : "📱"} ${d.label || `Устройство ${i + 1}`}`,
-      callback_data: `dev_view_${i}`
-    }
-  ]);
-  rows.push([
-    { text: "⬅️ К подписке", callback_data: "menu_my_sub" },
-    { text: "🏠 В меню", callback_data: "menu_home" }
-  ]);
-  return { inline_keyboard: rows };
-}
-
-function getDeviceActionKeyboard(idx, isEnabled) {
-  return {
-    inline_keyboard: [
-      [
-        { text: "✏️ Переименовать", callback_data: `dev_rename_${idx}` },
-        { text: isEnabled ? "🔒 Заблокировать" : "✅ Разблокировать", callback_data: `dev_toggle_${idx}` }
-      ],
-      [{ text: "🗑 Удалить устройство", callback_data: `dev_delete_${idx}` }],
-      [
-        { text: "⬅️ К устройствам", callback_data: "my_devices" },
-        { text: "🏠 В меню", callback_data: "menu_home" }
-      ]
-    ]
-  };
-}
-
-// ====== Отправка или редактирование сообщения в одном окне (с поддержкой фото) ======
-async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMode = "Markdown", photoUrl = null) {
-  if (photoUrl) {
-    if (messageId) {
-      const editedMedia = await tgApi(token, "editMessageMedia", {
-        chat_id: chatId,
-        message_id: messageId,
-        media: {
-          type: "photo",
-          media: photoUrl,
-          caption: text,
-          parse_mode: parseMode
-        },
-        reply_markup: replyMarkup
-      });
-      if (editedMedia?.ok) return editedMedia;
-      await tgApi(token, "deleteMessage", { chat_id: chatId, message_id: messageId });
-    }
-    return tgApi(token, "sendPhoto", {
-      chat_id: chatId,
-      photo: photoUrl,
-      caption: text,
-      parse_mode: parseMode,
-      reply_markup: replyMarkup
+  if (url.searchParams.get("format") === "json") {
+    return new Response(JSON.stringify({
+      has_token: Boolean(token),
+      webhook_info: webhookInfo?.result || webhookInfo || null,
+      logs
+    }, null, 2), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
     });
   }
 
-  if (messageId) {
-    const edited = await tgApi(token, "editMessageText", {
-      chat_id: chatId,
-      message_id: messageId,
-      text,
-      parse_mode: parseMode,
-      reply_markup: replyMarkup,
-      disable_web_page_preview: true
-    });
-    if (edited?.ok) return edited;
-  }
-  return tgApi(token, "sendMessage", {
-    chat_id: chatId,
-    text,
-    parse_mode: parseMode,
-    reply_markup: replyMarkup,
-    disable_web_page_preview: true
+  const rows = logs.length
+    ? logs.map(item => {
+        const statusColor = item.ok === false ? "#f87171" : "#34d399";
+        return `<tr>
+          <td style="padding:8px;border-bottom:1px solid #1e293b;white-space:nowrap;color:#94a3b8">${esc(item.ts || "")}</td>
+          <td style="padding:8px;border-bottom:1px solid #1e293b;color:${statusColor};font-weight:600">${item.ok === false ? "ERR" : "OK"}</td>
+          <td style="padding:8px;border-bottom:1px solid #1e293b;color:#e2e8f0">${esc(item.event || "")}</td>
+          <td style="padding:8px;border-bottom:1px solid #1e293b;color:#cbd5e1;font-family:monospace;font-size:12px;word-break:break-all">${esc(item.detail || "")}</td>
+        </tr>`;
+      }).join("")
+    : `<tr><td colspan="4" style="padding:16px;text-align:center;color:#64748b">Записей пока нет</td></tr>`;
+
+  const html = `<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Webhook Log</title>
+  <style>
+    body{font-family:system-ui,-apple-system,sans-serif;background:#020617;color:#e2e8f0;margin:0;padding:24px}
+    .card{background:#0f172a;border:1px solid #1e293b;border-radius:12px;padding:16px;margin-bottom:16px}
+    pre{margin:0;white-space:pre-wrap;word-break:break-all;font-size:12px;color:#93c5fd}
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    button{background:#334155;color:#fff;border:0;border-radius:8px;padding:8px 12px;cursor:pointer;margin-right:8px}
+    button:hover{background:#475569}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h2 style="margin:0;font-size:18px">Telegram Webhook Log (/webhook)</h2>
+      <div>
+        <button onclick="location.reload()">Обновить</button>
+        <button onclick="fetch('/webhook?clear=1').then(()=>location.reload())">Очистить</button>
+      </div>
+    </div>
+    <div>Token configured: <b>${token ? "YES" : "NO"}</b></div>
+    <pre style="margin-top:8px">${esc(JSON.stringify(webhookInfo?.result || webhookInfo || {}, null, 2))}</pre>
+  </div>
+  <div class="card">
+    <table>
+      <thead>
+        <tr style="color:#94a3b8;text-align:left">
+          <th style="padding:8px;border-bottom:1px solid #334155">Время</th>
+          <th style="padding:8px;border-bottom:1px solid #334155">Статус</th>
+          <th style="padding:8px;border-bottom:1px solid #334155">Событие</th>
+          <th style="padding:8px;border-bottom:1px solid #334155">Детали</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </div>
+</body>
+</html>`;
+
+  return new Response(html, {
+    headers: { "Content-Type": "text/html; charset=utf-8" }
   });
 }
 
-// ====== Обработчик Webhook от Telegram ======
-export async function handleTelegramWebhook(request, env, origin, deps) {
-  const {
-    getSettings,
-    getSubscriptions,
-    saveSubscriptions,
-    appendWebhookLog,
-    defaultSubId
-  } = deps;
+function createMessageResponse(msg) {
+  const uri = `vless://00000000-0000-0000-0000-000000000000@127.0.0.1:443?type=tcp&security=none#${encodeURIComponent(msg)}`;
+  return new Response(toBase64Utf8(uri + "\n"), {
+    status: 200,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Access-Control-Allow-Origin": "*",
+      "Profile-Title": "base64:" + toBase64Utf8("WLVPN 🎄❄️"),
+      "Subscription-Userinfo": "upload=0; download=0; total=0; expire=0"
+    }
+  });
+}
+
+async function fetchSrc(url) {
+  const u = new URL(url);
+  u.searchParams.set("hwid", DEFAULT_HWID);
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20000);
 
   try {
-    const settings = await getSettings(env);
-    const token = (settings.tg_bot_token || "").trim();
-    if (!token) {
-      await appendWebhookLog(env, { ok: false, event: "missing_token", detail: "tg_bot_token is empty" });
-      return new Response("Bot token not configured", { status: 200 });
-    }
-
-    const update = await request.json();
-    const message = update.message;
-    const cb = update.callback_query;
-
-    const from = message?.from || cb?.from;
-    const chatId = message?.chat?.id || cb?.message?.chat?.id;
-    const cbMessageId = cb?.message?.message_id || null;
-    if (!from || !chatId) {
-      await appendWebhookLog(env, {
-        ok: false,
-        event: "missing_from_or_chat",
-        detail: JSON.stringify(update).slice(0, 300)
-      });
-      return new Response("OK", { status: 200 });
-    }
-
-    const tgId = from.id;
-    const username = from.username ? `@${from.username}` : "";
-    const displayName = from.first_name || username || `User ${tgId}`;
-    const subs = await getSubscriptions(env);
-    const userSub = findSubByTgUser(subs, from.username, tgId);
-
-    // 1. Обработка текстовых сообщений (состояние переименования устройства)
-    if (message?.text && !message.text.startsWith("/start")) {
-      const state = await getUserState(env, tgId);
-      if (state?.action === "rename_device" && userSub) {
-        const newLabel = message.text.trim().slice(0, 32);
-        const devices = normalizeSubDevices(userSub);
-        const dev = devices[state.deviceIndex];
-        if (dev && newLabel) {
-          dev.label = newLabel;
-          await saveSubscriptions(env, subs);
-          await clearUserState(env, tgId);
-          await renderScreen(
-            token,
-            chatId,
-            state.messageId || null,
-            `✅ Устройство переименовано в *${escapeTgMarkdown(newLabel)}*\n\n` +
-            `Статус: *${dev.enabled === false ? "Заблокировано 🔒" : "Активно ✅"}*\n` +
-            `Клиент: \`${escapeTgMarkdown(dev.ua || "—")}\``,
-            getDeviceActionKeyboard(state.deviceIndex, dev.enabled !== false)
-          );
-        }
-        return new Response("OK", { status: 200 });
-      }
-    }
-
-    // 2. Команда /start (поддержка реферальной ссылки /start ref_<id>)
-    if (message?.text && message.text.startsWith("/start")) {
-      await clearUserState(env, tgId);
-      const parts = message.text.trim().split(/\s+/);
-      const payload = parts[1] || "";
-      if (payload.startsWith("ref_") && !userSub) {
-        const refId = payload.replace(/^ref_/, "");
-        if (refId && String(refId) !== String(tgId)) {
-          await setUserState(env, tgId, { pending_referrer: refId });
-        }
-      }
-
-      const text = !userSub
-        ? `🚀 *${BRAND_NAME} — быстрый и безопасный VPN*\n\n` +
-          `• Высокая скорость без лишних настроек\n` +
-          `• До 5 устройств на одной подписке\n` +
-          `• Бонусные дни за приглашение друзей\n\n` +
-          `Нажмите *«Попробовать бесплатно»*, чтобы получить 3 дня:`
-        : `🚀 *${BRAND_NAME} — главное меню*\n\n` +
-          `Статус: *${userSub.enabled ? "Активна ✅" : "Отключена 🔒"}*\n` +
-          `Действует до: *${formatExpire(userSub.expire_at)}*`;
-
-      const sent = await renderScreen(
-        token,
-        chatId,
-        null,
-        text,
-        getMainKeyboard(Boolean(userSub)),
-        "Markdown",
-        `${origin}/image1.jpeg`
-      );
-      await appendWebhookLog(env, {
-        ok: Boolean(sent?.ok),
-        event: userSub ? "start_existing_user" : "start_new_user",
-        detail: `chatId=${chatId} user=${username || tgId}`
-      });
-      return new Response("OK", { status: 200 });
-    }
-
-    // 3. Нажатия inline-кнопок (все в одном окне через editMessageText / editMessageMedia)
-    if (cb?.data) {
-      await tgApi(token, "answerCallbackQuery", { callback_query_id: cb.id });
-      const data = cb.data;
-
-      if (data === "menu_home") {
-        await clearUserState(env, tgId);
-        const text = !userSub
-          ? `🚀 *${BRAND_NAME} — быстрый и безопасный VPN*\n\n` +
-            `• Высокая скорость без лишних настроек\n` +
-            `• До 5 устройств на одной подписке\n` +
-            `• Бонусные дни за приглашение друзей\n\n` +
-            `Выберите раздел:`
-          : `🚀 *${BRAND_NAME} — главное меню*\n\n` +
-            `Статус: *${userSub.enabled ? "Активна ✅" : "Отключена 🔒"}*\n` +
-            `Действует до: *${formatExpire(userSub.expire_at)}*`;
-        await renderScreen(token, chatId, cbMessageId, text, getMainKeyboard(Boolean(userSub)), "Markdown", `${origin}/image1.jpeg`);
-      } else if (data === "menu_ref") {
-        await clearUserState(env, tgId);
-        const refCount = Number(userSub?.referrals_count || 0);
-        const bonusDays = Number(userSub?.referral_bonus_days || 0);
-        const botName = settings.tg_bot_username || BOT_USERNAME;
-        const refLink = `https://t.me/${botName}?start=ref_${tgId}`;
-        const text =
-          `👥 *Реферальная система ${BRAND_NAME}*\n\n` +
-          `Приглашай друзей по своей ссылке и получай *+${REFERRAL_BONUS_DAYS} дн.* к подписке за каждого нового пользователя! 🎁\n\n` +
-          `🔗 Твоя ссылка:\n\`${refLink}\`\n\n` +
-          `📊 Приглашено друзей: *${refCount}*\n` +
-          `🎉 Получено бонусных дней: *${bonusDays}*`;
-        await renderScreen(
-          token,
-          chatId,
-          cbMessageId,
-          text,
-          {
-            inline_keyboard: [
-              [{ text: "📨 Поделиться ссылкой", url: `https://t.me/share/url?url=${encodeURIComponent(refLink)}&text=${encodeURIComponent(`Попробуй ${BRAND_NAME} — быстрый VPN с 3 днями бесплатно!`)}` }],
-              [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
-            ]
-          },
-          "Markdown",
-          `${origin}/image2.jpeg`
-        );
-      } else if (data === "menu_buy") {
-        await clearUserState(env, tgId);
-        await renderScreen(
-          token,
-          chatId,
-          cbMessageId,
-          `🛒 *Тарифы ${BRAND_NAME}*\n\nВыберите подходящий период:`,
-          getPlansKeyboard(),
-          "Markdown",
-          `${origin}/image3.jpeg`
-        );
-      } else if (data === "menu_terms") {
-        await clearUserState(env, tgId);
-        await renderScreen(
-          token,
-          chatId,
-          cbMessageId,
-          `📄 *Пользовательское соглашение ${BRAND_NAME}*\n\nРаздел скоро будет добавлен.`,
-          {
-            inline_keyboard: [
-              [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
-            ]
-          },
-          "Markdown",
-          `${origin}/image4.jpeg`
-        );
-      } else if (data.startsWith("buy_")) {
-        const planId = data.replace(/^buy_/, "");
-        const plan = BOT_PLANS.find(p => p.id === planId) || BOT_PLANS[0];
-        const msgText = `Хочу купить подписку ${BRAND_NAME} на "${plan.period}" "${plan.price} ₽"`;
-        const buyUrl = `https://t.me/${TG_SUPPORT_USERNAME}?text=${encodeURIComponent(msgText)}`;
-        await renderScreen(
-          token,
-          chatId,
-          cbMessageId,
-          `💳 Тариф: *${plan.label}*\n\n` +
-          `Для оформления отправьте сообщение в ЛС @${TG_SUPPORT_USERNAME}:\n\`${msgText}\``,
-          {
-            inline_keyboard: [
-              [{ text: `✉️ Написать @${TG_SUPPORT_USERNAME}`, url: buyUrl }],
-              [
-                { text: "⬅️ Назад к тарифам", callback_data: "menu_buy" },
-                { text: "🏠 В меню", callback_data: "menu_home" }
-              ]
-            ]
-          }
-        );
-      } else if (data === "activate_trial") {
-        if (!userSub) {
-          const state = await getUserState(env, tgId);
-          const pendingRef = state?.pending_referrer || null;
-          let bonusForInvitee = 0;
-
-          if (pendingRef && String(pendingRef) !== String(tgId)) {
-            const refSub = findSubByTgUser(subs, "", pendingRef);
-            if (refSub) {
-              const now = Date.now();
-              const baseExpire = refSub.expire_at && Number(refSub.expire_at) > now ? Number(refSub.expire_at) : now;
-              refSub.expire_at = baseExpire + REFERRAL_BONUS_DAYS * 24 * 60 * 60 * 1000;
-              refSub.referrals_count = Number(refSub.referrals_count || 0) + 1;
-              refSub.referral_bonus_days = Number(refSub.referral_bonus_days || 0) + REFERRAL_BONUS_DAYS;
-              bonusForInvitee = 0;
-            }
-          }
-
-          const subId = "tg_" + tgId + "_" + Math.random().toString(36).slice(2, 6);
-          subs[subId] = {
-            id: subId,
-            name: displayName,
-            plan: "Пробный (3 дня)",
-            tg_id: tgId,
-            tg_username: username,
-            referred_by: pendingRef,
-            referrals_count: 0,
-            referral_bonus_days: bonusForInvitee,
-            enabled: true,
-            max_devices: 5,
-            devices: [],
-            expire_at: Date.now() + 3 * 24 * 60 * 60 * 1000,
-            created_at: Date.now()
-          };
-          await saveSubscriptions(env, subs);
-          await clearUserState(env, tgId);
-        }
-        const activeSub = findSubByTgUser(subs, from.username, tgId);
-        const subUrl = activeSub.id === defaultSubId ? `${origin}/` : `${origin}/${activeSub.id}`;
-        await renderScreen(
-          token,
-          chatId,
-          cbMessageId,
-          `🎁 *Пробный доступ ${BRAND_NAME} активирован!*\n\n` +
-          `Ссылка: \`${subUrl}\`\n` +
-          `Действует до: *${formatExpire(activeSub.expire_at)}*`,
-          getMySubKeyboard()
-        );
-      } else if (data === "menu_my_sub") {
-        await clearUserState(env, tgId);
-        if (!userSub) {
-          await renderScreen(
-            token,
-            chatId,
-            cbMessageId,
-            "Подписка не найдена. Активируйте пробный доступ или выберите тариф.",
-            {
-              inline_keyboard: [
-                [{ text: "🎁 Пробный доступ (3 дня)", callback_data: "activate_trial" }],
-                [{ text: "🛒 Купить подписку", callback_data: "menu_buy" }],
-                [{ text: "⬅️ Назад", callback_data: "menu_home" }]
-              ]
-            }
-          );
-        } else {
-          const devices = normalizeSubDevices(userSub);
-          const activeCount = devices.filter(d => d.enabled !== false).length;
-          const maxDevices = Number(userSub.max_devices) || 5;
-          const subUrl = userSub.id === defaultSubId ? `${origin}/` : `${origin}/${userSub.id}`;
-          await renderScreen(
-            token,
-            chatId,
-            cbMessageId,
-            `📋 *Моя подписка*\n` +
-            `Тариф: *${escapeTgMarkdown(userSub.plan || userSub.name || "Основной")}*\n` +
-            `Статус: *${userSub.enabled ? "Активна ✅" : "Отключена 🔒"}*\n` +
-            `Срок: *${formatExpire(userSub.expire_at)}*\n` +
-            `Устройства: *${activeCount} / ${maxDevices}*\n` +
-            `Ссылка: \`${subUrl}\``,
-            getMySubKeyboard()
-          );
-        }
-      } else if (data === "my_devices") {
-        await clearUserState(env, tgId);
-        if (!userSub) {
-          await renderScreen(token, chatId, cbMessageId, "Подписка не найдена.", getMainKeyboard(false));
-        } else {
-          const devices = normalizeSubDevices(userSub);
-          const text = devices.length
-            ? `📱 *Все твои устройства (${devices.length})*\nВыберите устройство ниже для управления:`
-            : "📱 *Устройств пока нет*\nПодключите ссылку подписки в клиенте — устройство появится здесь.";
-          await renderScreen(token, chatId, cbMessageId, text, getDevicesListKeyboard(devices));
-        }
-      } else if (data.startsWith("dev_view_")) {
-        const idx = Number(data.replace("dev_view_", ""));
-        const devices = normalizeSubDevices(userSub);
-        const dev = devices[idx];
-        if (!dev) {
-          await renderScreen(token, chatId, cbMessageId, "Устройство не найдено.", getDevicesListKeyboard(devices));
-        } else {
-          await renderScreen(
-            token,
-            chatId,
-            cbMessageId,
-            `📱 *${escapeTgMarkdown(dev.label)}*\n` +
-            `Статус: *${dev.enabled === false ? "Заблокировано 🔒" : "Активно ✅"}*\n` +
-            `Клиент: \`${escapeTgMarkdown(dev.ua || "—")}\``,
-            getDeviceActionKeyboard(idx, dev.enabled !== false)
-          );
-        }
-      } else if (data.startsWith("dev_toggle_")) {
-        const idx = Number(data.replace("dev_toggle_", ""));
-        const devices = normalizeSubDevices(userSub);
-        const dev = devices[idx];
-        if (dev) {
-          dev.enabled = dev.enabled === false;
-          await saveSubscriptions(env, subs);
-          await renderScreen(
-            token,
-            chatId,
-            cbMessageId,
-            `📱 *${escapeTgMarkdown(dev.label)}*\n` +
-            `Статус: *${dev.enabled === false ? "Заблокировано 🔒" : "Активно ✅"}*\n` +
-            `Клиент: \`${escapeTgMarkdown(dev.ua || "—")}\``,
-            getDeviceActionKeyboard(idx, dev.enabled !== false)
-          );
-        }
-      } else if (data.startsWith("dev_delete_")) {
-        const idx = Number(data.replace("dev_delete_", ""));
-        const devices = normalizeSubDevices(userSub);
-        if (devices[idx]) {
-          devices.splice(idx, 1);
-          await saveSubscriptions(env, subs);
-        }
-        const text = devices.length
-          ? `🗑 Устройство удалено.\n\n📱 *Все твои устройства (${devices.length}):*`
-          : "🗑 Устройство удалено. Список устройств пуст.";
-        await renderScreen(token, chatId, cbMessageId, text, getDevicesListKeyboard(devices));
-      } else if (data.startsWith("dev_rename_")) {
-        const idx = Number(data.replace("dev_rename_", ""));
-        const devices = normalizeSubDevices(userSub);
-        const dev = devices[idx];
-        if (dev) {
-          await setUserState(env, tgId, {
-            action: "rename_device",
-            deviceIndex: idx,
-            messageId: cbMessageId
-          });
-          await renderScreen(
-            token,
-            chatId,
-            cbMessageId,
-            `✏️ *Переименование: ${escapeTgMarkdown(dev.label)}*\n\n` +
-            `Отправьте новое название одним сообщением (например: \`iQOO 12\`, \`iPhone 16\`, \`Samsung S24\`).`,
-            {
-              inline_keyboard: [
-                [
-                  { text: "⬅️ Назад", callback_data: `dev_view_${idx}` },
-                  { text: "🏠 В меню", callback_data: "menu_home" }
-                ]
-              ]
-            }
-          );
-        }
-      }
-
-      await appendWebhookLog(env, {
-        ok: true,
-        event: "callback_query",
-        detail: `chatId=${chatId} user=${username || tgId} data=${data}`
-      });
-    }
-
-    return new Response("OK", { status: 200 });
-  } catch (e) {
-    await appendWebhookLog(env, {
-      ok: false,
-      event: "exception",
-      detail: e && e.stack ? e.stack.slice(0, 400) : String(e)
+    let r = await fetch(u.toString(), {
+      headers: {
+        "User-Agent": DEFAULT_UA,
+        "Accept": "*/*",
+        "hwid": DEFAULT_HWID,
+        "x-hwid": DEFAULT_HWID,
+        "x-app-version": "3.9.9"
+      },
+      redirect: "manual",
+      signal: ctrl.signal
     });
-    return new Response("OK", { status: 200 });
+
+    if (r.status >= 300 && r.status < 400) {
+      const cookie = (r.headers.get("set-cookie") || "").split(";")[0];
+      r = await fetch(u.toString(), {
+        headers: {
+          "User-Agent": DEFAULT_UA,
+          "Accept": "*/*",
+          "hwid": DEFAULT_HWID,
+          "x-hwid": DEFAULT_HWID,
+          "x-app-version": "3.9.9",
+          ...(cookie ? { Cookie: cookie } : {})
+        },
+        redirect: "manual",
+        signal: ctrl.signal
+      });
+    }
+
+    if (!r.ok) return { text: "", userinfo: null };
+    return {
+      text: await r.text(),
+      userinfo: r.headers.get("subscription-userinfo") || null
+    };
+  } catch (_) {
+    return { text: "", userinfo: null };
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+async function refresh(env, sources) {
+  const srcList = (sources && sources.length > 0) ? sources : DEFAULT_SOURCES;
+  const results = await Promise.all(srcList.map(fetchSrc));
+  const main = results[0] || { text: "", userinfo: null };
+  const backup = results[1] || { text: "", userinfo: null };
+  const data = { main, backup };
+  if (main.text || backup.text) await env.DB.put(CACHE_KEY, JSON.stringify(data));
+  return data;
+}
+
+function toBase64Utf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = "";
+  const chunk = 0x2000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function fromBase64Utf8(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+function detectFormat(text) {
+  if (!text) return { type: "empty" };
+  const t = text.trim();
+  if (t.startsWith("[")) { try { const v = JSON.parse(t); if (Array.isArray(v)) return { type: "json", value: v }; } catch (_) {} }
+  if (t.startsWith("{")) { try { const v = JSON.parse(t); if (v && typeof v === "object") return { type: "json", value: [v] }; } catch (_) {} }
+
+  const c = t.replace(/\s+/g, "");
+  if (/^[A-Za-z0-9+/=]+$/.test(c) && c.length > 16) {
+    try {
+      const d = fromBase64Utf8(c).trim();
+      if (d.startsWith("[") || d.startsWith("{")) {
+        try { const v = JSON.parse(d); return { type: "json", value: Array.isArray(v) ? v : [v], wasB64: true }; } catch (_) {}
+      }
+      if (/:\/\//.test(d)) return { type: "uris", value: d.split(/\r?\n/).map(l => l.trim()).filter(Boolean), wasB64: true };
+    } catch (_) {}
+  }
+  if (/:\/\//.test(t)) return { type: "uris", value: t.split(/\r?\n/).map(l => l.trim()).filter(Boolean), wasB64: false };
+  return { type: "unknown", value: t };
+}
+
+function handleSub(mainRes, backupRes, sub = null) {
+  function getCleanName(item) {
+    let s = typeof item === "string"
+      ? (item.includes("#") ? decodeURIComponent(item.split("#").pop()) : "")
+      : (item?.remarks || item?.tag || "");
+    if (!s) return "";
+    s = s.replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1F5FF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{1F900}-\u{1F9FF}\u{2600}-\u{27BF}\u{FE0F}\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}]/gu, " ");
+    s = s.replace(/[^\p{L}\p{N}\s]+/gu, " ");
+    s = s.toLowerCase().replace(/\s+/g, " ").trim();
+    const ignore = new Set(["lte", "антиглушилка", "youtube", "без", "рекламы", "для", "востока", "рф", "авто", "самый", "быстрый", "рекомендуем", "выбрать", "именно", "его", "vless", "tcp", "reality", "ws", "tls", "json", "xhttp", "сервер", "источник", "резервный", "основной", "подписка", "хопноде", "hopnode"]);
+    return s.split(" ").filter(w => w.length > 1 && !ignore.has(w) && !/^\d+$/.test(w)).join(" ");
+  }
+
+  function getIdentity(item) {
+    if (typeof item === "string") {
+      const hash = item.indexOf("#");
+      return hash !== -1 ? item.slice(0, hash) : item;
+    }
+    if (item?.outbounds) {
+      const ob = item.outbounds.find(o => ["vless", "vmess", "trojan"].includes(o.protocol));
+      if (ob?.settings?.vnext?.[0]) return ob.settings.vnext[0].address + ":" + ob.settings.vnext[0].port;
+    }
+    return JSON.stringify(item);
+  }
+
+  function xrayToVlessUri(cfg) {
+    const ob = cfg?.outbounds?.find(o => o.protocol === "vless" && o.settings?.vnext?.[0]?.users?.[0]);
+    if (!ob) return null;
+    const v = ob.settings.vnext[0];
+    const user = v.users[0];
+    const ss = ob.streamSettings || {};
+    const rs = ss.realitySettings || {};
+    const p = new URLSearchParams({ type: ss.network || "tcp", security: ss.security || "none" });
+    if (user.flow) p.set("flow", user.flow);
+    if (rs.serverName) p.set("sni", rs.serverName);
+    return `vless://${user.id}@${v.address}:${v.port}?${p.toString()}#${encodeURIComponent(cfg.remarks || "")}`;
+  }
+
+  function mergeLists(mainList, backupList) {
+    const finalList = [...mainList];
+    const backupsByName = new Map();
+    backupList.forEach(b => {
+      const name = getCleanName(b);
+      if (name) {
+        if (!backupsByName.has(name)) backupsByName.set(name, []);
+        backupsByName.get(name).push(b);
+      }
+    });
+    finalList.forEach(m => {
+      const mName = getCleanName(m);
+      if (mName && backupsByName.has(mName)) {
+        backupsByName.get(mName).forEach(b => {
+          if (!finalList.some(f => getIdentity(f) === getIdentity(b))) finalList.push(b);
+        });
+        backupsByName.delete(mName);
+      }
+    });
+    return finalList;
+  }
+
+  function stripDescription(item) {
+    if (typeof item === "string") return item.replace(/[?&]serverDescription=[^&#]*/gi, "");
+    if (Array.isArray(item)) return item.map(stripDescription);
+    if (item && typeof item === "object") {
+      return Object.fromEntries(
+        Object.entries(item)
+          .filter(([k]) => k.toLowerCase() !== "serverdescription")
+          .map(([k, v]) => [k, stripDescription(v)])
+      );
+    }
+    return item;
+  }
+
+  const mainFmt = detectFormat(mainRes?.text || "");
+  const backupFmt = detectFormat(backupRes?.text || "");
+  let output;
+  let contentType;
+  const isAuto = (item) =>
+    (typeof item === "string" ? decodeURIComponent(item.split("#").pop() || "") : (item.remarks || ""))
+      .toLowerCase()
+      .includes("auto");
+
+  if (mainFmt.type === "uris") {
+    const mainList = stripDescription(mainFmt.value);
+    const backupList = backupFmt.type === "uris"
+      ? backupFmt.value
+      : (backupFmt.type === "json" ? backupFmt.value.map(xrayToVlessUri).filter(Boolean) : []);
+    const merged = mergeLists(mainList, stripDescription(backupList).filter(l => !isAuto(l)));
+    output = mainFmt.wasB64 ? toBase64Utf8(merged.join("\n") + "\n") : merged.join("\n") + "\n";
+    contentType = "text/plain; charset=utf-8";
+  } else if (mainFmt.type === "json") {
+    output = JSON.stringify(mainFmt.value, null, 2);
+    contentType = "application/json; charset=utf-8";
+  } else {
+    output = toBase64Utf8("");
+    contentType = "text/plain; charset=utf-8";
+  }
+
+  const rawUserinfo = mainRes?.userinfo || backupRes?.userinfo || "";
+  const baseUserinfo = rawUserinfo
+    .split(";")
+    .map(part => part.trim())
+    .filter(part => part && !/^expire=/i.test(part));
+  const expireSec = sub?.expire_at ? Math.floor(Number(sub.expire_at) / 1000) : 0;
+  if (expireSec > 0) baseUserinfo.push(`expire=${expireSec}`);
+
+  return new Response(output, {
+    headers: {
+      "Content-Type": contentType,
+      "Access-Control-Allow-Origin": "*",
+      "Profile-Title": "base64:" + toBase64Utf8("WLVPN 🎄❄️"),
+      "Subscription-Userinfo": baseUserinfo.join("; ")
+    }
+  });
 }
