@@ -94,8 +94,8 @@ export function findSubByTgUser(subs, username, userId) {
 
 function formatBytes(bytes) {
   const b = Math.max(0, Number(bytes) || 0);
-  if (b >= GB_BYTES) return `${(b / GB_BYTES).toFixed(2)} ГБ`;
-  return `${Math.round(b / (1024 * 1024))} МБ`;
+  if (b >= GB_BYTES) return (b / GB_BYTES).toFixed(2) + " ГБ";
+  return Math.round(b / (1024 * 1024)) + " МБ";
 }
 
 function formatUnlimitedTraffic(sub) {
