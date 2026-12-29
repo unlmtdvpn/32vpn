@@ -83,23 +83,6 @@
         <button type="button" onclick="switchTab('profile')" class="glass rounded-3xl p-4 text-left"><div class="text-xl mb-1.5">📱</div><div class="font-bold text-sm text-white">Устройства</div><div id="homeDevicesCount" class="text-xs text-sky-200/70">0 / 5 активно</div></button>
         <a href="https://t.me/snokyxyz" target="_blank" rel="noopener noreferrer" class="glass rounded-3xl p-4 text-left block"><div class="text-xl mb-1.5">💬</div><div class="font-bold text-sm text-white">Поддержка</div><div class="text-xs text-sky-200/70">@snokyxyz</div></a>
       </div>
-
-      <div class="glass rounded-3xl p-4 space-y-3">
-        <div class="flex items-center justify-between gap-3">
-          <div class="flex items-center gap-3 min-w-0">
-            <div class="w-10 h-10 rounded-2xl bg-sky-400/20 border border-sky-200/30 flex items-center justify-center text-lg shrink-0">🌐</div>
-            <div class="min-w-0">
-              <div class="text-sm font-extrabold text-white truncate">Telegram Proxy</div>
-              <div class="text-xs text-sky-200/70 truncate">Прокси-серверы для Telegram</div>
-            </div>
-          </div>
-          <button type="button" onclick="openProxySheet()" class="px-3.5 py-2 rounded-2xl bg-white text-sky-950 font-extrabold text-xs shrink-0">Применить</button>
-        </div>
-        <div class="rounded-2xl bg-sky-950/75 border border-sky-200/20 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-          <span class="text-sky-200/70 uppercase tracking-wider text-[10px] font-bold">Основной</span>
-          <span class="font-mono text-sky-100 truncate">ai.profitscheck.com</span>
-        </div>
-      </div>
     </section>
 
     <section id="tab-plans" class="tab-panel hidden space-y-3">
@@ -144,23 +127,6 @@
         <div id="devicesContainer" class="space-y-2"></div>
       </div>
     </section>
-  </div>
-
-  <div id="proxySheet" onclick="if(event.target===this)closeProxySheet()" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-950/75 backdrop-blur-sm">
-    <div class="glass w-full max-w-xl rounded-t-3xl p-5 space-y-4 border-b-0">
-      <div class="flex items-center justify-between">
-        <h3 class="text-lg font-extrabold text-white">Прокси-сервер</h3>
-        <button type="button" onclick="closeProxySheet()" class="text-sky-200 hover:text-white text-lg">✕</button>
-      </div>
-      <div class="rounded-2xl bg-sky-950/80 border border-sky-200/20 divide-y divide-sky-200/15 text-xs">
-        <div class="grid grid-cols-3 px-3.5 py-2.5 gap-2"><span class="text-sky-200/70">Тип</span><span class="col-span-2 font-semibold text-white">WEB-прокси</span></div>
-        <div class="grid grid-cols-3 px-3.5 py-2.5 gap-2"><span class="text-sky-200/70">Страна</span><span class="col-span-2 font-semibold text-white">Великобритания</span></div>
-        <div class="grid grid-cols-3 px-3.5 py-2.5 gap-2"><span class="text-sky-200/70">Сервер</span><span class="col-span-2 font-mono text-sky-100 break-all">ai.profitscheck.com</span></div>
-        <div class="grid grid-cols-3 px-3.5 py-2.5 gap-2"><span class="text-sky-200/70">Ключ</span><span class="col-span-2 font-mono text-sky-100 break-all">dd0938fbefb860322fe035e5adf8f85084</span></div>
-        <div class="grid grid-cols-3 px-3.5 py-2.5 gap-2"><span class="text-sky-200/70">Статус</span><span id="proxyStatusText" class="col-span-2 font-semibold text-sky-200"><button type="button" onclick="checkProxyStatus()" class="underline">Проверить</button></span></div>
-      </div>
-      <button type="button" onclick="applyWebProxy()" class="block w-full text-center py-3.5 rounded-2xl bg-white text-sky-950 font-extrabold text-sm">Применить WEB-прокси</button>
-    </div>
   </div>
 
   <nav class="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md glass rounded-3xl pt-2 pb-1.5 px-1.5 space-y-1">
@@ -237,10 +203,6 @@
       });
       updateNavIndicator(tab);
     }
-    function openProxySheet(){ const s = document.getElementById("proxySheet"); s.classList.remove("hidden"); s.classList.add("flex"); }
-    function closeProxySheet(){ const s = document.getElementById("proxySheet"); s.classList.add("hidden"); s.classList.remove("flex"); }
-    function checkProxyStatus(){ const el = document.getElementById("proxyStatusText"); el.textContent = "Доступен • WEB-прокси"; el.className = "col-span-2 font-semibold text-sky-100"; showToast("WEB-прокси готов к работе"); }
-    function applyWebProxy(){ localStorage.setItem("wl_web_proxy_enabled", "1"); closeProxySheet(); showToast("WEB-прокси применён"); }
     function renderAll(){
       const uid = tgUser?.id || "guest";
       const fullName = tgUser ? [tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ") || "Пользователь" : "Пользователь";
