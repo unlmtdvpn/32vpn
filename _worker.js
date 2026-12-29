@@ -28,48 +28,7 @@ export default {
   }
 };
 
-async function fetchSrc(url) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 8000); // Оптимизировано
-  try {
-    const r = await fetch(url + "?hwid=" + HWID, { headers: HEADERS, signal: ctrl.signal });
-    if (!r.ok) return { text: "", userinfo: null };
-    return { text: await r.text(), userinfo: r.headers.get("subscription-userinfo") };
-  } catch (e) {
-    console.error("Fetch failed:", url, e.message);
-    return { text: "", userinfo: null };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function refresh(env) {
-  const [main, backup] = await Promise.all(SOURCES.map(fetchSrc));
-  const data = { main, backup };
-  if (main.text || backup.text) await env.DB.put(CACHE_KEY, JSON.stringify(data));
-  return data;
-}
-
-// ... остальной код (handle, detectFormat и т.д. остаются без изменений)
-// (Не забудь вставить функции handle и утилиты из твоего старого файла ниже)
-
-// ====== утилиты ======
-function toBase64Utf8(str) {
-  const bytes = new TextEncoder().encode(str);
-  let binary = "";
-  const chunk = 0x2000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
-function fromBase64Utf8(b64) {
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return new TextDecoder().decode(bytes);
-}
+// ====== Системные функции ======
 
 async function fetchSrc(url) {
   const u = new URL(url);
@@ -85,6 +44,7 @@ async function fetchSrc(url) {
       signal: ctrl.signal
     });
 
+    // Обработка редиректов
     if (r.status >= 300 && r.status < 400) {
       const cookie = (r.headers.get("set-cookie") || "").split(";")[0];
       r = await fetch(u.toString(), {
@@ -106,7 +66,32 @@ async function fetchSrc(url) {
   }
 }
 
-// ====== определение формата ======
+async function refresh(env) {
+  const [main, backup] = await Promise.all(SOURCES.map(fetchSrc));
+  const data = { main, backup };
+  if (main.text || backup.text) await env.DB.put(CACHE_KEY, JSON.stringify(data));
+  return data;
+}
+
+// ====== Утилиты ======
+
+function toBase64Utf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = "";
+  const chunk = 0x2000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function fromBase64Utf8(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
 function detectFormat(text) {
   if (!text) return { type: "empty" };
   const t = text.trim();
@@ -149,345 +134,103 @@ function detectFormat(text) {
   return { type: "unknown", value: t };
 }
 
-// ====== сборка ответа ======
+// ====== Основной обработчик (handle) ======
 function handle(mainRes, backupRes) {
-  // ====== извлечение "чистого" имени для сопоставления ======
   function getCleanName(item) {
-    let s = "";
-    if (typeof item === 'string') {
-      s = item;
-      const hash = s.indexOf('#');
-      if (hash !== -1) {
-        try { s = decodeURIComponent(s.slice(hash + 1)); } catch(e) { s = s.slice(hash + 1); }
-      } else {
-        s = "";
-      }
-    } else if (item && typeof item === 'object') {
-      s = item.remarks || item.tag || "";
-    }
-    
+    let s = typeof item === 'string' ? (item.includes('#') ? decodeURIComponent(item.split('#').pop()) : "") : (item?.remarks || item?.tag || "");
     if (!s) return "";
-
-    // Удаляем эмодзи, флаги и спецсимволы
     s = s.replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1F5FF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{1F900}-\u{1F9FF}\u{2600}-\u{27BF}\u{FE0F}\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}]/gu, ' ');
-    // Оставляем только буквы, цифры и пробелы
     s = s.replace(/[^\p{L}\p{N}\s]+/gu, ' ');
     s = s.toLowerCase().replace(/\s+/g, ' ').trim();
-    
-    // Слова, которые не несут смысла для сопоставления локации
-    const ignore = new Set([
-      'lte', 'антиглушилка', 'youtube', 'без', 'рекламы', 'для', 'востока', 'рф', 
-      'авто', 'самый', 'быстрый', 'рекомендуем', 'выбрать', 'именно', 'его',
-      'vless', 'tcp', 'reality', 'ws', 'tls', 'json', 'xhttp', 'сервер', 'источник',
-      'резервный', 'основной', 'подписка', 'хопноде', 'hopnode'
-    ]);
-
+    const ignore = new Set(['lte', 'антиглушилка', 'youtube', 'без', 'рекламы', 'для', 'востока', 'рф', 'авто', 'самый', 'быстрый', 'рекомендуем', 'выбрать', 'именно', 'его', 'vless', 'tcp', 'reality', 'ws', 'tls', 'json', 'xhttp', 'сервер', 'источник', 'резервный', 'основной', 'подписка', 'хопноде', 'hopnode']);
     return s.split(' ').filter(w => w.length > 1 && !ignore.has(w) && !/^\d+$/.test(w)).join(' ');
   }
 
-  // ====== идентификатор для проверки дубликатов ======
   function getIdentity(item) {
     if (typeof item === 'string') {
-      if (item.includes('://')) {
-        const hash = item.indexOf('#');
-        return hash !== -1 ? item.slice(0, hash) : item;
-      }
-      return item;
+      const hash = item.indexOf('#');
+      return hash !== -1 ? item.slice(0, hash) : item;
     }
-    if (item && item.outbounds) {
-      const ob = item.outbounds.find(o => o.protocol === 'vless' || o.protocol === 'vmess' || o.protocol === 'trojan');
-      if (ob && ob.settings && ob.settings.vnext && ob.settings.vnext[0]) {
-        const v = ob.settings.vnext[0];
-        return v.address + ":" + v.port + ":" + (v.users[0]?.id || "");
-      }
+    if (item?.outbounds) {
+      const ob = item.outbounds.find(o => ['vless', 'vmess', 'trojan'].includes(o.protocol));
+      if (ob?.settings?.vnext?.[0]) return ob.settings.vnext[0].address + ":" + ob.settings.vnext[0].port;
     }
     return JSON.stringify(item);
   }
 
-  // ====== JSON xray-конфиг → vless URI ======
   function xrayToVlessUri(cfg) {
-    if (!cfg || !Array.isArray(cfg.outbounds)) return null;
-    const ob = cfg.outbounds.find(o =>
-      o && o.protocol === "vless" &&
-      o.settings && o.settings.vnext && o.settings.vnext[0] &&
-      o.settings.vnext[0].users && o.settings.vnext[0].users[0]
-    );
+    const ob = cfg?.outbounds?.find(o => o.protocol === "vless" && o.settings?.vnext?.[0]?.users?.[0]);
     if (!ob) return null;
     const v = ob.settings.vnext[0];
     const user = v.users[0];
     const ss = ob.streamSettings || {};
     const rs = ss.realitySettings || {};
-    const p = new URLSearchParams();
+    const p = new URLSearchParams({ type: ss.network || "tcp", security: ss.security || "none" });
     if (user.flow) p.set("flow", user.flow);
-    p.set("type", ss.network || "tcp");
-    p.set("security", ss.security || "none");
-    if (rs.fingerprint) p.set("fp", rs.fingerprint);
-    if (rs.serverName)  p.set("sni", rs.serverName);
-    if (rs.publicKey)   p.set("pbk", rs.publicKey);
-    if (rs.shortId)     p.set("sid", rs.shortId);
-    const label = cfg.remarks || "";
-    return `vless://${user.id}@${v.address}:${v.port}?${p.toString()}#${encodeURIComponent(label)}`;
+    if (rs.serverName) p.set("sni", rs.serverName);
+    return `vless://${user.id}@${v.address}:${v.port}?${p.toString()}#${encodeURIComponent(cfg.remarks || "")}`;
   }
 
-  // ====== vless URI → минимальный xray JSON ======
   function vlessUriToXray(uri) {
     try {
-      const rest = uri.slice("vless://".length);
-      const hashIdx = rest.indexOf("#");
-      const frag = hashIdx !== -1 ? rest.slice(hashIdx + 1) : "";
-      const main = hashIdx !== -1 ? rest.slice(0, hashIdx) : rest;
-      const qIdx = main.indexOf("?");
-      const userHost = qIdx !== -1 ? main.slice(0, qIdx) : main;
-      const query = qIdx !== -1 ? main.slice(qIdx + 1) : "";
-      const at = userHost.lastIndexOf("@");
-      if (at === -1) return null;
-      const uuid = userHost.slice(0, at);
-      const hostPort = userHost.slice(at + 1);
-
-      let address, port;
-      if (hostPort.startsWith("[")) {
-        const e = hostPort.indexOf("]");
-        address = hostPort.slice(1, e);
-        port = parseInt(hostPort.slice(e + 2), 10);
-      } else {
-        const ci = hostPort.lastIndexOf(":");
-        address = hostPort.slice(0, ci);
-        port = parseInt(hostPort.slice(ci + 1), 10);
-      }
-
-      const p = new URLSearchParams(query);
-      const stream = {
-        network: p.get("type") || "tcp",
-        security: p.get("security") || "none"
-      };
-      if (stream.security === "reality") {
-        stream.realitySettings = {
-          serverName: p.get("sni") || "",
-          publicKey: p.get("pbk") || "",
-          shortId: p.get("sid") || "",
-          fingerprint: p.get("fp") || "chrome"
-        };
-      }
-
-      return {
-        remarks: frag ? decodeURIComponent(frag) : "",
-        inbounds: [
-          { tag: "socks", port: 10808, listen: "127.0.0.1", protocol: "socks", settings: { udp: true } },
-          { tag: "http", port: 10809, listen: "127.0.0.1", protocol: "http" }
-        ],
-        outbounds: [
-          {
-            tag: "proxy",
-            protocol: "vless",
-            settings: { vnext: [{ address, port, users: [{ id: uuid, encryption: "none", flow: p.get("flow") || "" }] }] },
-            streamSettings: stream
-          },
-          { tag: "direct", protocol: "freedom" },
-          { tag: "block", protocol: "blackhole" }
-        ]
-      };
-    } catch (_) {
-      return null;
-    }
+      const parts = uri.replace("vless://", "").split("#");
+      const [userHost, query] = parts[0].split("?");
+      const [uuid, addrPort] = userHost.split("@");
+      const [address, port] = addrPort.split(":");
+      return { remarks: decodeURIComponent(parts[1] || ""), outbounds: [{ protocol: "vless", settings: { vnext: [{ address, port: parseInt(port), users: [{ id: uuid }] }] } }] };
+    } catch (_) { return null; }
   }
 
-  // ====== умная склейка (сопоставление имен) ======
   function mergeLists(mainList, backupList) {
-    const finalList = [];
+    const finalList = [...mainList];
     const backupsByName = new Map();
-    const pending = [];
-
-    // Группируем резервные сервера по их чистым именам
-    for (const bItem of backupList) {
-      const bName = getCleanName(bItem);
-      if (!bName) {
-        pending.push(bItem);
-        continue;
+    backupList.forEach(b => {
+      const name = getCleanName(b);
+      if (name) {
+        if (!backupsByName.has(name)) backupsByName.set(name, []);
+        backupsByName.get(name).push(b);
       }
-      if (!backupsByName.has(bName)) backupsByName.set(bName, []);
-      backupsByName.get(bName).push(bItem);
-    }
-
-    // Проходим по основным серверам
-    for (let i = 0; i < mainList.length; i++) {
-      const mItem = mainList[i];
-      finalList.push(mItem);
-      
-      const mName = getCleanName(mItem);
-      if (mName) {
-        // Ищем совпадения (точное или частичное вхождение)
-        for (const [bName, bItems] of backupsByName.entries()) {
-          if (mName === bName || mName.includes(bName) || bName.includes(mName)) {
-            for (const bItem of bItems) {
-              const bId = getIdentity(bItem);
-              const mId = getIdentity(mItem);
-              // Исключаем полные дубликаты
-              if (bId !== mId) {
-                const alreadyExists = finalList.some(f => getIdentity(f) === bId);
-                if (!alreadyExists) finalList.push(bItem);
-              }
-            }
-            backupsByName.delete(bName); // Удаляем, чтобы не дублировать ниже
-          }
-        }
+    });
+    
+    finalList.forEach(m => {
+      const mName = getCleanName(m);
+      if (mName && backupsByName.has(mName)) {
+        backupsByName.get(mName).forEach(b => {
+          if (!finalList.some(f => getIdentity(f) === getIdentity(b))) finalList.push(b);
+        });
+        backupsByName.delete(mName);
       }
-    }
-
-    // Остатки, которым не нашлось места, кидаем в pending
-    for (const bItems of backupsByName.values()) {
-      pending.push(...bItems);
-    }
-
-    // Вставляем pending (те, что не нашли совпадений) ПЕРЕД первым LTE
-    if (pending.length > 0) {
-      const lteIndex = finalList.findIndex(item => {
-        const rawName = typeof item === 'string' ? decodeURIComponent(item.split('#').pop() || "") : (item.remarks || "");
-        return rawName.toLowerCase().includes('lte');
-      });
-      
-      if (lteIndex !== -1) {
-        finalList.splice(lteIndex, 0, ...pending);
-      } else {
-        finalList.unshift(...pending); // Если LTE нет, кидаем наверх
-      }
-    }
-
+    });
     return finalList;
   }
 
-  // ====== убираем serverDescription ======
   function stripDescription(item) {
-    if (typeof item === "string") {
-      if (!item.includes("://")) return item;
-      return item
-        .replace(/([?&])serverDescription=[^&#]*&?/gi, "$1")
-        .replace(/(%3F|%26)serverDescription(%3D|=)[^&#]*/gi, "")
-        .replace(/[?&](?=#|$)/, "");
-    }
+    if (typeof item === "string") return item.replace(/[?&]serverDescription=[^&#]*/gi, "");
     if (Array.isArray(item)) return item.map(stripDescription);
-    if (item && typeof item === "object") {
-      return Object.fromEntries(Object.entries(item)
-        .filter(([k]) => k.toLowerCase() !== "serverdescription")
-        .map(([k, v]) => [k, stripDescription(v)]));
-    }
+    if (item && typeof item === "object") return Object.fromEntries(Object.entries(item).filter(([k]) => k.toLowerCase() !== "serverdescription").map(([k, v]) => [k, stripDescription(v)]));
     return item;
   }
 
-  // ====== группировка по локациям и нумерация #1 #2 #3 ======
-  function getName(item) {
-    if (typeof item !== "string") return item?.remarks || "";
-    if (!item.includes("://") || !item.includes("#")) return "";
-    const frag = item.slice(item.indexOf("#") + 1);
-    try { return decodeURIComponent(frag); } catch (_) { return frag; }
-  }
-
-  function setName(item, name) {
-    if (typeof item !== "string") return { ...item, remarks: name };
-    return item.slice(0, item.indexOf("#") + 1) + encodeURIComponent(name);
-  }
-
-  function groupByLocation(list) {
-    const groups = new Map(); // порядок групп = порядок первого появления
-    list.forEach((item, i) => {
-      const name = getName(item);
-      const location = /авто|auto|самый быстрый/i.test(name) ? "" : getCleanName(name && "#" + encodeURIComponent(name));
-      const lte = /lte/i.test(name);
-      // Авто и серверы без локации оставляем как есть
-      const key = location ? location + (lte ? " lte" : "") : "single:" + i;
-      if (!groups.has(key)) groups.set(key, { location, lte, items: [] });
-      groups.get(key).items.push(item);
-    });
-
-    return [...groups.values()].flatMap(({ location, lte, items }) => {
-      if (!location) return items;
-      const first = getName(items[0]);
-      const flag = first.match(/[\u{1F1E6}-\u{1F1FF}]{2}/u)?.[0] || "";
-      const keep = new Set(location.split(" "));
-      const words = first.split(/[^\p{L}\p{N}]+/u).filter(w => keep.has(w.toLowerCase()));
-      const base = [flag, ...new Set(words), lte ? "LTE" : ""].filter(Boolean).join(" ");
-      return items.map((item, n) => setName(item, `${base} #${n + 1}`));
-    });
-  }
-
-  const mainFmt   = detectFormat(mainRes.text);
-  const backupFmt = detectFormat(backupRes.text);
-
-  // ====== склейка в формате основной подписки ======
+  const mainFmt = detectFormat(mainRes.text), backupFmt = detectFormat(backupRes.text);
   let output, contentType;
-
-  // Функция проверки на "Авто"
-  const isAuto = (item) => {
-    const raw = typeof item === 'string' ? decodeURIComponent(item.split('#').pop() || "") : (item.remarks || "");
-    const lower = raw.toLowerCase();
-    return lower.includes('авто') || lower.includes('auto') || lower.includes('самый быстрый');
-  };
+  const isAuto = (item) => (typeof item === 'string' ? decodeURIComponent(item.split('#').pop() || "") : (item.remarks || "")).toLowerCase().includes('auto');
 
   if (mainFmt.type === "uris") {
     const mainList = stripDescription(mainFmt.value);
-    let backupList = [];
-    
-    if (backupFmt.type === "uris") {
-      backupList = backupFmt.value;
-    } else if (backupFmt.type === "json") {
-      for (const cfg of backupFmt.value) {
-        const uri = xrayToVlessUri(cfg);
-        if (uri) backupList.push(uri);
-      }
-    }
-
-    // Фильтруем "Авто" из резерва
-    const validBackups = stripDescription(backupList).filter(l => !isAuto(l));
-    const merged = groupByLocation(mergeLists(mainList, validBackups));
-    
-    const joined = merged.join("\n") + "\n";
-    output = mainFmt.wasB64 ? toBase64Utf8(joined) : joined;
+    const backupList = backupFmt.type === "uris" ? backupFmt.value : (backupFmt.type === "json" ? backupFmt.value.map(xrayToVlessUri).filter(Boolean) : []);
+    const merged = mergeLists(mainList, stripDescription(backupList).filter(l => !isAuto(l)));
+    output = mainFmt.wasB64 ? toBase64Utf8(merged.join("\n") + "\n") : merged.join("\n") + "\n";
     contentType = "text/plain; charset=utf-8";
-
-  } else if (mainFmt.type === "json") {
-    const mainList = stripDescription(mainFmt.value);
-    let backupList = [];
-
-    if (backupFmt.type === "json") {
-      backupList = backupFmt.value;
-    } else if (backupFmt.type === "uris") {
-      for (const l of backupFmt.value) {
-        if (l.startsWith("vless://")) {
-          const cfg = vlessUriToXray(l);
-          if (cfg) backupList.push(cfg);
-        }
-      }
-    }
-
-    // Фильтруем "Авто" из резерва
-    const validBackups = stripDescription(backupList).filter(c => !isAuto(c));
-    const merged = groupByLocation(mergeLists(mainList, validBackups));
-
-    output = JSON.stringify(merged, null, 2);
-    contentType = "application/json; charset=utf-8";
-
   } else {
-    output = [mainRes.text, backupRes.text].filter(Boolean).join("\n");
-    contentType = "text/plain; charset=utf-8";
+    output = JSON.stringify(mainFmt.value, null, 2);
+    contentType = "application/json; charset=utf-8";
   }
 
-  // ====== заголовки (без expire) ======
-  const outHeaders = {
-    "Content-Type": contentType,
-    "Access-Control-Allow-Origin": "*",
-    "Cache-Control": "no-cache",
-    "Profile-Title": "wlvpn",
-    "Profile-Update-Interval": "6"
-  };
-
-  const uh = mainRes.userinfo || backupRes.userinfo;
-  if (uh) {
-    const cleaned = uh
-      .split(";")
-      .map(s => s.trim())
-      .filter(s => s && !/^expire\s*=/i.test(s))
-      .join("; ");
-    if (cleaned) outHeaders["Subscription-Userinfo"] = cleaned;
-  }
-
-  return new Response(output, { headers: outHeaders });
+  return new Response(output, { 
+    headers: { 
+      "Content-Type": contentType, 
+      "Access-Control-Allow-Origin": "*",
+      "Subscription-Userinfo": (mainRes.userinfo || backupRes.userinfo || "").replace(/expire=\d+/i, "")
+    } 
+  });
 }
