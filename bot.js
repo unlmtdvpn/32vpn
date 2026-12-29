@@ -1,4 +1,3 @@
-```javascript
 export const BOT_PLANS = [
   { id: "1m", title: "1 месяц", period: "1 месяц", days: 30, price: 120, discount: 0 },
   { id: "3m", title: "3 месяца", period: "3 месяца", days: 90, price: 342, discount: 5 },
@@ -125,20 +124,20 @@ function escapeTgMarkdown(str) {
 
 async function getUserState(env, tgId) {
   try {
-    return await env.DB.get(`${TG_STATE_PREFIX}${tgId}`, "json");
+    return await env.DB.get(TG_STATE_PREFIX + tgId, "json");
   } catch {
     return null;
   }
 }
 
 async function setUserState(env, tgId, state) {
-  await env.DB.put(`${TG_STATE_PREFIX}${tgId}`, JSON.stringify(state), {
+  await env.DB.put(TG_STATE_PREFIX + tgId, JSON.stringify(state), {
     expirationTtl: 900
   });
 }
 
 async function clearUserState(env, tgId) {
-  await env.DB.delete(`${TG_STATE_PREFIX}${tgId}`);
+  await env.DB.delete(TG_STATE_PREFIX + tgId);
 }
 
 async function getPromos(env) {
@@ -169,12 +168,18 @@ function getMainKeyboard(hasSub) {
     ],
     ...(hasSub
       ? []
-      : [[{ text: `🎁 Пробный период (${TRIAL_DAYS} дн.)`, callback_data: "claim_trial" }]]),
+      : [[{ text: "🎁 Пробный период (" + TRIAL_DAYS + " дн.)", callback_data: "claim_trial" }]]),
     [
+      { text: "📄 Соглашение", callback_data: "menu_terms" }
+    ]
+  ];
+  return { inline_keyboard: rows };
+}
+
 function getPlansKeyboard() {
   return {
     inline_keyboard: [
-      ...BOT_PLANS.map(p => [{ text: `${p.title} — ${p.price} ₽`, callback_data: `buy_${p.id}` }]),
+      ...BOT_PLANS.map(p => [{ text: p.title + " — " + p.price + " ₽", callback_data: "buy_" + p.id }]),
       [{ text: "⬅️ Назад", callback_data: "menu_main" }]
     ]
   };
@@ -203,7 +208,7 @@ function getDevicesListKeyboard(devices) {
   const rows = devices.map((d, idx) => {
     const icon = d.enabled === false ? "🔴" : "🟢";
     const label = String(d.label || "Устройство").slice(0, 24);
-    return [{ text: `${icon} ${label}`, callback_data: `dev_sel_${idx}` }];
+    return [{ text: icon + " " + label, callback_data: "dev_sel_" + idx }];
   });
   rows.push([{ text: "⬅️ Назад", callback_data: "menu_sub" }]);
   return { inline_keyboard: rows };
@@ -212,14 +217,9 @@ function getDevicesListKeyboard(devices) {
 function getDeviceActionKeyboard(idx, isEnabled) {
   return {
     inline_keyboard: [
-      [{ text: "✏️ Переименовать", callback_data: `dev_ren_${idx}` }],
-      [
-        {
-          text: isEnabled ? "⛔ Отключить" : "✅ Включить",
-          callback_data: `dev_tgl_${idx}`
-        }
-      ],
-      [{ text: "🗑 Удалить", callback_data: `dev_del_${idx}` }],
+      [{ text: "✏️ Переименовать", callback_data: "dev_ren_" + idx }],
+      [{ text: isEnabled ? "⛔ Отключить" : "✅ Включить", callback_data: "dev_tgl_" + idx }],
+      [{ text: "🗑 Удалить", callback_data: "dev_del_" + idx }],
       [{ text: "⬅️ К списку", callback_data: "menu_devices" }]
     ]
   };
@@ -228,12 +228,7 @@ function getDeviceActionKeyboard(idx, isEnabled) {
 function getAdminMainKeyboard(globalEnabled) {
   return {
     inline_keyboard: [
-      [
-        {
-          text: globalEnabled ? "🟢 Подписки: ВКЛ" : "🔴 Подписки: ВЫКЛ",
-          callback_data: "adm_toggle_global"
-        }
-      ],
+      [{ text: globalEnabled ? "🟢 Подписки: ВКЛ" : "🔴 Подписки: ВЫКЛ", callback_data: "adm_toggle_global" }],
       [
         { text: "👥 Пользователи", callback_data: "adm_users_0" },
         { text: "🎟 Промокоды", callback_data: "adm_promos" }
@@ -251,14 +246,8 @@ function getAdminPromosKeyboard(promos) {
     const used = Array.isArray(p.used_by) ? p.used_by.length : 0;
     const max = Number(p.max_uses || 1);
     return [
-      {
-        text: `🎟 ${code} (+${p.days}д, ${used}/${max})`,
-        callback_data: `adm_promo_info_${encodeURIComponent(code)}`
-      },
-      {
-        text: "🗑",
-        callback_data: `adm_promo_del_${encodeURIComponent(code)}`
-      }
+      { text: "🎟 " + code + " (+" + p.days + "д, " + used + "/" + max + ")", callback_data: "adm_promo_info_" + encodeURIComponent(code) },
+      { text: "🗑", callback_data: "adm_promo_del_" + encodeURIComponent(code) }
     ];
   });
   rows.push([{ text: "➕ Создать промокод", callback_data: "adm_promo_new" }]);
@@ -274,7 +263,7 @@ async function fetchPhotoFormData(chatId, photoUrl, caption, replyMarkup) {
       headers: { "User-Agent": "WLVPN-Bot/1.0" },
       signal: ctrl.signal
     });
-    if (!res.ok) return { ok: false, reason: `fetch_status_${res.status}` };
+    if (!res.ok) return { ok: false, reason: "fetch_status_" + res.status };
     const buf = await res.arrayBuffer();
     if (!buf || buf.byteLength === 0) return { ok: false, reason: "fetch_empty_body" };
     const contentType = res.headers.get("content-type") || "image/jpeg";
@@ -283,13 +272,13 @@ async function fetchPhotoFormData(chatId, photoUrl, caption, replyMarkup) {
 
     const fd = new FormData();
     fd.append("chat_id", String(chatId));
-    fd.append("photo", blob, `screen.${ext}`);
+    fd.append("photo", blob, "screen." + ext);
     fd.append("caption", caption);
     fd.append("parse_mode", "Markdown");
     if (replyMarkup) fd.append("reply_markup", JSON.stringify(replyMarkup));
     return { ok: true, formData: fd };
   } catch (e) {
-    return { ok: false, reason: `fetch_error:${e?.message || e}` };
+    return { ok: false, reason: "fetch_error:" + (e?.message || e) };
   } finally {
     clearTimeout(timer);
   }
@@ -300,7 +289,7 @@ async function renderScreen(token, chatId, messageId, text, replyMarkup, photoUr
     const prepared = await fetchPhotoFormData(chatId, photoUrl, text, replyMarkup);
     if (prepared.ok) {
       try {
-        const upRes = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+        const upRes = await fetch("https://api.telegram.org/bot" + token + "/sendPhoto", {
           method: "POST",
           body: prepared.formData
         });
@@ -312,27 +301,13 @@ async function renderScreen(token, chatId, messageId, text, replyMarkup, photoUr
           return upJson;
         }
         if (logFn) {
-          await logFn({
-            ok: false,
-            event: "photo_upload_failed",
-            detail: `${photoUrl} -> ${upJson?.description || "unknown"}`
-          });
+          await logFn({ ok: false, event: "photo_upload_failed", detail: photoUrl + " -> " + (upJson?.description || "unknown") });
         }
       } catch (e) {
         if (logFn) {
-          await logFn({
-            ok: false,
-            event: "photo_upload_exception",
-            detail: `${photoUrl} -> ${e?.message || e}`
-          });
+          await logFn({ ok: false, event: "photo_upload_exception", detail: photoUrl + " -> " + (e?.message || e) });
         }
       }
-    } else if (logFn) {
-      await logFn({
-        ok: false,
-        event: "photo_fetch_failed",
-        detail: `${photoUrl} -> ${prepared.reason}`
-      });
     }
 
     const urlRes = await tgApi(token, "sendPhoto", {
@@ -347,13 +322,6 @@ async function renderScreen(token, chatId, messageId, text, replyMarkup, photoUr
         await tgApi(token, "deleteMessage", { chat_id: chatId, message_id: messageId }).catch(() => {});
       }
       return urlRes;
-    }
-    if (logFn) {
-      await logFn({
-        ok: false,
-        event: "photo_url_failed",
-        detail: `${photoUrl} -> ${urlRes?.description || "unknown"}`
-      });
     }
   }
 
@@ -377,7 +345,7 @@ async function renderScreen(token, chatId, messageId, text, replyMarkup, photoUr
 }
 
 function buildSubUrl(origin, subId) {
-  return `${origin}/${encodeURIComponent(subId)}`;
+  return origin + "/" + encodeURIComponent(subId);
 }
 
 function ensureUserSub(subs, tgId, username, displayName, defaultDays = 0) {
@@ -391,11 +359,11 @@ function ensureUserSub(subs, tgId, username, displayName, defaultDays = 0) {
     return existing;
   }
 
-  const subId = `tg_${tgId}`;
+  const subId = "tg_" + tgId;
   const now = Date.now();
   subs[subId] = {
     id: subId,
-    name: displayName || (username ? `@${username}` : `User ${tgId}`),
+    name: displayName || (username ? "@" + username : "User " + tgId),
     tg_id: String(tgId),
     tg_username: username || "",
     enabled: true,
@@ -418,31 +386,23 @@ function extendSubDays(sub, days) {
 function buildNeedSubPromoResponse(trialAlreadyUsed) {
   const rows = [];
   if (!trialAlreadyUsed) {
-    rows.push([{ text: `🎁 Пробный период (${TRIAL_DAYS} дн.)`, callback_data: "claim_trial" }]);
+    rows.push([{ text: "🎁 Пробный период (" + TRIAL_DAYS + " дн.)", callback_data: "claim_trial" }]);
   }
   rows.push([{ text: "🛒 Тарифы", callback_data: "menu_plans" }]);
   rows.push([{ text: "⬅️ Назад", callback_data: "menu_main" }]);
   return {
     text:
-      `🎟 *Промокоды*\n\n` +
-      `Сначала оформите ${trialAlreadyUsed ? "подписку" : "пробный доступ или подписку"}, ` +
-      `чтобы бонусные дни не сгорели впустую.`,
+      "🎟 *Промокоды*\n\n" +
+      "Сначала оформите " + (trialAlreadyUsed ? "подписку" : "пробный доступ или подписку") +
+      ", чтобы бонусные дни не сгорели впустую.",
     replyMarkup: { inline_keyboard: rows }
   };
 }
 
 export async function handleTelegramWebhook(request, env, origin, deps) {
-  const {
-    getSettings,
-    getSubscriptions,
-    saveSubscriptions,
-    appendWebhookLog
-  } = deps;
-
+  const { getSettings, getSubscriptions, saveSubscriptions, appendWebhookLog } = deps;
   const logFn = async (entry) => {
-    if (typeof appendWebhookLog === "function") {
-      await appendWebhookLog(env, entry);
-    }
+    if (typeof appendWebhookLog === "function") await appendWebhookLog(env, entry);
   };
 
   try {
@@ -457,10 +417,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
     if (!update) return new Response("OK", { status: 200 });
 
     if (update.pre_checkout_query) {
-      await tgApi(token, "answerPreCheckoutQuery", {
-        pre_checkout_query_id: update.pre_checkout_query.id,
-        ok: true
-      });
+      await tgApi(token, "answerPreCheckoutQuery", { pre_checkout_query_id: update.pre_checkout_query.id, ok: true });
       return new Response("OK", { status: 200 });
     }
 
@@ -471,7 +428,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       const from = cq.from || {};
       const tgId = String(from.id || chatId);
       const username = from.username || "";
-      const displayName = [from.first_name, from.last_name].filter(Boolean).join(" ") || (username ? `@${username}` : `User ${tgId}`);
+      const displayName = [from.first_name, from.last_name].filter(Boolean).join(" ") || (username ? "@" + username : "User " + tgId);
       const data = String(cq.data || "");
 
       await tgApi(token, "answerCallbackQuery", { callback_query_id: cq.id }).catch(() => {});
@@ -494,15 +451,12 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           const totalSubs = Object.keys(subs).length;
           const activeSubs = Object.values(subs).filter(s => s?.enabled && (!s.expire_at || Number(s.expire_at) > Date.now())).length;
           await renderScreen(
-            token,
-            chatId,
-            messageId,
-            `🛠 *Админ-панель ${escapeTgMarkdown(BRAND_NAME)}*\n\n` +
-              `Пользователей/подписок: *${totalSubs}* (активных: *${activeSubs}*)\n` +
-              `Промокодов: *${Object.keys(promos).length}*`,
+            token, chatId, messageId,
+            "🛠 *Админ-панель " + escapeTgMarkdown(BRAND_NAME) + "*\n\n" +
+            "Подписок: *" + totalSubs + "* (активных: *" + activeSubs + "*)\n" +
+            "Промокодов: *" + Object.keys(promos).length + "*",
             getAdminMainKeyboard(Boolean(curSettings.global_enabled)),
-            null,
-            logFn
+            null, logFn
           );
           return new Response("OK", { status: 200 });
         }
@@ -512,14 +466,11 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           curSettings.global_enabled = !curSettings.global_enabled;
           await env.DB.put("admin_settings", JSON.stringify(curSettings));
           await renderScreen(
-            token,
-            chatId,
-            messageId,
-            `🛠 *Админ-панель ${escapeTgMarkdown(BRAND_NAME)}*\n\n` +
-              `Глобальный статус изменён: *${curSettings.global_enabled ? "ВКЛ" : "ВЫКЛ"}*`,
+            token, chatId, messageId,
+            "🛠 *Админ-панель " + escapeTgMarkdown(BRAND_NAME) + "*\n\n" +
+            "Глобальный статус: *" + (curSettings.global_enabled ? "ВКЛ" : "ВЫКЛ") + "*",
             getAdminMainKeyboard(Boolean(curSettings.global_enabled)),
-            null,
-            logFn
+            null, logFn
           );
           return new Response("OK", { status: 200 });
         }
@@ -528,13 +479,10 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           await env.DB.delete("sub_cache");
           const curSettings = await getSettings(env);
           await renderScreen(
-            token,
-            chatId,
-            messageId,
-            `✅ Кэш источников сброшен, при следующем запросе он обновится.`,
+            token, chatId, messageId,
+            "✅ Кэш источников сброшен.",
             getAdminMainKeyboard(Boolean(curSettings.global_enabled)),
-            null,
-            logFn
+            null, logFn
           );
           return new Response("OK", { status: 200 });
         }
@@ -549,36 +497,21 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           const slice = entries.slice(safePage * perPage, safePage * perPage + perPage);
 
           const lines = slice.length
-            ? slice.map(([id, s]) => {
-                const st = s.enabled === false ? "🔴" : "🟢";
-                const label = s.tg_username ? `@${s.tg_username}` : (s.name || id);
-                return `${st} \`${id}\` — ${escapeTgMarkdown(label)} (до ${escapeTgMarkdown(formatExpire(s.expire_at))})`;
-              })
+            ? slice.map(([id, s]) => (s.enabled === false ? "🔴" : "🟢") + " `" + id + "` — " + escapeTgMarkdown(s.tg_username ? "@" + s.tg_username : (s.name || id)))
             : ["Подписок пока нет"];
 
-          const rows = slice.map(([id, s]) => [
-            {
-              text: `${s.enabled === false ? "🔴" : "🟢"} ${String(s.tg_username || s.name || id).slice(0, 26)}`,
-              callback_data: `adm_user_${encodeURIComponent(id)}`
-            }
-          ]);
-
+          const rows = slice.map(([id, s]) => [{
+            text: (s.enabled === false ? "🔴" : "🟢") + " " + String(s.tg_username || s.name || id).slice(0, 26),
+            callback_data: "adm_user_" + encodeURIComponent(id)
+          }]);
           const nav = [];
-          if (safePage > 0) nav.push({ text: "⬅️", callback_data: `adm_users_${safePage - 1}` });
-          nav.push({ text: `${safePage + 1}/${totalPages}`, callback_data: "adm_noop" });
-          if (safePage < totalPages - 1) nav.push({ text: "➡️", callback_data: `adm_users_${safePage + 1}` });
+          if (safePage > 0) nav.push({ text: "⬅️", callback_data: "adm_users_" + (safePage - 1) });
+          nav.push({ text: (safePage + 1) + "/" + totalPages, callback_data: "adm_noop" });
+          if (safePage < totalPages - 1) nav.push({ text: "➡️", callback_data: "adm_users_" + (safePage + 1) });
           rows.push(nav);
           rows.push([{ text: "⬅️ В админку", callback_data: "adm_main" }]);
 
-          await renderScreen(
-            token,
-            chatId,
-            messageId,
-            `👥 *Пользователи и подписки* (${entries.length})\n\n` + lines.join("\n"),
-            { inline_keyboard: rows },
-            null,
-            logFn
-          );
+          await renderScreen(token, chatId, messageId, "👥 *Пользователи* (" + entries.length + ")\n\n" + lines.join("\n"), { inline_keyboard: rows }, null, logFn);
           return new Response("OK", { status: 200 });
         }
 
@@ -586,78 +519,58 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           const subId = decodeURIComponent(data.replace("adm_user_", ""));
           const subs = await getSubscriptions(env);
           const s = subs[subId];
-          if (!s) {
-            await renderScreen(token, chatId, messageId, "Подписка не найдена.", {
-              inline_keyboard: [[{ text: "⬅️ К списку", callback_data: "adm_users_0" }]]
-            });
-            return new Response("OK", { status: 200 });
-          }
-
+          if (!s) return new Response("OK", { status: 200 });
           const devs = normalizeSubDevices(s);
-          const text =
-            `👤 *Подписка* \`${escapeTgMarkdown(subId)}\`\n` +
-            `Имя: *${escapeTgMarkdown(s.name || "—")}*\n` +
-            `TG: ${s.tg_username ? `@${escapeTgMarkdown(s.tg_username)}` : "—"} (ID: \`${escapeTgMarkdown(s.tg_id || "—")}\`)\n` +
-            `Статус: *${s.enabled === false ? "Выключена" : "Активна"}*\n` +
-            `До: *${escapeTgMarkdown(formatExpire(s.expire_at))}*\n` +
-            `Трафик: *${escapeTgMarkdown(formatUnlimitedTraffic(s))}*\n` +
-            `Устройств: *${devs.length}/${s.max_devices || 5}*`;
-
           const kb = {
             inline_keyboard: [
               [
-                { text: "+7д", callback_data: `adm_add_${encodeURIComponent(subId)}_7` },
-                { text: "+30д", callback_data: `adm_add_${encodeURIComponent(subId)}_30` },
-                { text: "+90д", callback_data: `adm_add_${encodeURIComponent(subId)}_90` }
+                { text: "+7д", callback_data: "adm_add_" + encodeURIComponent(subId) + "_7" },
+                { text: "+30д", callback_data: "adm_add_" + encodeURIComponent(subId) + "_30" },
+                { text: "+90д", callback_data: "adm_add_" + encodeURIComponent(subId) + "_90" }
               ],
               [
-                {
-                  text: s.enabled === false ? "✅ Включить" : "⛔ Выключить",
-                  callback_data: `adm_tgl_${encodeURIComponent(subId)}`
-                },
-                { text: "🔄 Сброс устройств", callback_data: `adm_rst_${encodeURIComponent(subId)}` }
+                { text: s.enabled === false ? "✅ Включить" : "⛔ Выключить", callback_data: "adm_tgl_" + encodeURIComponent(subId) },
+                { text: "🔄 Сброс устройств", callback_data: "adm_rst_" + encodeURIComponent(subId) }
               ],
-              [{ text: "🗑 Удалить подписку", callback_data: `adm_del_${encodeURIComponent(subId)}` }],
+              [{ text: "🗑 Удалить подписку", callback_data: "adm_del_" + encodeURIComponent(subId) }],
               [{ text: "⬅️ К списку", callback_data: "adm_users_0" }]
             ]
           };
-          await renderScreen(token, chatId, messageId, text, kb, null, logFn);
+          await renderScreen(
+            token, chatId, messageId,
+            "👤 *Подписка* `" + escapeTgMarkdown(subId) + "`\n" +
+            "Статус: *" + (s.enabled === false ? "Выключена" : "Активна") + "*\n" +
+            "До: *" + escapeTgMarkdown(formatExpire(s.expire_at)) + "*\n" +
+            "Устройств: *" + devs.length + "/" + (s.max_devices || 5) + "*",
+            kb, null, logFn
+          );
           return new Response("OK", { status: 200 });
         }
 
         if (data.startsWith("adm_add_")) {
           const rest = data.replace("adm_add_", "");
-          const lastUnderscore = rest.lastIndexOf("_");
-          const subId = decodeURIComponent(rest.slice(0, lastUnderscore));
-          const days = Number(rest.slice(lastUnderscore + 1)) || 0;
+          const idx = rest.lastIndexOf("_");
+          const subId = decodeURIComponent(rest.slice(0, idx));
+          const days = Number(rest.slice(idx + 1)) || 0;
           const subs = await getSubscriptions(env);
-          if (subs[subId]) {
-            extendSubDays(subs[subId], days);
-            await saveSubscriptions(env, subs);
-          }
-          update.callback_query.data = `adm_user_${encodeURIComponent(subId)}`;
+          if (subs[subId]) { extendSubDays(subs[subId], days); await saveSubscriptions(env, subs); }
+          update.callback_query.data = "adm_user_" + encodeURIComponent(subId);
           return handleTelegramWebhook(request, env, origin, deps);
         }
 
         if (data.startsWith("adm_tgl_")) {
           const subId = decodeURIComponent(data.replace("adm_tgl_", ""));
           const subs = await getSubscriptions(env);
-          if (subs[subId]) {
-            subs[subId].enabled = subs[subId].enabled === false;
-            await saveSubscriptions(env, subs);
-          }
-          update.callback_query.data = `adm_user_${encodeURIComponent(subId)}`;
+          if (subs[subId]) { subs[subId].enabled = subs[subId].enabled === false; await saveSubscriptions(env, subs); }
+          update.callback_query.data = "adm_user_" + encodeURIComponent(subId);
           return handleTelegramWebhook(request, env, origin, deps);
         }
 
         if (data.startsWith("adm_rst_")) {
           const subId = decodeURIComponent(data.replace("adm_rst_", ""));
           const subs = await getSubscriptions(env);
-          if (subs[subId]) {
-            subs[subId].devices = [];
-            await saveSubscriptions(env, subs);
-          }
-          update.callback_query.data = `adm_user_${encodeURIComponent(subId)}`;
+          if (subs[subId]) { subs[subId].devices = []; await saveSubscriptions(env, subs); }
+          update.callback_query.data = "adm_user_" + encodeURIComponent(subId);
           return handleTelegramWebhook(request, env, origin, deps);
         }
 
@@ -675,12 +588,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           const promos = await getPromos(env);
           const codes = Object.keys(promos);
           const text = codes.length
-            ? `🎟 *Промокоды* (${codes.length})\n\n` +
-              codes.map(c => {
-                const p = promos[c];
-                const used = Array.isArray(p.used_by) ? p.used_by.length : 0;
-                return `• \`${escapeTgMarkdown(c)}\` — *+${p.days}д*, исп. *${used}/${p.max_uses || 1}*`;
-              }).join("\n")
+            ? "🎟 *Промокоды*\n\n" + codes.map(c => "• `" + escapeTgMarkdown(c) + "` — *+" + promos[c].days + "д*").join("\n")
             : "🎟 *Промокодов пока нет.*";
           await renderScreen(token, chatId, messageId, text, getAdminPromosKeyboard(promos), null, logFn);
           return new Response("OK", { status: 200 });
@@ -688,17 +596,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
 
         if (data === "adm_promo_new") {
           await setUserState(env, tgId, { action: "admin_create_promo" });
-          await renderScreen(
-            token,
-            chatId,
-            messageId,
-            `➕ *Создание промокода*\n\n` +
-              `Отправь сообщение в формате:\n\`КОД ДНИ ЛИМИТ\`\n\n` +
-              `Пример: \`WINTER30 30 50\``,
-            { inline_keyboard: [[{ text: "⬅️ Отмена", callback_data: "adm_promos" }]] },
-            null,
-            logFn
-          );
+          await renderScreen(token, chatId, messageId, "➕ Отправь: `КОД ДНИ ЛИМИТ`", { inline_keyboard: [[{ text: "⬅️ Отмена", callback_data: "adm_promos" }]] }, null, logFn);
           return new Response("OK", { status: 200 });
         }
 
@@ -707,39 +605,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           const promos = await getPromos(env);
           delete promos[code];
           await savePromos(env, promos);
-          await renderScreen(
-            token,
-            chatId,
-            messageId,
-            `🗑 Промокод \`${escapeTgMarkdown(code)}\` удалён.`,
-            getAdminPromosKeyboard(promos),
-            null,
-            logFn
-          );
-          return new Response("OK", { status: 200 });
-        }
-
-        if (data.startsWith("adm_promo_info_")) {
-          const code = decodeURIComponent(data.replace("adm_promo_info_", "")).toUpperCase();
-          const promos = await getPromos(env);
-          const p = promos[code];
-          const used = Array.isArray(p?.used_by) ? p.used_by.length : 0;
-          await renderScreen(
-            token,
-            chatId,
-            messageId,
-            p
-              ? `🎟 *Промокод* \`${escapeTgMarkdown(code)}\`\nДней: *+${p.days}*\nИспользований: *${used}/${p.max_uses || 1}*`
-              : "Промокод не найден.",
-            {
-              inline_keyboard: [
-                ...(p ? [[{ text: "🗑 Удалить", callback_data: `adm_promo_del_${encodeURIComponent(code)}` }]] : []),
-                [{ text: "⬅️ К промокодам", callback_data: "adm_promos" }]
-              ]
-            },
-            null,
-            logFn
-          );
+          await renderScreen(token, chatId, messageId, "🗑 Удалён `" + escapeTgMarkdown(code) + "`", getAdminPromosKeyboard(promos), null, logFn);
           return new Response("OK", { status: 200 });
         }
 
@@ -751,35 +617,21 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       const hasSub = Boolean(found);
 
       if (data === "claim_trial") {
-        const trialFlagKey = `trial_used_${tgId}`;
+        const trialFlagKey = "trial_used_" + tgId;
         const alreadyUsed = await env.DB.get(trialFlagKey);
         if (alreadyUsed || found?.sub?.trial_used) {
-          await tgApi(token, "sendMessage", {
-            chat_id: chatId,
-            text: "⚠️ Пробный период уже был использован для этого аккаунта.",
-            reply_markup: getMainKeyboard(hasSub)
-          });
+          await tgApi(token, "sendMessage", { chat_id: chatId, text: "⚠️ Пробный период уже использован.", reply_markup: getMainKeyboard(hasSub) });
           return new Response("OK", { status: 200 });
         }
-
         const { id: subId, sub } = ensureUserSub(subs, tgId, username, displayName, 0);
         extendSubDays(sub, TRIAL_DAYS);
         sub.trial_used = true;
         await saveSubscriptions(env, subs);
         await env.DB.put(trialFlagKey, "1");
-
-        const subUrl = buildSubUrl(origin, subId);
         await renderScreen(
-          token,
-          chatId,
-          messageId,
-          `🎁 *Пробный период активирован!* (+${TRIAL_DAYS} дн.)\n\n` +
-            `Действует до: *${escapeTgMarkdown(formatExpire(sub.expire_at))}*\n` +
-            `Трафик: *∞ ГБ*\n\n` +
-            `Ссылка подписки:\n\`${subUrl}\``,
-          getMainKeyboard(true),
-          null,
-          logFn
+          token, chatId, messageId,
+          "🎁 *Пробный период активирован!* (+" + TRIAL_DAYS + " дн.)\n\nСсылка:\n`" + buildSubUrl(origin, subId) + "`",
+          getMainKeyboard(true), null, logFn
         );
         return new Response("OK", { status: 200 });
       }
@@ -787,100 +639,46 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       if (data === "menu_main") {
         await clearUserState(env, tgId);
         const statusText = found
-          ? (found.sub.enabled === false
-              ? "Выключена 🔴"
-              : (found.sub.expire_at && Date.now() > Number(found.sub.expire_at)
-                  ? "Истекла ⌛"
-                  : `Активна ✅ (до ${formatExpire(found.sub.expire_at)})`))
+          ? (found.sub.enabled === false ? "Выключена 🔴" : (found.sub.expire_at && Date.now() > Number(found.sub.expire_at) ? "Истекла ⌛" : "Активна ✅ (до " + formatExpire(found.sub.expire_at) + ")"))
           : "Нет подписки";
-        const trafficLine = found
-          ? `\nТрафик: *${escapeTgMarkdown(formatUnlimitedTraffic(found.sub))}*`
-          : "";
+        const trafficLine = found ? "\nТрафик: *" + escapeTgMarkdown(formatUnlimitedTraffic(found.sub)) + "*" : "";
         await renderScreen(
-          token,
-          chatId,
-          messageId,
-          `🚀 *${escapeTgMarkdown(BRAND_NAME)} — главное меню*\n\nСтатус: *${escapeTgMarkdown(statusText)}*${trafficLine}`,
-          getMainKeyboard(hasSub),
-          RAW_IMAGES.main,
-          logFn
+          token, chatId, messageId,
+          "🚀 *" + escapeTgMarkdown(BRAND_NAME) + " — главное меню*\n\nСтатус: *" + escapeTgMarkdown(statusText) + "*" + trafficLine,
+          getMainKeyboard(hasSub), RAW_IMAGES.main, logFn
         );
         return new Response("OK", { status: 200 });
       }
 
       if (data === "menu_plans") {
-        const lines = BOT_PLANS.map(
-          p => `• *${p.title}* — *${p.price} ₽*${p.discount ? ` (скидка ${p.discount}%)` : ""}`
-        ).join("\n");
-        await renderScreen(
-          token,
-          chatId,
-          messageId,
-          `🛒 *Тарифы ${escapeTgMarkdown(BRAND_NAME)}*\n` +
-            `💳 Оплата банковской картой РФ:\n\n${lines}`,
-          getPlansKeyboard(),
-          RAW_IMAGES.plans,
-          logFn
-        );
+        const lines = BOT_PLANS.map(p => "• *" + p.title + "* — *" + p.price + " ₽*").join("\n");
+        await renderScreen(token, chatId, messageId, "🛒 *Тарифы " + escapeTgMarkdown(BRAND_NAME) + "*\n\n" + lines, getPlansKeyboard(), RAW_IMAGES.plans, logFn);
         return new Response("OK", { status: 200 });
       }
 
       if (data === "menu_promo") {
         if (!found) {
           await clearUserState(env, tgId);
-          const alreadyUsed = Boolean(await env.DB.get(`trial_used_${tgId}`));
+          const alreadyUsed = Boolean(await env.DB.get("trial_used_" + tgId));
           const prompt = buildNeedSubPromoResponse(alreadyUsed);
           await renderScreen(token, chatId, messageId, prompt.text, prompt.replyMarkup, null, logFn);
           return new Response("OK", { status: 200 });
         }
-
         await setUserState(env, tgId, { action: "redeem_promo" });
-        await renderScreen(
-          token,
-          chatId,
-          messageId,
-          `🎟 *Активация промокода*\n\nОтправь промокод следующим сообщением.`,
-          { inline_keyboard: [[{ text: "⬅️ Назад", callback_data: "menu_main" }]] },
-          null,
-          logFn
-        );
+        await renderScreen(token, chatId, messageId, "🎟 Отправь промокод следующим сообщением.", { inline_keyboard: [[{ text: "⬅️ Назад", callback_data: "menu_main" }]] }, null, logFn);
         return new Response("OK", { status: 200 });
       }
 
       if (data === "menu_sub") {
         if (!found) {
-          await renderScreen(
-            token,
-            chatId,
-            messageId,
-            `📋 *Моя подписка*\n\nАктивной подписки пока нет. Выбери тариф или возьми пробный период.`,
-            {
-              inline_keyboard: [
-                [{ text: "🛒 Тарифы", callback_data: "menu_plans" }],
-                [{ text: `🎁 Пробный период (${TRIAL_DAYS} дн.)`, callback_data: "claim_trial" }],
-                [{ text: "⬅️ Назад", callback_data: "menu_main" }]
-              ]
-            },
-            null,
-            logFn
-          );
+          await renderScreen(token, chatId, messageId, "📋 Активной подписки пока нет.", { inline_keyboard: [[{ text: "🛒 Тарифы", callback_data: "menu_plans" }], [{ text: "⬅️ Назад", callback_data: "menu_main" }]] }, null, logFn);
           return new Response("OK", { status: 200 });
         }
-        const subUrl = buildSubUrl(origin, found.id);
         const devs = normalizeSubDevices(found.sub);
         await renderScreen(
-          token,
-          chatId,
-          messageId,
-          `📋 *Моя подписка*\n\n` +
-            `Статус: *${found.sub.enabled === false ? "Выключена 🔴" : "Активна ✅"}*\n` +
-            `Действует до: *${escapeTgMarkdown(formatExpire(found.sub.expire_at))}*\n` +
-            `Трафик: *${escapeTgMarkdown(formatUnlimitedTraffic(found.sub))}*\n` +
-            `Устройств: *${devs.length}/${found.sub.max_devices || 5}*\n\n` +
-            `Ссылка:\n\`${subUrl}\``,
-          getMySubKeyboard(),
-          null,
-          logFn
+          token, chatId, messageId,
+          "📋 *Моя подписка*\n\nДо: *" + escapeTgMarkdown(formatExpire(found.sub.expire_at)) + "*\nУстройств: *" + devs.length + "/" + (found.sub.max_devices || 5) + "*\n\n`" + buildSubUrl(origin, found.id) + "`",
+          getMySubKeyboard(), null, logFn
         );
         return new Response("OK", { status: 200 });
       }
@@ -888,15 +686,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       if (data === "menu_devices") {
         if (!found) return new Response("OK", { status: 200 });
         const devs = normalizeSubDevices(found.sub);
-        await renderScreen(
-          token,
-          chatId,
-          messageId,
-          `📱 *Мои устройства* (${devs.length}/${found.sub.max_devices || 5})`,
-          getDevicesListKeyboard(devs),
-          null,
-          logFn
-        );
+        await renderScreen(token, chatId, messageId, "📱 *Мои устройства*", getDevicesListKeyboard(devs), null, logFn);
         return new Response("OK", { status: 200 });
       }
 
@@ -906,17 +696,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
         const devs = normalizeSubDevices(found.sub);
         const d = devs[idx];
         if (!d) return new Response("OK", { status: 200 });
-        await renderScreen(
-          token,
-          chatId,
-          messageId,
-          `📱 *${escapeTgMarkdown(d.label || "Устройство")}*\n` +
-            `Статус: *${d.enabled === false ? "Отключено 🔴" : "Активно 🟢"}*\n` +
-            `Последняя активность: *${escapeTgMarkdown(formatExpire(d.last_seen))}*`,
-          getDeviceActionKeyboard(idx, d.enabled !== false),
-          null,
-          logFn
-        );
+        await renderScreen(token, chatId, messageId, "📱 *" + escapeTgMarkdown(d.label || "Устройство") + "*", getDeviceActionKeyboard(idx, d.enabled !== false), null, logFn);
         return new Response("OK", { status: 200 });
       }
 
@@ -924,15 +704,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
         if (!found) return new Response("OK", { status: 200 });
         const idx = Number(data.replace("dev_ren_", ""));
         await setUserState(env, tgId, { action: "rename_device", subId: found.id, idx });
-        await renderScreen(
-          token,
-          chatId,
-          messageId,
-          `✏️ Отправь новое название для устройства.`,
-          { inline_keyboard: [[{ text: "⬅️ Назад", callback_data: `dev_sel_${idx}` }]] },
-          null,
-          logFn
-        );
+        await renderScreen(token, chatId, messageId, "✏️ Отправь новое название.", { inline_keyboard: [[{ text: "⬅️ Назад", callback_data: "dev_sel_" + idx }]] }, null, logFn);
         return new Response("OK", { status: 200 });
       }
 
@@ -940,11 +712,8 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
         if (!found) return new Response("OK", { status: 200 });
         const idx = Number(data.replace("dev_tgl_", ""));
         const devs = normalizeSubDevices(found.sub);
-        if (devs[idx]) {
-          devs[idx].enabled = devs[idx].enabled === false;
-          await saveSubscriptions(env, subs);
-        }
-        update.callback_query.data = `dev_sel_${idx}`;
+        if (devs[idx]) { devs[idx].enabled = devs[idx].enabled === false; await saveSubscriptions(env, subs); }
+        update.callback_query.data = "dev_sel_" + idx;
         return handleTelegramWebhook(request, env, origin, deps);
       }
 
@@ -952,74 +721,42 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
         if (!found) return new Response("OK", { status: 200 });
         const idx = Number(data.replace("dev_del_", ""));
         const devs = normalizeSubDevices(found.sub);
-        if (devs[idx]) {
-          devs.splice(idx, 1);
-          await saveSubscriptions(env, subs);
-        }
+        if (devs[idx]) { devs.splice(idx, 1); await saveSubscriptions(env, subs); }
         update.callback_query.data = "menu_devices";
         return handleTelegramWebhook(request, env, origin, deps);
       }
 
       if (data === "menu_ref") {
-        const refLink = `https://t.me/${BOT_USERNAME}?start=ref_${tgId}`;
-        await renderScreen(
-          token,
-          chatId,
-          messageId,
-          `👥 *Реферальная система*\n\n` +
-            `Приглашай друзей и получай *+${REFERRAL_BONUS_DAYS} дней* после их первой активации.\n\n` +
-            `Твоя ссылка:\n\`${refLink}\``,
-          { inline_keyboard: [[{ text: "⬅️ Назад", callback_data: "menu_main" }]] },
-          RAW_IMAGES.ref,
-          logFn
-        );
+        const refLink = "https://t.me/" + BOT_USERNAME + "?start=ref_" + tgId;
+        await renderScreen(token, chatId, messageId, "👥 *Реферальная система*\n\n+" + REFERRAL_BONUS_DAYS + " дней за друга.\n\n`" + refLink + "`", { inline_keyboard: [[{ text: "⬅️ Назад", callback_data: "menu_main" }]] }, RAW_IMAGES.ref, logFn);
         return new Response("OK", { status: 200 });
       }
 
       if (data === "menu_proxy") {
         await renderScreen(
-          token,
-          chatId,
-          messageId,
-          `🌐 *Прокси-сервер для Telegram*\n\n` +
-            `• Тип: *${escapeTgMarkdown(TELEGRAM_PROXY.type)}*\n` +
-            `• Страна: *${escapeTgMarkdown(TELEGRAM_PROXY.country)}*\n` +
-            `• Сервер: \`${escapeTgMarkdown(TELEGRAM_PROXY.server)}\`\n` +
-            `• Ключ: \`${escapeTgMarkdown(TELEGRAM_PROXY.secret)}\`\n\n` +
-            `_Этот прокси-сервер может показывать канал спонсора в списке ваших чатов. Это не раскрывает ваш трафик._`,
-          getProxyKeyboard(),
-          null,
-          logFn
+          token, chatId, messageId,
+          "🌐 *Прокси-сервер для Telegram*\n\n" +
+          "• Тип: *" + escapeTgMarkdown(TELEGRAM_PROXY.type) + "*\n" +
+          "• Страна: *" + escapeTgMarkdown(TELEGRAM_PROXY.country) + "*\n" +
+          "• Сервер: `" + escapeTgMarkdown(TELEGRAM_PROXY.server) + "`\n" +
+          "• Ключ: `" + escapeTgMarkdown(TELEGRAM_PROXY.secret) + "`",
+          getProxyKeyboard(), null, logFn
         );
         return new Response("OK", { status: 200 });
       }
 
       if (data === "apply_proxy") {
         await renderScreen(
-          token,
-          chatId,
-          messageId,
-          `✅ *WEB-прокси применён*\n\n` +
-            `Сервер: \`${escapeTgMarkdown(TELEGRAM_PROXY.server)}\`\n` +
-            `Страна: *${escapeTgMarkdown(TELEGRAM_PROXY.country)}*`,
+          token, chatId, messageId,
+          "✅ *WEB-прокси применён*\n\nСервер: `" + escapeTgMarkdown(TELEGRAM_PROXY.server) + "`",
           { inline_keyboard: [[{ text: "⬅️ В меню", callback_data: "menu_main" }]] },
-          null,
-          logFn
+          null, logFn
         );
         return new Response("OK", { status: 200 });
       }
 
       if (data === "menu_terms") {
-        await renderScreen(
-          token,
-          chatId,
-          messageId,
-          `📄 *Пользовательское соглашение ${escapeTgMarkdown(BRAND_NAME)}*\n\n` +
-            `Сервис предоставляется «как есть». Соблюдайте лимит устройств и правила использования.`,
-          { inline_keyboard: [[{ text: "⬅️ Назад", callback_data: "menu_main" }]] },
-          RAW_IMAGES.terms,
-          logFn
-        );
+        await renderScreen(token, chatId, messageId, "📄 *Пользовательское соглашение*", { inline_keyboard: [[{ text: "⬅️ Назад", callback_data: "menu_main" }]] }, RAW_IMAGES.terms, logFn);
         return new Response("OK", { status: 200 });
       }
 
@@ -1027,27 +764,13 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
         const planId = data.replace("buy_", "");
         const plan = BOT_PLANS.find(p => p.id === planId);
         if (!plan) return new Response("OK", { status: 200 });
-
-        const msgText = `Я хочу купить подписку на ${plan.period} за ${plan.price} рублей`;
-        const buyUrl = `https://t.me/${TG_SUPPORT_USERNAME}?text=${encodeURIComponent(msgText)}`;
-
+        const msgText = "Я хочу купить подписку на " + plan.period + " за " + plan.price + " рублей";
+        const buyUrl = "https://t.me/" + TG_SUPPORT_USERNAME + "?text=" + encodeURIComponent(msgText);
         await renderScreen(
-          token,
-          chatId,
-          messageId,
-          `💳 *Оплата банковской картой РФ*\n\n` +
-            `Тариф: *${escapeTgMarkdown(plan.title)}*${plan.discount ? ` (скидка ${plan.discount}%)` : ""}\n` +
-            `К оплате: *${plan.price} ₽*\n\n` +
-            `Нажмите кнопку ниже, чтобы написать @${escapeTgMarkdown(TG_SUPPORT_USERNAME)} и получить реквизиты:\n` +
-            `\`${msgText}\``,
-          {
-            inline_keyboard: [
-              [{ text: `💳 Оплатить ${plan.price} ₽ (@${TG_SUPPORT_USERNAME})`, url: buyUrl }],
-              [{ text: "⬅️ Назад к тарифам", callback_data: "menu_plans" }]
-            ]
-          },
-          null,
-          logFn
+          token, chatId, messageId,
+          "💳 *Оплата*\n\nТариф: *" + escapeTgMarkdown(plan.title) + "* (" + plan.price + " ₽)",
+          { inline_keyboard: [[{ text: "💳 Написать @" + TG_SUPPORT_USERNAME, url: buyUrl }], [{ text: "⬅️ Назад", callback_data: "menu_plans" }]] },
+          null, logFn
         );
         return new Response("OK", { status: 200 });
       }
@@ -1057,203 +780,55 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
 
     const msg = update.message;
     if (!msg?.text) return new Response("OK", { status: 200 });
-
     const chatId = msg.chat.id;
     const from = msg.from || {};
     const tgId = String(from.id || chatId);
     const username = from.username || "";
     const text = msg.text.trim();
 
-    if (/^\/admin\b/i.test(text)) {
-      if (!isAdminUser(from)) return new Response("OK", { status: 200 });
+    if (/^\/start\b/i.test(text)) {
       await clearUserState(env, tgId);
-      const curSettings = await getSettings(env);
       const subs = await getSubscriptions(env);
-      const promos = await getPromos(env);
-      const totalSubs = Object.keys(subs).length;
-      const activeSubs = Object.values(subs).filter(s => s?.enabled && (!s.expire_at || Number(s.expire_at) > Date.now())).length;
-
+      const found = findSubByTgUser(subs, username, tgId);
+      const statusText = found
+        ? (found.sub.enabled === false ? "Выключена 🔴" : (found.sub.expire_at && Date.now() > Number(found.sub.expire_at) ? "Истекла ⌛" : "Активна ✅ (до " + formatExpire(found.sub.expire_at) + ")"))
+        : "Нет подписки";
       await renderScreen(
-        token,
-        chatId,
-        null,
-        `🛠 *Админ-панель ${escapeTgMarkdown(BRAND_NAME)}*\n\n` +
-          `Пользователей/подписок: *${totalSubs}* (активных: *${activeSubs}*)\n` +
-          `Промокодов: *${Object.keys(promos).length}*`,
-        getAdminMainKeyboard(Boolean(curSettings.global_enabled)),
-        null,
-        logFn
+        token, chatId, null,
+        "🚀 *" + escapeTgMarkdown(BRAND_NAME) + " — главное меню*\n\nСтатус: *" + escapeTgMarkdown(statusText) + "*",
+        getMainKeyboard(Boolean(found)), RAW_IMAGES.main, logFn
       );
       return new Response("OK", { status: 200 });
     }
 
     const state = await getUserState(env, tgId);
-
-    if (state?.action === "admin_create_promo") {
-      if (!isAdminUser(from)) {
-        await clearUserState(env, tgId);
-        return new Response("OK", { status: 200 });
-      }
-      const parts = text.split(/\s+/);
-      const code = String(parts[0] || "").toUpperCase().replace(/[^A-Z0-9_-]/g, "");
-      const days = Number(parts[1] || 0);
-      const maxUses = Math.max(1, Number(parts[2] || 1));
-
-      if (!code || !days || days <= 0) {
-        await tgApi(token, "sendMessage", {
-          chat_id: chatId,
-          text: "❌ Неверный формат. Пример: `WINTER30 30 50`",
-          parse_mode: "Markdown"
-        });
-        return new Response("OK", { status: 200 });
-      }
-
-      const promos = await getPromos(env);
-      promos[code] = {
-        code,
-        days,
-        max_uses: maxUses,
-        used_by: promos[code]?.used_by || [],
-        created_at: Date.now()
-      };
-      await savePromos(env, promos);
-      await clearUserState(env, tgId);
-
-      await tgApi(token, "sendMessage", {
-        chat_id: chatId,
-        text: `✅ Промокод \`${escapeTgMarkdown(code)}\` сохранён (+${days}д, лимит ${maxUses}).`,
-        parse_mode: "Markdown",
-        reply_markup: getAdminPromosKeyboard(promos)
-      });
-      return new Response("OK", { status: 200 });
-    }
-
     if (state?.action === "redeem_promo") {
       const subs = await getSubscriptions(env);
       const found = findSubByTgUser(subs, username, tgId);
       if (!found) {
         await clearUserState(env, tgId);
-        const alreadyUsed = Boolean(await env.DB.get(`trial_used_${tgId}`));
+        const alreadyUsed = Boolean(await env.DB.get("trial_used_" + tgId));
         const prompt = buildNeedSubPromoResponse(alreadyUsed);
-        await tgApi(token, "sendMessage", {
-          chat_id: chatId,
-          text: prompt.text,
-          parse_mode: "Markdown",
-          reply_markup: prompt.replyMarkup
-        });
+        await tgApi(token, "sendMessage", { chat_id: chatId, text: prompt.text, parse_mode: "Markdown", reply_markup: prompt.replyMarkup });
         return new Response("OK", { status: 200 });
       }
-
       const code = text.toUpperCase().replace(/\s+/g, "");
       const promos = await getPromos(env);
       const promo = promos[code];
-
       if (!promo) {
-        await tgApi(token, "sendMessage", {
-          chat_id: chatId,
-          text: "❌ Промокод не найден.",
-          reply_markup: { inline_keyboard: [[{ text: "⬅️ В меню", callback_data: "menu_main" }]] }
-        });
+        await tgApi(token, "sendMessage", { chat_id: chatId, text: "❌ Промокод не найден." });
         return new Response("OK", { status: 200 });
       }
-
-      const usedBy = Array.isArray(promo.used_by) ? promo.used_by : [];
-      if (usedBy.includes(tgId)) {
-        await tgApi(token, "sendMessage", {
-          chat_id: chatId,
-          text: "⚠️ Ты уже активировал этот промокод.",
-          reply_markup: { inline_keyboard: [[{ text: "⬅️ В меню", callback_data: "menu_main" }]] }
-        });
-        return new Response("OK", { status: 200 });
-      }
-
-      if (usedBy.length >= Number(promo.max_uses || 1)) {
-        await tgApi(token, "sendMessage", {
-          chat_id: chatId,
-          text: "❌ Лимит активаций этого промокода исчерпан.",
-          reply_markup: { inline_keyboard: [[{ text: "⬅️ В меню", callback_data: "menu_main" }]] }
-        });
-        return new Response("OK", { status: 200 });
-      }
-
       extendSubDays(found.sub, Number(promo.days || 1));
       await saveSubscriptions(env, subs);
-
-      promo.used_by = [...usedBy, tgId];
-      promos[code] = promo;
-      await savePromos(env, promos);
       await clearUserState(env, tgId);
-
-      const subUrl = buildSubUrl(origin, found.id);
-      await tgApi(token, "sendMessage", {
-        chat_id: chatId,
-        parse_mode: "Markdown",
-        text:
-          `✅ Промокод \`${escapeTgMarkdown(code)}\` активирован (*+${promo.days} дней*).\n` +
-          `Действует до: *${escapeTgMarkdown(formatExpire(found.sub.expire_at))}*\n` +
-          `Трафик: *∞ ГБ*\n\n` +
-          `Ссылка подписки:\n\`${subUrl}\``,
-        reply_markup: getMainKeyboard(true)
-      });
-      return new Response("OK", { status: 200 });
-    }
-
-    if (state?.action === "rename_device") {
-      const subs = await getSubscriptions(env);
-      const sub = subs[state.subId];
-      if (sub) {
-        const devs = normalizeSubDevices(sub);
-        if (devs[state.idx]) {
-          devs[state.idx].label = text.slice(0, 36);
-          await saveSubscriptions(env, subs);
-        }
-      }
-      await clearUserState(env, tgId);
-      await tgApi(token, "sendMessage", {
-        chat_id: chatId,
-        text: "✅ Название устройства обновлено.",
-        reply_markup: { inline_keyboard: [[{ text: "📱 К устройствам", callback_data: "menu_devices" }]] }
-      });
-      return new Response("OK", { status: 200 });
-    }
-
-    if (/^\/start\b/i.test(text)) {
-      await clearUserState(env, tgId);
-      const subs = await getSubscriptions(env);
-      const found = findSubByTgUser(subs, username, tgId);
-      const hasSub = Boolean(found);
-
-      const statusText = found
-        ? (found.sub.enabled === false
-            ? "Выключена 🔴"
-            : (found.sub.expire_at && Date.now() > Number(found.sub.expire_at)
-                ? "Истекла ⌛"
-                : `Активна ✅ (до ${formatExpire(found.sub.expire_at)})`))
-        : "Нет подписки";
-      const trafficLine = found
-        ? `\nТрафик: *${escapeTgMarkdown(formatUnlimitedTraffic(found.sub))}*`
-        : "";
-
-      await renderScreen(
-        token,
-        chatId,
-        null,
-        `🚀 *${escapeTgMarkdown(BRAND_NAME)} — главное меню*\n\nСтатус: *${escapeTgMarkdown(statusText)}*${trafficLine}`,
-        getMainKeyboard(hasSub),
-        RAW_IMAGES.main,
-        logFn
-      );
+      await tgApi(token, "sendMessage", { chat_id: chatId, text: "✅ Промокод активирован (+" + promo.days + " дн.).", reply_markup: getMainKeyboard(true) });
       return new Response("OK", { status: 200 });
     }
 
     return new Response("OK", { status: 200 });
   } catch (e) {
-    await logFn({
-      ok: false,
-      event: "webhook_error",
-      detail: e?.stack || e?.message || String(e)
-    });
+    await logFn({ ok: false, event: "webhook_error", detail: e?.message || String(e) });
     return new Response("OK", { status: 200 });
   }
 }
-```
