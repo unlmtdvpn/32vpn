@@ -225,7 +225,7 @@ function getAdminHtml(defaultSubId) {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>VPN Admin Panel</title>
+  <title>WLVPN Admin Panel</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <style>.glass{background:rgba(15,23,42,.8);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.08)}</style>
@@ -235,7 +235,7 @@ function getAdminHtml(defaultSubId) {
 
   <div id="loginScreen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 backdrop-blur-md">
     <div class="glass p-8 rounded-2xl w-full max-w-md shadow-2xl border border-slate-800">
-      <h1 class="text-2xl font-bold text-white text-center mb-4">Админ-панель VPN</h1>
+      <h1 class="text-2xl font-bold text-white text-center mb-4">Админ-панель WLVPN</h1>
       <form onsubmit="handleLogin(event)" class="space-y-4">
         <input type="password" id="adminPass" required class="w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-800 text-white" placeholder="Пароль">
         <div id="loginError" class="text-rose-400 text-xs hidden"></div>
@@ -247,7 +247,7 @@ function getAdminHtml(defaultSubId) {
   <div id="dashboard" class="hidden min-h-screen flex flex-col">
     <header class="glass border-b border-slate-800 sticky top-0 z-30">
       <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
-        <span class="font-bold text-lg text-white">VPN Control Center</span>
+        <span class="font-bold text-lg text-white">WLVPN Control Center</span>
         <button onclick="logout()" class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 text-xs">Выйти</button>
       </div>
     </header>
