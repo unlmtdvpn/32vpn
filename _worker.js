@@ -267,7 +267,7 @@ function handleSub(mainRes, backupRes, sub = null) {
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       "Access-Control-Allow-Origin": "*",
-      "Profile-Title": "wlvpn 🔥",
+      "Profile-Title": "wlvpn 🎄❄️",
       "Subscription-Userinfo": baseUserinfo.join("; ")
     }
   });
