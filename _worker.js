@@ -734,8 +734,8 @@ function getMiniAppHtml() {
 
     function renderAll(){
       const uid = tgUser?.id || "guest";
-      document.getElementById("userGreeting").textContent = tgUser?.first_name ? `${tgUser.first_name}${tgUser.username ? ` (@${tgUser.username})` : ""}` : "Откройте через Telegram";
-      document.getElementById("refLinkText").textContent = `https://t.me/${BOT_USERNAME}?start=ref_${uid}`;
+      document.getElementById("userGreeting").textContent = tgUser?.first_name ? (tgUser.first_name + (tgUser.username ? " (@" + tgUser.username + ")" : "")) : "Откройте через Telegram";
+      document.getElementById("refLinkText").textContent = "https://t.me/" + BOT_USERNAME + "?start=ref_" + uid;
       const badge = document.getElementById("statusBadge");
       const headline = document.getElementById("subHeadline");
       const expireEl = document.getElementById("subExpireText");
@@ -746,9 +746,9 @@ function getMiniAppHtml() {
         const exp = state.expireAt && Number(state.expireAt) <= Date.now();
         badge.textContent = !state.enabled ? "Выключена" : (exp ? "Истекла" : "Активна");
         headline.textContent = !state.enabled ? "Подписка отключена" : (exp ? "Срок истёк" : "Подписка активна");
-        expireEl.textContent = `До: ${fmtDate(state.expireAt)}`;
+        expireEl.textContent = "До: " + fmtDate(state.expireAt);
         linkBox.classList.remove("hidden");
-        document.getElementById("subLinkText").textContent = state.subUrl || `${location.origin}/tg_${uid}`;
+        document.getElementById("subLinkText").textContent = state.subUrl || (location.origin + "/tg_" + uid);
       }
       document.getElementById("trafficValue").textContent = "∞ ГБ";
       document.getElementById("trialBox").classList.toggle("hidden", Boolean(state.hasSub || state.trialUsed));
@@ -758,16 +758,17 @@ function getMiniAppHtml() {
       document.getElementById("promoForm").classList.toggle("pointer-events-none", locked);
 
       document.getElementById("plansList").innerHTML = PLANS.map(p => {
-        const msg = `Я хочу купить подписку на ${p.period} за ${p.price} рублей`;
-        const url = `https://t.me/${SUPPORT_USERNAME}?text=${encodeURIComponent(msg)}`;
-        return `<div class="glass rounded-3xl p-4 flex items-center justify-between gap-3"><div><div class="font-bold text-base">${p.title} ${p.discount ? `<span class="text-xs text-emerald-300">−${p.discount}%</span>` : ""}</div><div class="text-xs text-slate-400">До 5 устройств · ∞ ГБ</div></div><a href="${url}" target="_blank" class="px-4 py-2.5 rounded-2xl bg-sky-400 text-slate-950 font-extrabold text-xs">${p.price} ₽</a></div>`;
+        const msg = "Я хочу купить подписку на " + p.period + " за " + p.price + " рублей";
+        const url = "https://t.me/" + SUPPORT_USERNAME + "?text=" + encodeURIComponent(msg);
+        const disc = p.discount ? " <span class=\\"text-xs text-emerald-300\\">−" + p.discount + "%</span>" : "";
+        return "<div class=\\"glass rounded-3xl p-4 flex items-center justify-between gap-3\\"><div><div class=\\"font-bold text-base\\">" + p.title + disc + "</div><div class=\\"text-xs text-slate-400\\">До 5 устройств · ∞ ГБ</div></div><a href=\\"" + url + "\\" target=\\"_blank\\" class=\\"px-4 py-2.5 rounded-2xl bg-sky-400 text-slate-950 font-extrabold text-xs\\">" + p.price + " ₽</a></div>";
       }).join("");
 
       const devs = state.devices || [];
       const active = devs.filter(d => d.enabled !== false).length;
-      document.getElementById("homeDevicesCount").textContent = `${active} / ${state.maxDevices || 5} активно`;
-      document.getElementById("devicesLimitSubtitle").textContent = `${active} из ${state.maxDevices || 5} подключено`;
-      document.getElementById("devicesContainer").innerHTML = devs.length ? devs.map((d,i)=>`<div class="glass rounded-2xl p-3.5 flex items-center justify-between gap-3"><div><div class="text-sm font-bold">${d.enabled===false?"🔴":"🟢"} ${d.label||"Устройство"}</div><div class="text-[11px] text-slate-400">${fmtDate(d.last_seen)}</div></div><div class="flex gap-1.5"><button type="button" onclick="devAction(${i},'toggle')" class="px-2.5 py-1.5 rounded-xl text-xs bg-slate-800">${d.enabled===false?"Вкл":"Выкл"}</button><button type="button" onclick="devAction(${i},'delete')" class="px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/20 text-rose-300">🗑</button></div></div>`).join("") : `<div class="glass rounded-3xl p-6 text-center text-xs text-slate-400">Устройств пока нет</div>`;
+      document.getElementById("homeDevicesCount").textContent = active + " / " + (state.maxDevices || 5) + " активно";
+      document.getElementById("devicesLimitSubtitle").textContent = active + " из " + (state.maxDevices || 5) + " подключено";
+      document.getElementById("devicesContainer").innerHTML = devs.length ? devs.map((d,i)=>"<div class=\\"glass rounded-2xl p-3.5 flex items-center justify-between gap-3\\"><div><div class=\\"text-sm font-bold\\">" + (d.enabled===false?"🔴":"🟢") + " " + (d.label||"Устройство") + "</div><div class=\\"text-[11px] text-slate-400\\">" + fmtDate(d.last_seen) + "</div></div><div class=\\"flex gap-1.5\\"><button type=\\"button\\" onclick=\\"devAction(" + i + ",'toggle')\\" class=\\"px-2.5 py-1.5 rounded-xl text-xs bg-slate-800\\">" + (d.enabled===false?"Вкл":"Выкл") + "</button><button type=\\"button\\" onclick=\\"devAction(" + i + ",'delete')\\" class=\\"px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/20 text-rose-300\\">🗑</button></div></div>").join("") : "<div class=\\"glass rounded-3xl p-6 text-center text-xs text-slate-400\\">Устройств пока нет</div>";
     }
 
     async function claimTrial(){
@@ -776,13 +777,13 @@ function getMiniAppHtml() {
     async function redeemPromo(e){
       e.preventDefault();
       const input = document.getElementById("promoInput");
-      try { const d = await api("/api/miniapp/promo",{code:input.value.trim()}); state = d.state; input.value=""; renderAll(); showToast(`🎟 Активировано (+${d.days} дн.)`); } catch(err){ showToast(err.message,true); }
+      try { const d = await api("/api/miniapp/promo",{code:input.value.trim()}); state = d.state; input.value=""; renderAll(); showToast("🎟 Активировано (+" + d.days + " дн.)"); } catch(err){ showToast(err.message,true); }
     }
     async function devAction(index, action){
       try { const d = await api("/api/miniapp/device",{index,action}); state = d.state; renderAll(); showToast("Обновлено"); } catch(e){ showToast(e.message,true); }
     }
     function switchTab(tab){
-      for (const id of ["home","plans","promo","devices","ref"]) document.getElementById(`tab-${id}`).classList.toggle("hidden", id!==tab);
+      for (const id of ["home","plans","promo","devices","ref"]) document.getElementById("tab-" + id).classList.toggle("hidden", id!==tab);
       document.querySelectorAll(".nav-btn").forEach(b=>b.className="nav-btn py-2 rounded-2xl text-xs font-semibold "+(b.dataset.nav===tab?"bg-sky-500/20 text-sky-300":"text-slate-400"));
     }
     function copySubLink(){ navigator.clipboard?.writeText(document.getElementById("subLinkText").textContent); showToast("Ссылка скопирована"); }
