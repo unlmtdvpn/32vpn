@@ -11,6 +11,7 @@ export const BOT_USERNAME = "vpnwlproxy_bot";
 export const BRAND_NAME = "WLVPN 🎄❄️";
 export const REFERRAL_BONUS_DAYS = 3;
 const TG_STATE_PREFIX = "tg_state_";
+
 const MENU_IMAGES = {
   home: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image1.jpeg",
   ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image2.jpeg",
@@ -56,10 +57,8 @@ export function detectDeviceModel(ua) {
 export function normalizeSubDevices(sub) {
   if (!sub) return [];
   if (!Array.isArray(sub.devices)) sub.devices = [];
-  let changed = false;
   sub.devices = sub.devices.map((d, idx) => {
     if (typeof d === "string") {
-      changed = true;
       return {
         hwid: d,
         label: `Устройство ${idx + 1}`,
@@ -68,11 +67,9 @@ export function normalizeSubDevices(sub) {
         last_seen: Date.now()
       };
     }
-    const label = d.label || detectDeviceModel(d.ua) || `Устройство ${idx + 1}`;
-    if (!d.label) changed = true;
     return {
       hwid: d.hwid,
-      label,
+      label: d.label || detectDeviceModel(d.ua) || `Устройство ${idx + 1}`,
       enabled: d.enabled !== false,
       ua: d.ua || "—",
       last_seen: d.last_seen || Date.now()
@@ -107,7 +104,7 @@ function escapeTgMarkdown(str) {
   return String(str || "").replace(/([_*`\[])/g, "\\$1");
 }
 
-// ====== Состояние ожидания ввода (например, переименование устройства) ======
+// ====== Состояние ожидания ввода в KV ======
 async function getUserState(env, tgId) {
   try {
     return await env.DB.get(`${TG_STATE_PREFIX}${tgId}`, "json");
@@ -128,7 +125,7 @@ async function clearUserState(env, tgId) {
   } catch (_) {}
 }
 
-// ====== Клавиатуры (на каждом экране есть «Назад» / «В меню») ======
+// ====== Клавиатуры ======
 function getMainKeyboard(hasSub) {
   const rows = [];
   if (!hasSub) {
@@ -199,7 +196,7 @@ function getDeviceActionKeyboard(idx, isEnabled) {
   };
 }
 
-// ====== Отправка или редактирование сообщения в одном окне (с поддержкой фото) ======
+// ====== Отправка / обновление экрана с безопасным fallback на текст ======
 async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMode = "Markdown", photoUrl = null) {
   if (photoUrl) {
     if (messageId) {
@@ -216,6 +213,7 @@ async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMo
       });
       if (editedMedia?.ok) return editedMedia;
     }
+
     const sentPhoto = await tgApi(token, "sendPhoto", {
       chat_id: chatId,
       photo: photoUrl,
@@ -227,7 +225,6 @@ async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMo
       if (messageId) await tgApi(token, "deleteMessage", { chat_id: chatId, message_id: messageId });
       return sentPhoto;
     }
-    // Fallback: если картинка недоступна, отправляем/редактируем текстом, чтобы бот не молчал
   }
 
   if (messageId) {
@@ -241,6 +238,7 @@ async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMo
     });
     if (edited?.ok) return edited;
   }
+
   return tgApi(token, "sendMessage", {
     chat_id: chatId,
     text,
@@ -290,7 +288,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
     const subs = await getSubscriptions(env);
     const userSub = findSubByTgUser(subs, from.username, tgId);
 
-    // 1. Обработка текстовых сообщений (состояние переименования устройства)
+    // 1. Текстовый ввод (переименование устройства)
     if (message?.text && !message.text.startsWith("/start")) {
       const state = await getUserState(env, tgId);
       if (state?.action === "rename_device" && userSub) {
@@ -315,7 +313,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       }
     }
 
-    // 2. Команда /start (поддержка реферальной ссылки /start ref_<id>)
+    // 2. Команда /start
     if (message?.text && message.text.startsWith("/start")) {
       await clearUserState(env, tgId);
       const parts = message.text.trim().split(/\s+/);
@@ -354,7 +352,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       return new Response("OK", { status: 200 });
     }
 
-    // 3. Нажатия inline-кнопок (все в одном окне через editMessageText / editMessageMedia)
+    // 3. Inline-кнопки
     if (cb?.data) {
       await tgApi(token, "answerCallbackQuery", { callback_query_id: cb.id });
       const data = cb.data;
@@ -448,7 +446,6 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
         if (!userSub) {
           const state = await getUserState(env, tgId);
           const pendingRef = state?.pending_referrer || null;
-          let bonusForInvitee = 0;
 
           if (pendingRef && String(pendingRef) !== String(tgId)) {
             const refSub = findSubByTgUser(subs, "", pendingRef);
@@ -458,7 +455,6 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
               refSub.expire_at = baseExpire + REFERRAL_BONUS_DAYS * 24 * 60 * 60 * 1000;
               refSub.referrals_count = Number(refSub.referrals_count || 0) + 1;
               refSub.referral_bonus_days = Number(refSub.referral_bonus_days || 0) + REFERRAL_BONUS_DAYS;
-              bonusForInvitee = 0;
             }
           }
 
@@ -471,7 +467,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
             tg_username: username,
             referred_by: pendingRef,
             referrals_count: 0,
-            referral_bonus_days: bonusForInvitee,
+            referral_bonus_days: 0,
             enabled: true,
             max_devices: 5,
             devices: [],
