@@ -7,16 +7,17 @@ export const BOT_PLANS = [
 ];
 
 export const TG_SUPPORT_USERNAME = "snokyxyz";
+export const BOT_ADMIN_USERNAME = "snokyxyz";
 export const BOT_USERNAME = "vpnwlproxy_bot";
 export const BRAND_NAME = "WLVPN 🎄❄️";
 export const REFERRAL_BONUS_DAYS = 3;
 const TG_STATE_PREFIX = "tg_state_";
 
 const MENU_IMAGES = {
-  home: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image1.png",
-  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image2.png",
-  buy: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image3.png",
-  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image4.png"
+  home: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image1.jpeg",
+  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image2.jpeg",
+  buy: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image3.jpeg",
+  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image4.jpeg"
 };
 
 // ====== Telegram Bot API Helper ======
@@ -133,6 +134,120 @@ function formatExpire(ts) {
 
 function escapeTgMarkdown(str) {
   return String(str || "").replace(/([_*`\[])/g, "\\$1");
+}
+
+function isBotAdmin(from) {
+  const uname = String(from?.username || "").toLowerCase().replace(/^@/, "");
+  return uname === BOT_ADMIN_USERNAME.toLowerCase();
+}
+
+function getBotAdminKeyboard(settings) {
+  const globalOn = settings?.global_enabled !== false;
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: globalOn ? "🟢 Рубильник: ВКЛ" : "🔴 Рубильник: ВЫКЛ",
+          callback_data: "adm_toggle_global"
+        },
+        { text: "🔄 Сбросить кэш", callback_data: "adm_clear_cache" }
+      ],
+      [{ text: "👥 Список пользователей (0)", callback_data: "adm_users_0" }],
+      [{ text: "🏠 В меню", callback_data: "menu_home" }]
+    ]
+  };
+}
+
+function buildAdminDashboardView(subs, settings, page = 0) {
+  const entries = Object.values(subs || {});
+  const pageSize = 6;
+  const totalPages = Math.max(1, Math.ceil(entries.length / pageSize));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const slice = entries.slice(safePage * pageSize, safePage * pageSize + pageSize);
+
+  const activeSubs = entries.filter(s => s.enabled !== false).length;
+  const totalDevices = entries.reduce((acc, s) => acc + (Array.isArray(s.devices) ? s.devices.length : 0), 0);
+
+  const lines = [
+    `🛠 *Админ-панель ${BRAND_NAME}*`,
+    `Рубильник: *${settings?.global_enabled !== false ? "ВКЛ ✅" : "ВЫКЛ 🔒"}*`,
+    `Пользователей/подписок: *${entries.length}* (активных: *${activeSubs}*), устройств: *${totalDevices}*`,
+    ""
+  ];
+
+  if (!slice.length) {
+    lines.push("Список пользователей пуст.");
+  } else {
+    slice.forEach((s, i) => {
+      const idx = safePage * pageSize + i + 1;
+      const devs = Array.isArray(s.devices) ? s.devices : [];
+      const activeDevs = devs.filter(d => typeof d === "string" || d.enabled !== false).length;
+      const uname = s.tg_username ? ` (${s.tg_username})` : "";
+      lines.push(
+        `${idx}. *${escapeTgMarkdown(s.name || s.id)}*${escapeTgMarkdown(uname)} — ` +
+        `${s.enabled !== false ? "✅" : "🔒"} · ${activeDevs}/${s.max_devices || 5} · ${formatExpire(s.expire_at)}`
+      );
+    });
+  }
+
+  const rows = [
+    [
+      {
+        text: settings?.global_enabled !== false ? "🟢 Рубильник: ВКЛ" : "🔴 Рубильник: ВЫКЛ",
+        callback_data: "adm_toggle_global"
+      },
+      { text: "🔄 Сбросить кэш", callback_data: "adm_clear_cache" }
+    ]
+  ];
+
+  slice.forEach(s => {
+    const shortId = String(s.id).slice(0, 24);
+    const label = `${s.enabled !== false ? "✅" : "🔒"} ${(s.tg_username || s.name || s.id).slice(0, 18)}`;
+    rows.push([{ text: label, callback_data: `adm_sub_${shortId}` }]);
+  });
+
+  if (totalPages > 1) {
+    const nav = [];
+    if (safePage > 0) nav.push({ text: "⬅️", callback_data: `adm_users_${safePage - 1}` });
+    nav.push({ text: `${safePage + 1}/${totalPages}`, callback_data: `adm_users_${safePage}` });
+    if (safePage < totalPages - 1) nav.push({ text: "➡️", callback_data: `adm_users_${safePage + 1}` });
+    rows.push(nav);
+  }
+
+  rows.push([{ text: "🏠 В меню", callback_data: "menu_home" }]);
+  return { text: lines.join("\n"), replyMarkup: { inline_keyboard: rows } };
+}
+
+function buildAdminSubView(sub, page = 0) {
+  const devs = normalizeSubDevices(sub);
+  const activeDevs = devs.filter(d => d.enabled !== false).length;
+  const text =
+    `👤 *Подписка: ${escapeTgMarkdown(sub.name || sub.id)}*\n` +
+    `ID: \`${escapeTgMarkdown(sub.id)}\`\n` +
+    `TG: ${escapeTgMarkdown(sub.tg_username || "—")} (${sub.tg_id || "—"})\n` +
+    `Тариф: *${escapeTgMarkdown(sub.plan || "Основной")}*\n` +
+    `Статус: *${sub.enabled !== false ? "Активна ✅" : "Отключена 🔒"}*\n` +
+    `Срок: *${formatExpire(sub.expire_at)}*\n` +
+    `Устройства: *${activeDevs} / ${sub.max_devices || 5}* (всего: ${devs.length})`;
+
+  const sid = String(sub.id).slice(0, 24);
+  const replyMarkup = {
+    inline_keyboard: [
+      [
+        { text: "-7д", callback_data: `adm_exp_${sid}_-7` },
+        { text: "+7д", callback_data: `adm_exp_${sid}_7` },
+        { text: "+30д", callback_data: `adm_exp_${sid}_30` },
+        { text: "+90д", callback_data: `adm_exp_${sid}_90` }
+      ],
+      [
+        { text: sub.enabled !== false ? "🔒 Выключить" : "✅ Включить", callback_data: `adm_tog_${sid}` },
+        { text: "🔄 Сброс устройств", callback_data: `adm_rst_${sid}` }
+      ],
+      [{ text: "🗑 Удалить подписку", callback_data: `adm_del_${sid}` }],
+      [{ text: "⬅️ К списку пользователей", callback_data: `adm_users_${page}` }]
+    ]
+  };
+  return { text, replyMarkup };
 }
 
 // ====== Состояние ожидания ввода в KV ======
@@ -342,21 +457,22 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           dev.label = newLabel;
           await saveSubscriptions(env, subs);
           await clearUserState(env, tgId);
-          await renderScreen(
-            token,
-            chatId,
-            state.messageId || null,
-            `✅ Устройство переименовано в *${escapeTgMarkdown(newLabel)}*\n\n` +
-            `Статус: *${dev.enabled === false ? "Заблокировано 🔒" : "Активно ✅"}*\n` +
-            `Клиент: \`${escapeTgMarkdown(dev.ua || "—")}\``,
-            getDeviceActionKeyboard(state.deviceIndex, dev.enabled !== false)
-          );
-        }
+    // 2. Команда /start и /admin
+    if (message?.text && message.text.startsWith("/admin")) {
+      if (!isBotAdmin(from)) {
+        await appendWebhookLog(env, {
+          ok: false,
+          event: "admin_denied",
+          detail: `chatId=${chatId} user=${username || tgId}`
+        });
         return new Response("OK", { status: 200 });
       }
+      await clearUserState(env, tgId);
+      const view = buildAdminDashboardView(subs, settings, 0);
+      await renderScreen(token, chatId, null, view.text, view.replyMarkup, "Markdown", null, env, appendWebhookLog);
+      return new Response("OK", { status: 200 });
     }
 
-    // 2. Команда /start
     if (message?.text && message.text.startsWith("/start")) {
       await clearUserState(env, tgId);
       const parts = message.text.trim().split(/\s+/);
@@ -401,6 +517,93 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
     if (cb?.data) {
       await tgApi(token, "answerCallbackQuery", { callback_query_id: cb.id });
       const data = cb.data;
+
+      if (data.startsWith("adm_")) {
+        if (!isBotAdmin(from)) {
+          return new Response("OK", { status: 200 });
+        }
+
+        if (data === "adm_toggle_global") {
+          settings.global_enabled = settings.global_enabled === false;
+          if (typeof deps.saveSettings === "function") {
+            await deps.saveSettings(env, settings);
+          } else if (env?.DB && deps.settingsKey) {
+            await env.DB.put(deps.settingsKey, JSON.stringify(settings));
+          }
+          const view = buildAdminDashboardView(subs, settings, 0);
+          await renderScreen(token, chatId, cbMessageId, view.text, view.replyMarkup, "Markdown", null, env, appendWebhookLog);
+        } else if (data === "adm_clear_cache") {
+          if (env?.DB && deps.cacheKey) {
+            await env.DB.delete(deps.cacheKey);
+          }
+          await tgApi(token, "answerCallbackQuery", { callback_query_id: cb.id, text: "Кэш очищен", show_alert: false });
+          const view = buildAdminDashboardView(subs, settings, 0);
+          await renderScreen(token, chatId, cbMessageId, view.text, view.replyMarkup, "Markdown", null, env, appendWebhookLog);
+        } else if (data.startsWith("adm_users_")) {
+          const page = Number(data.replace("adm_users_", "")) || 0;
+          const view = buildAdminDashboardView(subs, settings, page);
+          await renderScreen(token, chatId, cbMessageId, view.text, view.replyMarkup, "Markdown", null, env, appendWebhookLog);
+        } else if (data.startsWith("adm_sub_")) {
+          const prefix = data.replace("adm_sub_", "");
+          const target = Object.values(subs || {}).find(s => String(s.id).startsWith(prefix));
+          if (!target) {
+            const view = buildAdminDashboardView(subs, settings, 0);
+            await renderScreen(token, chatId, cbMessageId, view.text, view.replyMarkup, "Markdown", null, env, appendWebhookLog);
+          } else {
+            const view = buildAdminSubView(target, 0);
+            await renderScreen(token, chatId, cbMessageId, view.text, view.replyMarkup, "Markdown", null, env, appendWebhookLog);
+          }
+        } else if (data.startsWith("adm_exp_")) {
+          const rest = data.replace("adm_exp_", "");
+          const lastUnderscore = rest.lastIndexOf("_");
+          const prefix = rest.slice(0, lastUnderscore);
+          const days = Number(rest.slice(lastUnderscore + 1)) || 0;
+          const target = Object.values(subs || {}).find(s => String(s.id).startsWith(prefix));
+          if (target) {
+            const now = Date.now();
+            const base = target.expire_at && Number(target.expire_at) > now ? Number(target.expire_at) : now;
+            const next = base + days * 24 * 60 * 60 * 1000;
+            target.expire_at = next <= now ? now : next;
+            await saveSubscriptions(env, subs);
+            const view = buildAdminSubView(target, 0);
+            await renderScreen(token, chatId, cbMessageId, view.text, view.replyMarkup, "Markdown", null, env, appendWebhookLog);
+          }
+        } else if (data.startsWith("adm_tog_")) {
+          const prefix = data.replace("adm_tog_", "");
+          const target = Object.values(subs || {}).find(s => String(s.id).startsWith(prefix));
+          if (target) {
+            target.enabled = target.enabled === false;
+            await saveSubscriptions(env, subs);
+            const view = buildAdminSubView(target, 0);
+            await renderScreen(token, chatId, cbMessageId, view.text, view.replyMarkup, "Markdown", null, env, appendWebhookLog);
+          }
+        } else if (data.startsWith("adm_rst_")) {
+          const prefix = data.replace("adm_rst_", "");
+          const target = Object.values(subs || {}).find(s => String(s.id).startsWith(prefix));
+          if (target) {
+            target.devices = [];
+            await saveSubscriptions(env, subs);
+            const view = buildAdminSubView(target, 0);
+            await renderScreen(token, chatId, cbMessageId, view.text, view.replyMarkup, "Markdown", null, env, appendWebhookLog);
+          }
+        } else if (data.startsWith("adm_del_")) {
+          const prefix = data.replace("adm_del_", "");
+          const target = Object.values(subs || {}).find(s => String(s.id).startsWith(prefix));
+          if (target) {
+            delete subs[target.id];
+            await saveSubscriptions(env, subs);
+          }
+          const view = buildAdminDashboardView(subs, settings, 0);
+          await renderScreen(token, chatId, cbMessageId, view.text, view.replyMarkup, "Markdown", null, env, appendWebhookLog);
+        }
+
+        await appendWebhookLog(env, {
+          ok: true,
+          event: "bot_admin",
+          detail: `chatId=${chatId} user=${username || tgId} data=${data}`
+        });
+        return new Response("OK", { status: 200 });
+      }
 
       if (data === "menu_home") {
         await clearUserState(env, tgId);
