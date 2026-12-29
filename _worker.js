@@ -53,6 +53,18 @@ export default {
         });
       }
 
+      // 3.1. Telegram Mini App HTML (/app)
+      if (path === "/app" || path === "/app/") {
+        return new Response(getMiniAppHtml(), {
+          headers: { "Content-Type": "text/html; charset=utf-8" }
+        });
+      }
+
+      // 3.2. API для Telegram Mini App (без админки)
+      if (path.startsWith("/api/miniapp/")) {
+        return handleMiniAppApi(request, env, url.origin, path);
+      }
+
       const settings = await getSettings(env);
 
       // 4. Глобальный рубильник
@@ -325,6 +337,462 @@ function createMessageResponse(msg) {
   });
 }
 
+// ====== Mini App KV API ======
+const MINIAPP_PROMOS_KEY = "promo_codes_db";
+const MINIAPP_DAY_MS = 24 * 60 * 60 * 1000;
+const MINIAPP_TRIAL_DAYS = 3;
+
+function parseTgInitDataUser(initData) {
+  try {
+    if (!initData || typeof initData !== "string") return null;
+    const params = new URLSearchParams(initData);
+    const rawUser = params.get("user");
+    if (!rawUser) return null;
+    const user = JSON.parse(rawUser);
+    if (!user || !user.id) return null;
+    return {
+      id: String(user.id),
+      username: String(user.username || ""),
+      firstName: String(user.first_name || ""),
+      lastName: String(user.last_name || "")
+    };
+  } catch {
+    return null;
+  }
+}
+
+function findMiniAppSub(subs, user) {
+  if (!subs || typeof subs !== "object" || !user) return null;
+  for (const [id, sub] of Object.entries(subs)) {
+    if (!sub || typeof sub !== "object") continue;
+    if (String(sub.tg_id || "") === user.id) return { id, sub };
+  }
+  const uname = user.username.replace(/^@/, "").toLowerCase();
+  if (uname) {
+    for (const [id, sub] of Object.entries(subs)) {
+      if (!sub || typeof sub !== "object") continue;
+      const sUname = String(sub.tg_username || "").replace(/^@/, "").toLowerCase();
+      if (sUname && sUname === uname) return { id, sub };
+    }
+  }
+  return null;
+}
+
+function serializeMiniAppState(origin, user, subs, trialUsed) {
+  const found = findMiniAppSub(subs, user);
+  if (!found) {
+    return {
+      hasSub: false,
+      enabled: false,
+      expireAt: 0,
+      trafficUsedBytes: 0,
+      maxDevices: 5,
+      devices: [],
+      subUrl: "",
+      trialUsed: Boolean(trialUsed)
+    };
+  }
+  const { id, sub } = found;
+  const devices = normalizeSubDevices(sub).map(d => ({
+    label: d.label || d.ua || "Устройство",
+    enabled: d.enabled !== false,
+    last_seen: d.last_seen || 0
+  }));
+  return {
+    hasSub: true,
+    enabled: sub.enabled !== false,
+    expireAt: Number(sub.expire_at || 0),
+    trafficUsedBytes: Number(sub.traffic_used_bytes || 0),
+    maxDevices: Number(sub.max_devices || 5),
+    devices,
+    subUrl: `${origin}/${encodeURIComponent(id)}`,
+    trialUsed: Boolean(trialUsed || sub.trial_used)
+  };
+}
+
+async function handleMiniAppApi(request, env, origin, path) {
+  if (request.method !== "POST") {
+    return new Response(JSON.stringify({ error: "Method not allowed" }), {
+      status: 405,
+      headers: { "Content-Type": "application/json" }
+    });
+  }
+
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+
+  const user = parseTgInitDataUser(body.initData || "");
+  if (!user) {
+    return new Response(JSON.stringify({ error: "Invalid Telegram initData" }), {
+      status: 401,
+      headers: { "Content-Type": "application/json" }
+    });
+  }
+
+  const subs = await getSubscriptions(env);
+  const trialKey = `trial_used_${user.id}`;
+  const trialUsed = Boolean(await env.DB.get(trialKey));
+
+  if (path === "/api/miniapp/state") {
+    return new Response(JSON.stringify(serializeMiniAppState(origin, user, subs, trialUsed)), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
+  }
+
+  if (path === "/api/miniapp/trial") {
+    const found = findMiniAppSub(subs, user);
+    if (trialUsed || found?.sub?.trial_used) {
+      return new Response(JSON.stringify({ error: "Пробный период уже использован" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      });
+    }
+    const subId = found ? found.id : `tg_${user.id}`;
+    const now = Date.now();
+    const displayName = [user.firstName, user.lastName].filter(Boolean).join(" ") || (user.username ? `@${user.username}` : `User ${user.id}`);
+    const existing = subs[subId] || {
+      id: subId,
+      name: displayName,
+      tg_id: user.id,
+      tg_username: user.username,
+      enabled: true,
+      max_devices: 5,
+      devices: [],
+      expire_at: 0,
+      created_at: now
+    };
+    const base = existing.expire_at && Number(existing.expire_at) > now ? Number(existing.expire_at) : now;
+    existing.expire_at = base + MINIAPP_TRIAL_DAYS * MINIAPP_DAY_MS;
+    existing.enabled = true;
+    existing.trial_used = true;
+    subs[subId] = existing;
+
+    await saveSubscriptions(env, subs);
+    await env.DB.put(trialKey, "1");
+
+    return new Response(JSON.stringify({
+      ok: true,
+      state: serializeMiniAppState(origin, user, subs, true)
+    }), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
+  }
+
+  if (path === "/api/miniapp/promo") {
+    const found = findMiniAppSub(subs, user);
+    if (!found) {
+      return new Response(JSON.stringify({ error: "Сначала оформите подписку или пробный доступ" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      });
+    }
+    const code = String(body.code || "").toUpperCase().replace(/\s+/g, "");
+    const promos = (await env.DB.get(MINIAPP_PROMOS_KEY, "json")) || {};
+    const promo = promos[code];
+    if (!promo) {
+      return new Response(JSON.stringify({ error: "Промокод не найден" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      });
+    }
+    const usedBy = Array.isArray(promo.used_by) ? promo.used_by : [];
+    if (usedBy.includes(user.id)) {
+      return new Response(JSON.stringify({ error: "Промокод уже активирован" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      });
+    }
+    if (usedBy.length >= Number(promo.max_uses || 1)) {
+      return new Response(JSON.stringify({ error: "Лимит активаций исчерпан" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      });
+    }
+
+    const now = Date.now();
+    const base = found.sub.expire_at && Number(found.sub.expire_at) > now ? Number(found.sub.expire_at) : now;
+    found.sub.expire_at = base + Number(promo.days || 1) * MINIAPP_DAY_MS;
+    found.sub.enabled = true;
+    await saveSubscriptions(env, subs);
+
+    promo.used_by = [...usedBy, user.id];
+    promos[code] = promo;
+    await env.DB.put(MINIAPP_PROMOS_KEY, JSON.stringify(promos));
+
+    return new Response(JSON.stringify({
+      ok: true,
+      days: Number(promo.days || 1),
+      state: serializeMiniAppState(origin, user, subs, trialUsed)
+    }), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
+  }
+
+  if (path === "/api/miniapp/device") {
+    const found = findMiniAppSub(subs, user);
+    if (!found) {
+      return new Response(JSON.stringify({ error: "Подписка не найдена" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      });
+    }
+    const devices = normalizeSubDevices(found.sub);
+    const idx = Number(body.index);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= devices.length) {
+      return new Response(JSON.stringify({ error: "Устройство не найдено" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      });
+    }
+    if (body.action === "toggle") {
+      devices[idx].enabled = devices[idx].enabled === false;
+    } else if (body.action === "delete") {
+      devices.splice(idx, 1);
+    }
+    await saveSubscriptions(env, subs);
+
+    return new Response(JSON.stringify({
+      ok: true,
+      state: serializeMiniAppState(origin, user, subs, trialUsed)
+    }), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
+  }
+
+  return new Response(JSON.stringify({ error: "Not found" }), {
+    status: 404,
+    headers: { "Content-Type": "application/json; charset=utf-8" }
+  });
+}
+
+function getMiniAppHtml() {
+  return `<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>WLVPN 🎄❄️ — Mini App</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    body{font-family:system-ui,-apple-system,sans-serif;background:radial-gradient(circle at 15% 10%,rgba(56,189,248,.18),transparent 42%),radial-gradient(circle at 85% 20%,rgba(129,140,248,.18),transparent 45%),linear-gradient(180deg,#050814 0%,#0b1226 100%);color:#f8fafc;min-height:100dvh}
+    .glass{background:rgba(15,23,42,.72);backdrop-filter:blur(18px);border:1px solid rgba(148,163,184,.16)}
+  </style>
+</head>
+<body class="pb-24">
+  <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 hidden max-w-[92vw] px-4 py-2.5 rounded-2xl glass border border-sky-400/40 text-sm font-medium text-sky-100 shadow-2xl"></div>
+  <div class="max-w-xl mx-auto px-4 pt-5 space-y-4">
+    <header class="glass rounded-3xl p-4 flex items-center justify-between gap-3 shadow-xl">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-sky-400 via-indigo-500 to-emerald-400 flex items-center justify-center text-slate-950 font-extrabold text-lg shrink-0">WL</div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="font-bold text-base truncate">WLVPN 🎄❄️</h1>
+            <span id="statusBadge" class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300">Загрузка</span>
+          </div>
+          <p id="userGreeting" class="text-xs text-slate-400 truncate">Telegram Mini App</p>
+        </div>
+      </div>
+      <button type="button" onclick="refreshState(true)" class="p-2.5 rounded-2xl bg-slate-900/80 border border-slate-700/60 text-slate-300">↻</button>
+    </header>
+
+    <section id="tab-home" class="space-y-4">
+      <div class="glass rounded-3xl p-5 shadow-xl space-y-4">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <p class="text-xs uppercase tracking-wider text-slate-400 font-semibold">Текущий статус</p>
+            <h2 id="subHeadline" class="text-xl font-extrabold text-white mt-1">Нет подписки</h2>
+            <p id="subExpireText" class="text-xs text-slate-400 mt-0.5">Оформите тариф или пробный период</p>
+          </div>
+          <div class="text-right shrink-0">
+            <p class="text-[11px] text-slate-400">Трафик</p>
+            <p id="trafficValue" class="text-base font-bold text-emerald-300">∞ ГБ</p>
+          </div>
+        </div>
+        <div id="subLinkBox" class="hidden rounded-2xl bg-slate-950/70 border border-slate-800 p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] text-slate-400">Ссылка подписки (Happ / Incy)</span>
+            <button type="button" onclick="copySubLink()" class="px-2.5 py-1 rounded-xl bg-sky-500/20 text-sky-300 text-xs font-semibold">Копировать</button>
+          </div>
+          <p id="subLinkText" class="text-xs font-mono text-sky-200 break-all select-all"></p>
+        </div>
+        <div id="trialBox" class="rounded-2xl bg-emerald-500/15 border border-emerald-400/30 p-4 flex items-center justify-between gap-3">
+          <div>
+            <p class="text-sm font-bold text-white">🎁 Пробный период — 3 дня</p>
+            <p class="text-xs text-slate-300 mt-0.5">Безлимитный трафик ∞ ГБ</p>
+          </div>
+          <button type="button" onclick="claimTrial()" class="px-3.5 py-2 rounded-2xl bg-emerald-400 text-slate-950 font-bold text-xs shrink-0">Активировать</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-3">
+        <button type="button" onclick="switchTab('plans')" class="glass rounded-3xl p-4 text-left"><div class="text-2xl mb-1.5">🛒</div><div class="font-bold text-sm">Тарифы</div><div class="text-xs text-slate-400">Карта РФ, до −20%</div></button>
+        <button type="button" onclick="switchTab('promo')" class="glass rounded-3xl p-4 text-left"><div class="text-2xl mb-1.5">🎟</div><div class="font-bold text-sm">Промокоды</div><div class="text-xs text-slate-400">Бонусные дни</div></button>
+        <button type="button" onclick="switchTab('devices')" class="glass rounded-3xl p-4 text-left"><div class="text-2xl mb-1.5">📱</div><div class="font-bold text-sm">Устройства</div><div id="homeDevicesCount" class="text-xs text-slate-400">0 / 5 активно</div></button>
+        <button type="button" onclick="switchTab('ref')" class="glass rounded-3xl p-4 text-left"><div class="text-2xl mb-1.5">👥</div><div class="font-bold text-sm">Рефералы</div><div class="text-xs text-slate-400">+3 дня за друга</div></button>
+      </div>
+    </section>
+
+    <section id="tab-plans" class="hidden space-y-3">
+      <div class="glass rounded-3xl p-4"><h2 class="text-lg font-extrabold">🛒 Тарифы WLVPN</h2><p class="text-xs text-slate-400 mt-0.5">Оплата картой РФ через @snokyxyz</p></div>
+      <div id="plansList" class="space-y-3"></div>
+    </section>
+
+    <section id="tab-promo" class="hidden space-y-4">
+      <div class="glass rounded-3xl p-5 space-y-4">
+        <h2 class="text-lg font-extrabold">🎟 Активация промокода</h2>
+        <div id="promoLockedBox" class="hidden rounded-2xl bg-amber-500/10 border border-amber-400/30 p-4 space-y-3">
+          <p class="text-sm font-semibold text-amber-200">Сначала оформите пробный доступ или выберите тариф</p>
+          <div class="flex gap-2">
+            <button type="button" onclick="claimTrial()" class="px-3.5 py-2 rounded-xl bg-emerald-400 text-slate-950 text-xs font-bold">🎁 Пробный период (3 дн.)</button>
+            <button type="button" onclick="switchTab('plans')" class="px-3.5 py-2 rounded-xl bg-sky-500/20 text-sky-200 text-xs font-semibold">🛒 К тарифам</button>
+          </div>
+        </div>
+        <form id="promoForm" onsubmit="redeemPromo(event)" class="space-y-3">
+          <input id="promoInput" type="text" required maxlength="32" placeholder="Введите промокод" class="w-full px-4 py-3 rounded-2xl bg-slate-950/80 border border-slate-700 text-sm uppercase font-mono text-white" />
+          <button type="submit" class="w-full py-3 rounded-2xl bg-gradient-to-r from-sky-400 to-indigo-500 text-slate-950 font-extrabold text-sm">Активировать</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="tab-devices" class="hidden space-y-3">
+      <div class="glass rounded-3xl p-4"><h2 class="text-lg font-extrabold">📱 Мои устройства</h2><p id="devicesLimitSubtitle" class="text-xs text-slate-400">0 из 5 подключено</p></div>
+      <div id="devicesContainer" class="space-y-2.5"></div>
+    </section>
+
+    <section id="tab-ref" class="hidden space-y-4">
+      <div class="glass rounded-3xl p-5 space-y-3">
+        <h2 class="text-lg font-extrabold">👥 Реферальная система</h2>
+        <p id="refLinkText" class="text-xs font-mono text-sky-200 break-all bg-slate-950/70 p-3 rounded-2xl border border-slate-800"></p>
+        <button type="button" onclick="copyRefLink()" class="w-full py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Копировать ссылку</button>
+      </div>
+    </section>
+  </div>
+
+  <nav class="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md glass rounded-3xl p-1.5 grid grid-cols-4 gap-1">
+    <button data-nav="home" type="button" onclick="switchTab('home')" class="nav-btn py-2 rounded-2xl text-xs font-semibold bg-sky-500/20 text-sky-300">🏠 Главная</button>
+    <button data-nav="plans" type="button" onclick="switchTab('plans')" class="nav-btn py-2 rounded-2xl text-xs font-semibold text-slate-400">🛒 Тарифы</button>
+    <button data-nav="promo" type="button" onclick="switchTab('promo')" class="nav-btn py-2 rounded-2xl text-xs font-semibold text-slate-400">🎟 Коды</button>
+    <button data-nav="devices" type="button" onclick="switchTab('devices')" class="nav-btn py-2 rounded-2xl text-xs font-semibold text-slate-400">📱 Девайсы</button>
+  </nav>
+
+  <script>
+    const BOT_USERNAME = "vpnwlproxy_bot";
+    const SUPPORT_USERNAME = "snokyxyz";
+    const PLANS = [
+      { id: "1m", title: "1 месяц", period: "1 месяц", price: 120, discount: 0 },
+      { id: "3m", title: "3 месяца", period: "3 месяца", price: 342, discount: 5 },
+      { id: "6m", title: "6 месяцев", period: "6 месяцев", price: 648, discount: 10 },
+      { id: "9m", title: "9 месяцев", period: "9 месяцев", price: 918, discount: 15 },
+      { id: "12m", title: "12 месяцев", period: "12 месяцев", price: 1152, discount: 20 }
+    ];
+    const tg = window.Telegram?.WebApp || null;
+    if (tg) { tg.ready(); tg.expand(); }
+    const tgUser = tg?.initDataUnsafe?.user || null;
+    let state = { hasSub:false, enabled:false, expireAt:0, trafficUsedBytes:0, maxDevices:5, devices:[], subUrl:"", trialUsed:false };
+
+    function showToast(msg, isError=false){
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = "fixed top-4 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] px-4 py-2.5 rounded-2xl glass text-sm font-medium border " + (isError ? "border-rose-400/50 text-rose-200" : "border-sky-400/50 text-sky-100");
+      el.classList.remove("hidden");
+      setTimeout(()=>el.classList.add("hidden"), 2800);
+    }
+
+    async function api(endpoint, payload={}){
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ initData: tg?.initData || "", ...payload })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Ошибка");
+      return data;
+    }
+
+    async function refreshState(notify=false){
+      if (!tg?.initData) { renderAll(); return; }
+      try {
+        state = await api("/api/miniapp/state");
+        renderAll();
+        if (notify) showToast("Обновлено");
+      } catch (e) {
+        renderAll();
+        if (notify) showToast(e.message, true);
+      }
+    }
+
+    function fmtDate(ts){
+      if (!ts) return "бессрочно";
+      const d = new Date(Number(ts));
+      return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString("ru-RU",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+    }
+
+    function renderAll(){
+      const uid = tgUser?.id || "guest";
+      document.getElementById("userGreeting").textContent = tgUser?.first_name ? `${tgUser.first_name}${tgUser.username ? ` (@${tgUser.username})` : ""}` : "Откройте через Telegram";
+      document.getElementById("refLinkText").textContent = `https://t.me/${BOT_USERNAME}?start=ref_${uid}`;
+      const badge = document.getElementById("statusBadge");
+      const headline = document.getElementById("subHeadline");
+      const expireEl = document.getElementById("subExpireText");
+      const linkBox = document.getElementById("subLinkBox");
+      if (!state.hasSub){
+        badge.textContent = "Нет подписки"; headline.textContent = "Нет подписки"; expireEl.textContent = "Активируйте пробный период или тариф"; linkBox.classList.add("hidden");
+      } else {
+        const exp = state.expireAt && Number(state.expireAt) <= Date.now();
+        badge.textContent = !state.enabled ? "Выключена" : (exp ? "Истекла" : "Активна");
+        headline.textContent = !state.enabled ? "Подписка отключена" : (exp ? "Срок истёк" : "Подписка активна");
+        expireEl.textContent = `До: ${fmtDate(state.expireAt)}`;
+        linkBox.classList.remove("hidden");
+        document.getElementById("subLinkText").textContent = state.subUrl || `${location.origin}/tg_${uid}`;
+      }
+      document.getElementById("trafficValue").textContent = "∞ ГБ";
+      document.getElementById("trialBox").classList.toggle("hidden", Boolean(state.hasSub || state.trialUsed));
+      const locked = !state.hasSub;
+      document.getElementById("promoLockedBox").classList.toggle("hidden", !locked);
+      document.getElementById("promoForm").classList.toggle("opacity-50", locked);
+      document.getElementById("promoForm").classList.toggle("pointer-events-none", locked);
+
+      document.getElementById("plansList").innerHTML = PLANS.map(p => {
+        const msg = `Я хочу купить подписку на ${p.period} за ${p.price} рублей`;
+        const url = `https://t.me/${SUPPORT_USERNAME}?text=${encodeURIComponent(msg)}`;
+        return `<div class="glass rounded-3xl p-4 flex items-center justify-between gap-3"><div><div class="font-bold text-base">${p.title} ${p.discount ? `<span class="text-xs text-emerald-300">−${p.discount}%</span>` : ""}</div><div class="text-xs text-slate-400">До 5 устройств · ∞ ГБ</div></div><a href="${url}" target="_blank" class="px-4 py-2.5 rounded-2xl bg-sky-400 text-slate-950 font-extrabold text-xs">${p.price} ₽</a></div>`;
+      }).join("");
+
+      const devs = state.devices || [];
+      const active = devs.filter(d => d.enabled !== false).length;
+      document.getElementById("homeDevicesCount").textContent = `${active} / ${state.maxDevices || 5} активно`;
+      document.getElementById("devicesLimitSubtitle").textContent = `${active} из ${state.maxDevices || 5} подключено`;
+      document.getElementById("devicesContainer").innerHTML = devs.length ? devs.map((d,i)=>`<div class="glass rounded-2xl p-3.5 flex items-center justify-between gap-3"><div><div class="text-sm font-bold">${d.enabled===false?"🔴":"🟢"} ${d.label||"Устройство"}</div><div class="text-[11px] text-slate-400">${fmtDate(d.last_seen)}</div></div><div class="flex gap-1.5"><button type="button" onclick="devAction(${i},'toggle')" class="px-2.5 py-1.5 rounded-xl text-xs bg-slate-800">${d.enabled===false?"Вкл":"Выкл"}</button><button type="button" onclick="devAction(${i},'delete')" class="px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/20 text-rose-300">🗑</button></div></div>`).join("") : `<div class="glass rounded-3xl p-6 text-center text-xs text-slate-400">Устройств пока нет</div>`;
+    }
+
+    async function claimTrial(){
+      try { const d = await api("/api/miniapp/trial"); state = d.state; renderAll(); showToast("🎁 Пробный период активирован!"); } catch(e){ showToast(e.message,true); }
+    }
+    async function redeemPromo(e){
+      e.preventDefault();
+      const input = document.getElementById("promoInput");
+      try { const d = await api("/api/miniapp/promo",{code:input.value.trim()}); state = d.state; input.value=""; renderAll(); showToast(`🎟 Активировано (+${d.days} дн.)`); } catch(err){ showToast(err.message,true); }
+    }
+    async function devAction(index, action){
+      try { const d = await api("/api/miniapp/device",{index,action}); state = d.state; renderAll(); showToast("Обновлено"); } catch(e){ showToast(e.message,true); }
+    }
+    function switchTab(tab){
+      for (const id of ["home","plans","promo","devices","ref"]) document.getElementById(`tab-${id}`).classList.toggle("hidden", id!==tab);
+      document.querySelectorAll(".nav-btn").forEach(b=>b.className="nav-btn py-2 rounded-2xl text-xs font-semibold "+(b.dataset.nav===tab?"bg-sky-500/20 text-sky-300":"text-slate-400"));
+    }
+    function copySubLink(){ navigator.clipboard?.writeText(document.getElementById("subLinkText").textContent); showToast("Ссылка скопирована"); }
+    function copyRefLink(){ navigator.clipboard?.writeText(document.getElementById("refLinkText").textContent); showToast("Реферальная ссылка скопирована"); }
+    refreshState(false);
+  </script>
+</body>
+</html>`;
+}
+
 async function fetchSrc(url) {
   const u = new URL(url);
   u.searchParams.set("hwid", DEFAULT_HWID);
@@ -531,7 +999,7 @@ function handleSub(mainRes, backupRes, sub = null) {
     headers: {
       "Content-Type": contentType,
       "Access-Control-Allow-Origin": "*",
-      "Profile-Title": "base64:" + toBase64Utf8("wlvpn 🎄❄️"),
+      "Profile-Title": "base64:" + toBase64Utf8("wlvpn ❄️"),
       "Subscription-Userinfo": userinfo
     }
   });
