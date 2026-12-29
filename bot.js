@@ -23,14 +23,45 @@ const MENU_IMAGES = {
 export async function tgApi(token, method, payload) {
   if (!token) return null;
   try {
+    const isFormData = typeof FormData !== "undefined" && payload instanceof FormData;
     const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
+      headers: isFormData ? undefined : { "Content-Type": "application/json" },
+      body: isFormData ? payload : JSON.stringify(payload)
     });
     return await res.json();
   } catch {
     return null;
+  }
+}
+
+async function fetchPhotoFormData(chatId, photoUrl, caption, parseMode, replyMarkup) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const imgRes = await fetch(photoUrl, {
+      headers: { "User-Agent": "Mozilla/5.0" },
+      signal: ctrl.signal
+    });
+    if (!imgRes.ok) {
+      return { ok: false, error: `fetch_status_${imgRes.status}` };
+    }
+    const buf = await imgRes.arrayBuffer();
+    if (!buf.byteLength) {
+      return { ok: false, error: "empty_image_buffer" };
+    }
+    const contentType = imgRes.headers.get("content-type") || "image/jpeg";
+    const form = new FormData();
+    form.append("chat_id", String(chatId));
+    form.append("photo", new Blob([buf], { type: contentType }), "menu.jpeg");
+    if (caption) form.append("caption", caption);
+    if (parseMode) form.append("parse_mode", parseMode);
+    if (replyMarkup) form.append("reply_markup", JSON.stringify(replyMarkup));
+    return { ok: true, form };
+  } catch (e) {
+    return { ok: false, error: e?.message || "fetch_failed" };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -199,43 +230,42 @@ function getDeviceActionKeyboard(idx, isEnabled) {
 // ====== Отправка / обновление экрана с безопасным fallback на текст ======
 async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMode = "Markdown", photoUrl = null, env = null, appendWebhookLog = null) {
   if (photoUrl) {
-    // 1. Пробуем обновить медиа у текущего фото-сообщения
-    if (messageId) {
-      const editedMedia = await tgApi(token, "editMessageMedia", {
+    // 1. Скачиваем картинку в воркере и шлём напрямую файлом (multipart/form-data)
+    const prepared = await fetchPhotoFormData(chatId, photoUrl, text, parseMode, replyMarkup);
+    let sentPhoto = null;
+
+    if (prepared.ok) {
+      sentPhoto = await tgApi(token, "sendPhoto", prepared.form);
+      if (sentPhoto?.ok) {
+        if (messageId) {
+          await tgApi(token, "deleteMessage", { chat_id: chatId, message_id: messageId });
+        }
+        return sentPhoto;
+      }
+    }
+
+    // 2. Запасной вариант: пробуем отправить по прямому URL
+    if (!sentPhoto?.ok) {
+      sentPhoto = await tgApi(token, "sendPhoto", {
         chat_id: chatId,
-        message_id: messageId,
-        media: {
-          type: "photo",
-          media: photoUrl,
-          caption: text,
-          parse_mode: parseMode
-        },
+        photo: photoUrl,
+        caption: text,
+        parse_mode: parseMode,
         reply_markup: replyMarkup
       });
-      if (editedMedia?.ok) return editedMedia;
-    }
-
-    // 2. Если предыдущее сообщение было текстовым (или editMessageMedia не прошёл) — шлём новое фото с подписью
-    const sentPhoto = await tgApi(token, "sendPhoto", {
-      chat_id: chatId,
-      photo: photoUrl,
-      caption: text,
-      parse_mode: parseMode,
-      reply_markup: replyMarkup
-    });
-    if (sentPhoto?.ok) {
-      if (messageId) {
-        await tgApi(token, "deleteMessage", { chat_id: chatId, message_id: messageId });
+      if (sentPhoto?.ok) {
+        if (messageId) {
+          await tgApi(token, "deleteMessage", { chat_id: chatId, message_id: messageId });
+        }
+        return sentPhoto;
       }
-      return sentPhoto;
     }
 
-    // Логируем причину, по которой Telegram отклонил фото (например, не скачал RAW по URL)
     if (env && typeof appendWebhookLog === "function") {
       await appendWebhookLog(env, {
         ok: false,
         event: "photo_failed",
-        detail: `url=${photoUrl} err=${JSON.stringify(sentPhoto || {}).slice(0, 220)}`
+        detail: `url=${photoUrl} prep=${prepared.ok ? "ok" : prepared.error} err=${JSON.stringify(sentPhoto || {}).slice(0, 220)}`
       });
     }
   }
