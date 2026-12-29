@@ -20,6 +20,11 @@ export default {
         return handleAdmin(request, env);
       }
 
+      // Обработка Webhook для Telegram-бота
+      if (path === "/tg/webhook" && request.method === "POST") {
+        return handleTelegramWebhook(request, env, url.origin);
+      }
+
       const settings = await getSettings(env);
 
       // 1. Проверка глобального рубильника
@@ -53,6 +58,11 @@ export default {
       const sub = subs[subToken];
       if (!sub.enabled) {
         return createMessageResponse("Подписка отключена");
+      }
+
+      // Проверка срока действия подписки (если задан expire_at)
+      if (sub.expire_at && Date.now() > sub.expire_at) {
+        return createMessageResponse("Подписка истекла");
       }
 
       // 4. Идентификация устройства (HWID или fallback на IP + хэш UA)
@@ -142,8 +152,12 @@ async function getSettings(env) {
       s = {
         global_enabled: true,
         sources: DEFAULT_SOURCES,
-        admin_password: "admin123"
+        admin_password: "admin123",
+        tg_bot_token: "9120158390:AAFgpqaFhoZ2oDyfvGOmjqSQWuX_B4uYcyA"
       };
+      await env.DB.put(SETTINGS_KEY, JSON.stringify(s));
+    } else if (!s.tg_bot_token) {
+      s.tg_bot_token = "9120158390:AAFgpqaFhoZ2oDyfvGOmjqSQWuX_B4uYcyA";
       await env.DB.put(SETTINGS_KEY, JSON.stringify(s));
     }
     return s;
@@ -151,7 +165,8 @@ async function getSettings(env) {
     return {
       global_enabled: true,
       sources: DEFAULT_SOURCES,
-      admin_password: "admin123"
+      admin_password: "admin123",
+      tg_bot_token: "9120158390:AAFgpqaFhoZ2oDyfvGOmjqSQWuX_B4uYcyA"
     };
   }
 }
@@ -196,6 +211,251 @@ async function getSubscriptions(env) {
 
 async function saveSubscriptions(env, subs) {
   await env.DB.put(SUBS_KEY, JSON.stringify(subs));
+}
+
+// ====== Тарифы Telegram-бота ======
+const BOT_PLANS = [
+  { id: "1m", label: "1 месяц — 120 ₽", days: 30, price: 120 },
+  { id: "3m", label: "3 месяца — 340 ₽", days: 90, price: 340 },
+  { id: "6m", label: "6 месяцев — 620 ₽", days: 180, price: 620 },
+  { id: "12m", label: "1 год — 860 ₽", days: 365, price: 860 }
+];
+
+// ====== Telegram Bot API Helper ======
+async function tgApi(token, method, payload) {
+  if (!token) return null;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+// ====== Поиск подписки по Telegram username или tg_id ======
+function findSubByTgUser(subs, username, userId) {
+  const cleanUser = (username || "").toLowerCase().replace(/^@/, "");
+  const entries = Object.values(subs || {});
+  if (cleanUser) {
+    const byName = entries.find(s => (s.tg_username || "").toLowerCase().replace(/^@/, "") === cleanUser);
+    if (byName) return byName;
+  }
+  return entries.find(s => String(s.tg_id) === String(userId)) || null;
+}
+
+function formatExpire(ts) {
+  if (!ts) return "Безлимит";
+  return new Date(ts).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function getMainKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: "🛒 Купить подписку", callback_data: "menu_buy" }],
+      [{ text: "📋 Моя подписка", callback_data: "menu_my_sub" }]
+    ]
+  };
+}
+
+function getPlansKeyboard() {
+  return {
+    inline_keyboard: [
+      ...BOT_PLANS.map(p => [{ text: p.label, callback_data: `buy_${p.id}` }]),
+      [{ text: "⬅️ Назад", callback_data: "menu_home" }]
+    ]
+  };
+}
+
+// ====== Обработчик Webhook от Telegram ======
+async function handleTelegramWebhook(request, env, origin) {
+  try {
+    const settings = await getSettings(env);
+    const token = (settings.tg_bot_token || "").trim();
+    if (!token) {
+      return new Response("Bot token not configured", { status: 200 });
+    }
+
+    const update = await request.json();
+    const message = update.message;
+    const cb = update.callback_query;
+
+    const from = message?.from || cb?.from;
+    const chatId = message?.chat?.id || cb?.message?.chat?.id;
+    if (!from || !chatId) return new Response("OK", { status: 200 });
+
+    const tgId = from.id;
+    const username = from.username ? `@${from.username}` : "";
+    const displayName = from.first_name || username || `User ${tgId}`;
+
+    const subs = await getSubscriptions(env);
+    let userSub = findSubByTgUser(subs, from.username, tgId);
+
+    // Если нажата inline-кнопка
+    if (cb) {
+      const data = cb.data || "";
+      await tgApi(token, "answerCallbackQuery", { callback_query_id: cb.id });
+
+      if (data === "menu_home") {
+        await tgApi(token, "sendMessage", {
+          chat_id: chatId,
+          text: `👋 Привет, ${displayName}!\nВыберите действие:`,
+          reply_markup: getMainKeyboard()
+        });
+      } else if (data === "menu_buy") {
+        await tgApi(token, "sendMessage", {
+          chat_id: chatId,
+          text: "💎 Выберите тариф подписки:",
+          reply_markup: getPlansKeyboard()
+        });
+      } else if (data === "menu_my_sub") {
+        if (!userSub) {
+          await tgApi(token, "sendMessage", {
+            chat_id: chatId,
+            text: "У вас пока нет активной подписки. Вы можете активировать пробный доступ на 3 дня или выбрать тариф.",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "🎁 Попробовать 3 дня бесплатно", callback_data: "activate_trial" }],
+                [{ text: "🛒 Купить подписку", callback_data: "menu_buy" }]
+              ]
+            }
+          });
+        } else {
+          const devices = Array.isArray(userSub.devices) ? userSub.devices : [];
+          const activeDev = devices.filter(d => typeof d === "string" || d.enabled !== false).length;
+          const isExpired = userSub.expire_at && Date.now() > userSub.expire_at;
+          const statusText = !userSub.enabled ? "Отключена" : (isExpired ? "Истекла" : "Активна ✅");
+          const subUrl = `${origin}/${userSub.id}`;
+
+          await tgApi(token, "sendMessage", {
+            chat_id: chatId,
+            text:
+              `📋 *Моя подписка*\n` +
+              `👤 Аккаунт: ${username || displayName}\n` +
+              `📌 Статус: ${statusText}\n` +
+              `🏷 Тариф: ${userSub.plan || "Основной"}\n` +
+              `⏳ Действует до: ${formatExpire(userSub.expire_at)}\n` +
+              `📱 Устройств: ${activeDev} / ${userSub.max_devices || 5}\n\n` +
+              `🔗 Ваша ссылка:\n\`${subUrl}\``,
+            parse_mode: "Markdown",
+            reply_markup: getMainKeyboard()
+          });
+        }
+      } else if (data === "activate_trial") {
+        if (userSub) {
+          await tgApi(token, "sendMessage", {
+            chat_id: chatId,
+            text: "ℹ️ У вас уже есть подписка в базе (пробный доступ доступен только один раз). Откройте «Моя подписка».",
+            reply_markup: getMainKeyboard()
+          });
+        } else {
+          const subId = (from.username ? from.username.toLowerCase().replace(/[^a-z0-9_]/g, "") : `tg_${tgId}`) + "_" + Math.random().toString(36).slice(2, 6);
+          const expireAt = Date.now() + 3 * 24 * 60 * 60 * 1000;
+          subs[subId] = {
+            id: subId,
+            name: `${displayName} (${username || "TG"})`,
+            tg_id: tgId,
+            tg_username: username,
+            plan: "Пробный (3 дня)",
+            enabled: true,
+            max_devices: 5,
+            devices: [],
+            trial_used: true,
+            expire_at: expireAt,
+            created_at: Date.now()
+          };
+          await saveSubscriptions(env, subs);
+
+          await tgApi(token, "sendMessage", {
+            chat_id: chatId,
+            text:
+              `🎁 *Пробный доступ на 3 дня активирован!*\n\n` +
+              `⏳ Действует до: ${formatExpire(expireAt)}\n` +
+              `🔗 Ваша ссылка:\n\`${origin}/${subId}\``,
+            parse_mode: "Markdown",
+            reply_markup: getMainKeyboard()
+          });
+        }
+      } else if (data.startsWith("buy_")) {
+        const planId = data.replace("buy_", "");
+        const plan = BOT_PLANS.find(p => p.id === planId);
+        if (plan) {
+          const now = Date.now();
+          if (!userSub) {
+            const subId = (from.username ? from.username.toLowerCase().replace(/[^a-z0-9_]/g, "") : `tg_${tgId}`) + "_" + Math.random().toString(36).slice(2, 6);
+            subs[subId] = {
+              id: subId,
+              name: `${displayName} (${username || "TG"})`,
+              tg_id: tgId,
+              tg_username: username,
+              plan: plan.label,
+              enabled: true,
+              max_devices: 5,
+              devices: [],
+              trial_used: true,
+              expire_at: now + plan.days * 24 * 60 * 60 * 1000,
+              created_at: now
+            };
+            userSub = subs[subId];
+          } else {
+            const baseTime = userSub.expire_at && userSub.expire_at > now ? userSub.expire_at : now;
+            userSub.expire_at = baseTime + plan.days * 24 * 60 * 60 * 1000;
+            userSub.plan = plan.label;
+            userSub.enabled = true;
+            if (username && !userSub.tg_username) userSub.tg_username = username;
+            if (!userSub.tg_id) userSub.tg_id = tgId;
+          }
+          await saveSubscriptions(env, subs);
+
+          await tgApi(token, "sendMessage", {
+            chat_id: chatId,
+            text:
+              `✅ *Оформлен тариф: ${plan.label}*\n` +
+              `⏳ Подписка активна до: ${formatExpire(userSub.expire_at)}\n` +
+              `🔗 Ваша ссылка:\n\`${origin}/${userSub.id}\`\n\n` +
+              `_(Заглушка оплаты: для приёма реальных платежей подключите Telegram Payments / CryptoBot / ЮKassa перед активацией.)_`,
+            parse_mode: "Markdown",
+            reply_markup: getMainKeyboard()
+          });
+        }
+      }
+      return new Response("OK", { status: 200 });
+    }
+
+    // Команда /start
+    if (message?.text && message.text.startsWith("/start")) {
+      if (!userSub) {
+        await tgApi(token, "sendMessage", {
+          chat_id: chatId,
+          text:
+            `👋 Добро пожаловать, ${displayName}!\n\n` +
+            `Вы зашли впервые — вам доступен *пробный доступ на 3 дня бесплатно* 🎁\n` +
+            `Он сразу появится в разделе «Моя подписка».`,
+          parse_mode: "Markdown",
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: "🎁 Активировать пробный доступ (3 дня)", callback_data: "activate_trial" }],
+              [{ text: "🛒 Купить подписку", callback_data: "menu_buy" }],
+              [{ text: "📋 Моя подписка", callback_data: "menu_my_sub" }]
+            ]
+          }
+        });
+      } else {
+        await tgApi(token, "sendMessage", {
+          chat_id: chatId,
+          text: `👋 С возвращением, ${displayName}!\nВаша подписка найдена в базе (${userSub.tg_username || userSub.id}).`,
+          reply_markup: getMainKeyboard()
+        });
+      }
+    }
+
+    return new Response("OK", { status: 200 });
+  } catch (e) {
+    return new Response("OK", { status: 200 });
+  }
 }
 
 // ====== Ответ с 1 нерабочим сервером-сообщением ======
@@ -264,6 +524,9 @@ async function handleAdmin(request, env) {
         if (Array.isArray(body.sources)) {
           settings.sources = body.sources.filter(s => typeof s === "string" && s.trim().length > 0);
         }
+        if (typeof body.tg_bot_token === "string") {
+          settings.tg_bot_token = body.tg_bot_token.trim();
+        }
         if (body.new_password && body.new_password.trim().length > 0) {
           settings.admin_password = body.new_password.trim();
         }
@@ -271,6 +534,28 @@ async function handleAdmin(request, env) {
         // Сбрасываем кэш, чтобы новые источники применились при следующем запросе
         await env.DB.delete(CACHE_KEY);
         return new Response(JSON.stringify({ success: true, settings }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+
+    if (path === "/admin/api/tg/set-webhook" && method === "POST") {
+      try {
+        const token = (settings.tg_bot_token || "").trim();
+        if (!token) {
+          return new Response(JSON.stringify({ success: false, error: "Сначала сохраните токен бота" }), {
+            status: 400,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+        const webhookUrl = `${url.origin}/tg/webhook`;
+        const res = await tgApi(token, "setWebhook", { url: webhookUrl });
+        return new Response(JSON.stringify({ success: Boolean(res?.ok), result: res, webhookUrl }), {
           headers: { "Content-Type": "application/json" }
         });
       } catch (e) {
@@ -751,6 +1036,22 @@ function getAdminHtml() {
                     </button>
                 </form>
             </div>
+
+            <div class="glass p-6 rounded-2xl border border-slate-800 max-w-xl">
+                <h3 class="text-white font-bold text-base mb-1">Telegram-бот (API)</h3>
+                <p class="text-slate-400 text-xs mb-3">Тарифы: 1м — 120₽, 3м — 340₽, 6м — 620₽, 1г — 860₽. Пробный доступ: 3 дня.</p>
+                <form onsubmit="saveTgBot(event)" class="space-y-3">
+                    <input type="text" id="tgTokenInput" placeholder="123456:ABC-DEF..." class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white font-mono focus:outline-none focus:border-indigo-500">
+                    <div class="flex flex-wrap gap-2">
+                        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500 transition-all">
+                            Сохранить токен
+                        </button>
+                        <button type="button" onclick="setTgWebhook()" class="px-4 py-2 rounded-xl bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-xs font-semibold hover:bg-emerald-600/30 transition-all">
+                            Подключить Webhook
+                        </button>
+                    </div>
+                </form>
+            </div>
         </main>
     </div>
 
@@ -886,6 +1187,7 @@ function getAdminHtml() {
                 serverHost = data.host || location.host;
                 document.getElementById('globalToggle').checked = data.settings.global_enabled;
                 document.getElementById('sourcesInput').value = (data.settings.sources || []).join('\\n');
+                document.getElementById('tgTokenInput').value = data.settings.tg_bot_token || '';
                 renderSubsTable(data.subscriptions);
             } catch (err) {
                 showToast('Ошибка загрузки данных', true);
@@ -896,27 +1198,27 @@ function getAdminHtml() {
             return document.getElementById('sourcesInput').value.split('\\n').map(s => s.trim()).filter(Boolean);
         }
 
-        async function toggleGlobal() {
-            const enabled = document.getElementById('globalToggle').checked;
-            await fetch('/admin/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
-                body: JSON.stringify({ global_enabled: enabled, sources: getSourcesArray() })
-            });
-            showToast(enabled ? 'Выдача включена' : 'Выдача отключена');
-        }
-
-        async function saveSourcesForm(e) {
+        async function saveTgBot(e) {
             e.preventDefault();
-            const sources = getSourcesArray();
+            const tg_bot_token = document.getElementById('tgTokenInput').value.trim();
             const enabled = document.getElementById('globalToggle').checked;
             const res = await fetch('/admin/api/settings', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
-                body: JSON.stringify({ global_enabled: enabled, sources })
+                body: JSON.stringify({ global_enabled: enabled, sources: getSourcesArray(), tg_bot_token })
             });
             const data = await res.json();
-            if (data.success) showToast('Источники сохранены, кэш сброшен!');
+            if (data.success) showToast('Токен бота сохранён!');
+        }
+
+        async function setTgWebhook() {
+            const res = await fetch('/admin/api/tg/set-webhook', {
+                method: 'POST',
+                headers: { 'Authorization': 'Bearer ' + authToken }
+            });
+            const data = await res.json();
+            if (data.success) showToast('Webhook подключён: ' + data.webhookUrl);
+            else showToast('Ошибка: ' + (data.error || 'не удалось подключить'), true);
         }
 
         async function changePassword(e) {
@@ -955,14 +1257,15 @@ function getAdminHtml() {
                 const isRoot = sub.id === DEFAULT_SUB_ID;
                 const displayPath = isRoot ? '/' : '/' + sub.id;
                 const subLink = isRoot ? ('https://' + serverHost + '/') : ('https://' + serverHost + '/' + sub.id);
+                const expireText = sub.expire_at ? ('до ' + new Date(sub.expire_at).toLocaleDateString('ru-RU')) : 'безлимит';
+                const tgBadge = sub.tg_username ? (' <span class="text-[11px] text-indigo-300 font-mono">' + escapeHtml(sub.tg_username) + '</span>') : '';
 
                 const tr = document.createElement('tr');
                 tr.className = 'hover:bg-slate-900/40 transition-colors';
                 tr.innerHTML = \`
-                    <td class="py-3 px-4 font-medium text-white">\${escapeHtml(sub.name)}</td>
-                    <td class="py-3 px-4 font-mono text-xs text-indigo-300">
-                        <a href="\${displayPath}" target="_blank" class="underline hover:text-indigo-200">\${displayPath}</a>
-                        <button onclick="copyLink('\${subLink}')" class="ml-2 text-slate-400 hover:text-white" title="Копировать ссылку"><i class="fa-regular fa-copy"></i></button>
+                    <td class="py-3 px-4 font-medium text-white">
+                        \${escapeHtml(sub.name)}\${tgBadge}
+                        <div class="text-[11px] text-slate-400">\${escapeHtml(sub.plan || 'Основной')} · \${expireText}</div>
                     </td>
                     <td class="py-3 px-4 text-xs font-mono \${activeDevicesCount >= maxDevices ? 'text-amber-400' : 'text-slate-300'}">
                         \${activeDevicesCount} / \${maxDevices} активных (\${devices.length} всего)
