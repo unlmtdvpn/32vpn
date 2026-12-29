@@ -7,6 +7,7 @@ const DEFAULT_UA = "INCY/3.9.9/windows 11 Dalvik/21.0.12+8-LTS";
 const CACHE_KEY = "sub_cache";
 const SETTINGS_KEY = "admin_settings";
 const SUBS_KEY = "subscriptions_db";
+const WEBHOOK_LOGS_KEY = "tg_webhook_logs";
 const DEFAULT_SUB_ID = "default_sub";
 
 export default {
@@ -18,6 +19,11 @@ export default {
       // Обработка админ-панели и API
       if (path.startsWith("/admin")) {
         return handleAdmin(request, env);
+      }
+
+      // Просмотр лога вебхука Telegram
+      if (path === "/webhook") {
+        return handleWebhookLogView(request, env);
       }
 
       // Обработка Webhook для Telegram-бота
@@ -213,6 +219,111 @@ async function saveSubscriptions(env, subs) {
   await env.DB.put(SUBS_KEY, JSON.stringify(subs));
 }
 
+// ====== Лог вебхука Telegram в KV ======
+async function appendWebhookLog(env, entry) {
+  try {
+    let logs = await env.DB.get(WEBHOOK_LOGS_KEY, "json");
+    if (!Array.isArray(logs)) logs = [];
+    logs.unshift({
+      ts: new Date().toISOString(),
+      ...entry
+    });
+    logs = logs.slice(0, 50);
+    await env.DB.put(WEBHOOK_LOGS_KEY, JSON.stringify(logs));
+  } catch (_) {}
+}
+
+async function handleWebhookLogView(request, env) {
+  const url = new URL(request.url);
+  if (url.searchParams.get("clear") === "1") {
+    await env.DB.delete(WEBHOOK_LOGS_KEY);
+    return new Response(JSON.stringify({ cleared: true }), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
+  }
+
+  const settings = await getSettings(env);
+  const token = (settings.tg_bot_token || "").trim();
+  let webhookInfo = null;
+  if (token) {
+    webhookInfo = await tgApi(token, "getWebhookInfo", {});
+  }
+
+  let logs = [];
+  try {
+    const raw = await env.DB.get(WEBHOOK_LOGS_KEY, "json");
+    if (Array.isArray(raw)) logs = raw;
+  } catch (_) {}
+
+  if (url.searchParams.get("format") === "json") {
+    return new Response(JSON.stringify({
+      has_token: Boolean(token),
+      webhook_info: webhookInfo?.result || webhookInfo || null,
+      logs
+    }, null, 2), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
+  }
+
+  const rows = logs.length
+    ? logs.map(item => {
+        const statusColor = item.ok === false ? "#f87171" : "#34d399";
+        return `<tr>
+          <td style="padding:8px;border-bottom:1px solid #1e293b;white-space:nowrap;color:#94a3b8">${escapeHtml(item.ts || "")}</td>
+          <td style="padding:8px;border-bottom:1px solid #1e293b;color:${statusColor};font-weight:600">${item.ok === false ? "ERR" : "OK"}</td>
+          <td style="padding:8px;border-bottom:1px solid #1e293b;color:#e2e8f0">${escapeHtml(item.event || "")}</td>
+          <td style="padding:8px;border-bottom:1px solid #1e293b;color:#cbd5e1;font-family:monospace;font-size:12px;word-break:break-all">${escapeHtml(item.detail || "")}</td>
+        </tr>`;
+      }).join("")
+    : `<tr><td colspan="4" style="padding:16px;text-align:center;color:#64748b">Записей пока нет</td></tr>`;
+
+  const html = `<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Webhook Log</title>
+  <style>
+    body{font-family:system-ui,-apple-system,sans-serif;background:#020617;color:#e2e8f0;margin:0;padding:24px}
+    .card{background:#0f172a;border:1px solid #1e293b;border-radius:12px;padding:16px;margin-bottom:16px}
+    pre{margin:0;white-space:pre-wrap;word-break:break-all;font-size:12px;color:#93c5fd}
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    button{background:#334155;color:#fff;border:0;border-radius:8px;padding:8px 12px;cursor:pointer;margin-right:8px}
+    button:hover{background:#475569}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h2 style="margin:0;font-size:18px">Telegram Webhook Log (/webhook)</h2>
+      <div>
+        <button onclick="location.reload()">Обновить</button>
+        <button onclick="fetch('/webhook?clear=1').then(()=>location.reload())">Очистить</button>
+      </div>
+    </div>
+    <div>Token configured: <b>${token ? "YES" : "NO"}</b></div>
+    <pre style="margin-top:8px">${escapeHtml(JSON.stringify(webhookInfo?.result || webhookInfo || {}, null, 2))}</pre>
+  </div>
+  <div class="card">
+    <table>
+      <thead>
+        <tr style="color:#94a3b8;text-align:left">
+          <th style="padding:8px;border-bottom:1px solid #334155">Время</th>
+          <th style="padding:8px;border-bottom:1px solid #334155">Статус</th>
+          <th style="padding:8px;border-bottom:1px solid #334155">Событие</th>
+          <th style="padding:8px;border-bottom:1px solid #334155">Детали</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </div>
+</body>
+</html>`;
+
+  return new Response(html, {
+    headers: { "Content-Type": "text/html; charset=utf-8" }
+  });
+}
+
 // ====== Тарифы Telegram-бота ======
 const BOT_PLANS = [
   { id: "1m", label: "1 месяц — 120 ₽", period: "1 месяц", days: 30, price: 120 },
@@ -281,6 +392,8 @@ async function handleTelegramWebhook(request, env, origin) {
     const settings = await getSettings(env);
     const token = (settings.tg_bot_token || "").trim();
     if (!token) {
+      await appendWebhookLog(env, { ok: false, event: "missing_token", detail: "tg_bot_token is empty" });
+      console.error("TG Webhook: tg_bot_token is empty in settings");
       return new Response("Bot token not configured", { status: 200 });
     }
 
@@ -290,129 +403,26 @@ async function handleTelegramWebhook(request, env, origin) {
 
     const from = message?.from || cb?.from;
     const chatId = message?.chat?.id || cb?.message?.chat?.id;
-    if (!from || !chatId) return new Response("OK", { status: 200 });
+    if (!from || !chatId) {
+      await appendWebhookLog(env, {
+        ok: false,
+        event: "missing_from_or_chat",
+        detail: JSON.stringify(update).slice(0, 300)
+      });
+      console.warn("TG Webhook: missing from or chatId", JSON.stringify(update).slice(0, 300));
+      return new Response("OK", { status: 200 });
+    }
 
     const tgId = from.id;
     const username = from.username ? `@${from.username}` : "";
     const displayName = from.first_name || username || `User ${tgId}`;
-
     const subs = await getSubscriptions(env);
-    let userSub = findSubByTgUser(subs, from.username, tgId);
-
-    // Если нажата inline-кнопка
-    if (cb) {
-      const data = cb.data || "";
-      await tgApi(token, "answerCallbackQuery", { callback_query_id: cb.id });
-
-      if (data === "menu_home") {
-        await tgApi(token, "sendMessage", {
-          chat_id: chatId,
-          text: `👋 Привет, ${displayName}!\nВыберите действие:`,
-          reply_markup: getMainKeyboard()
-        });
-      } else if (data === "menu_buy") {
-        await tgApi(token, "sendMessage", {
-          chat_id: chatId,
-          text: "💎 Выберите тариф подписки:",
-          reply_markup: getPlansKeyboard()
-        });
-      } else if (data === "menu_my_sub") {
-        if (!userSub) {
-          await tgApi(token, "sendMessage", {
-            chat_id: chatId,
-            text: "У вас пока нет активной подписки. Вы можете активировать пробный доступ на 3 дня или выбрать тариф.",
-            reply_markup: {
-              inline_keyboard: [
-                [{ text: "🎁 Попробовать 3 дня бесплатно", callback_data: "activate_trial" }],
-                [{ text: "🛒 Купить подписку", callback_data: "menu_buy" }]
-              ]
-            }
-          });
-        } else {
-          const devices = Array.isArray(userSub.devices) ? userSub.devices : [];
-          const activeDev = devices.filter(d => typeof d === "string" || d.enabled !== false).length;
-          const isExpired = userSub.expire_at && Date.now() > userSub.expire_at;
-          const statusText = !userSub.enabled ? "Отключена" : (isExpired ? "Истекла" : "Активна ✅");
-          const subUrl = `${origin}/${userSub.id}`;
-
-          await tgApi(token, "sendMessage", {
-            chat_id: chatId,
-            text:
-              `📋 *Моя подписка*\n` +
-              `👤 Аккаунт: ${username || displayName}\n` +
-              `📌 Статус: ${statusText}\n` +
-              `🏷 Тариф: ${userSub.plan || "Основной"}\n` +
-              `⏳ Действует до: ${formatExpire(userSub.expire_at)}\n` +
-              `📱 Устройств: ${activeDev} / ${userSub.max_devices || 5}\n\n` +
-              `🔗 Ваша ссылка:\n\`${subUrl}\``,
-            parse_mode: "Markdown",
-            reply_markup: getMainKeyboard()
-          });
-        }
-      } else if (data === "activate_trial") {
-        if (userSub) {
-          await tgApi(token, "sendMessage", {
-            chat_id: chatId,
-            text: "ℹ️ У вас уже есть подписка в базе (пробный доступ доступен только один раз). Откройте «Моя подписка».",
-            reply_markup: getMainKeyboard()
-          });
-        } else {
-          const subId = (from.username ? from.username.toLowerCase().replace(/[^a-z0-9_]/g, "") : `tg_${tgId}`) + "_" + Math.random().toString(36).slice(2, 6);
-          const expireAt = Date.now() + 3 * 24 * 60 * 60 * 1000;
-          subs[subId] = {
-            id: subId,
-            name: `${displayName} (${username || "TG"})`,
-            tg_id: tgId,
-            tg_username: username,
-            plan: "Пробный (3 дня)",
-            enabled: true,
-            max_devices: 5,
-            devices: [],
-            trial_used: true,
-            expire_at: expireAt,
-            created_at: Date.now()
-          };
-          await saveSubscriptions(env, subs);
-
-          await tgApi(token, "sendMessage", {
-            chat_id: chatId,
-            text:
-              `🎁 *Пробный доступ на 3 дня активирован!*\n\n` +
-              `⏳ Действует до: ${formatExpire(expireAt)}\n` +
-              `🔗 Ваша ссылка:\n\`${origin}/${subId}\``,
-            parse_mode: "Markdown",
-            reply_markup: getMainKeyboard()
-          });
-        }
-      } else if (data.startsWith("buy_")) {
-        const planId = data.replace("buy_", "");
-        const plan = BOT_PLANS.find(p => p.id === planId);
-        if (plan) {
-          const requestText = `Хочу купить подписку на "${plan.period}" "${plan.price} ₽"`;
-          const dmUrl = `https://t.me/${TG_SUPPORT_USERNAME}?text=${encodeURIComponent(requestText)}`;
-
-          await tgApi(token, "sendMessage", {
-            chat_id: chatId,
-            text:
-              `📩 Для оформления тарифа *${plan.label}* отправьте сообщение в ЛС @${TG_SUPPORT_USERNAME}:\n\n` +
-              `\`${requestText}\``,
-            parse_mode: "Markdown",
-            reply_markup: {
-              inline_keyboard: [
-                [{ text: `✉️ Написать @${TG_SUPPORT_USERNAME}`, url: dmUrl }],
-                [{ text: "⬅️ Назад к тарифам", callback_data: "menu_buy" }]
-              ]
-            }
-          });
-        }
-      }
-      return new Response("OK", { status: 200 });
-    }
+    const userSub = findSubByTgUser(subs, from.username, tgId);
 
     // Команда /start
     if (message?.text && message.text.startsWith("/start")) {
       if (!userSub) {
-        await tgApi(token, "sendMessage", {
+        const sent = await tgApi(token, "sendMessage", {
           chat_id: chatId,
           text:
             `👋 Добро пожаловать, ${displayName}!\n\n` +
@@ -427,18 +437,40 @@ async function handleTelegramWebhook(request, env, origin) {
             ]
           }
         });
+        await appendWebhookLog(env, {
+          ok: Boolean(sent?.ok),
+          event: "start_new_user",
+          detail: `chatId=${chatId} user=${username || tgId} tgRes=${JSON.stringify(sent).slice(0, 240)}`
+        });
       } else {
-        await tgApi(token, "sendMessage", {
+        const sent = await tgApi(token, "sendMessage", {
           chat_id: chatId,
           text: `👋 С возвращением, ${displayName}!\nВаша подписка найдена в базе (${userSub.tg_username || userSub.id}).`,
           reply_markup: getMainKeyboard()
         });
+        await appendWebhookLog(env, {
+          ok: Boolean(sent?.ok),
+          event: "start_existing_user",
+          detail: `chatId=${chatId} user=${username || tgId} tgRes=${JSON.stringify(sent).slice(0, 240)}`
+        });
+        if (!sent?.ok) console.error("TG sendMessage failed:", JSON.stringify(sent));
       }
+    } else {
+      await appendWebhookLog(env, {
+        ok: true,
+        event: cb ? "callback_query" : "message",
+        detail: `chatId=${chatId} user=${username || tgId} data=${cb?.data || message?.text || ""}`
+      });
     }
 
     return new Response("OK", { status: 200 });
   } catch (e) {
-    console.error("TG Webhook error:", e);
+    await appendWebhookLog(env, {
+      ok: false,
+      event: "exception",
+      detail: e && e.stack ? e.stack.slice(0, 400) : String(e)
+    });
+    console.error("TG Webhook error:", e && e.stack ? e.stack : e);
     return new Response("OK", { status: 200 });
   }
 }
