@@ -413,6 +413,7 @@ function getAdminHtml(defaultSubId) {
           <td class="py-3 px-4 text-xs font-mono">\${active}/\${sub.max_devices || 5} <button onclick="openDevicesModal('\${sub.id}')" class="ml-2 px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300">список</button></td>
           <td class="py-3 px-4 text-xs \${sub.enabled ? 'text-emerald-400' : 'text-rose-400'}">\${sub.enabled ? 'Активна' : 'Отключена'}</td>
           <td class="py-3 px-4 text-right space-x-1">
+            <button onclick="openExpireModal('\${sub.id}')" class="px-2 py-1 rounded bg-indigo-500/15 text-indigo-300 text-xs">срок</button>
             <button onclick="adjustExpire('\${sub.id}', -7)" class="px-2 py-1 rounded bg-amber-500/15 text-amber-300 text-xs">-7д</button>
             <button onclick="adjustExpire('\${sub.id}', 30)" class="px-2 py-1 rounded bg-emerald-500/15 text-emerald-300 text-xs">+30д</button>
             <button onclick="toggleSub('\${sub.id}')" class="px-2 py-1 rounded bg-slate-800 text-xs">toggle</button>
@@ -425,6 +426,29 @@ function getAdminHtml(defaultSubId) {
 
     function openAddModal() { document.getElementById('subModal').classList.remove('hidden'); }
     function closeSubModal() { document.getElementById('subModal').classList.add('hidden'); }
+
+    let activeExpireSubId = null;
+    function openExpireModal(subId) {
+      activeExpireSubId = subId;
+      const sub = currentSubs[subId];
+      document.getElementById('expireModalTitle').textContent = 'Срок подписки: ' + (sub?.name || subId);
+      document.getElementById('expireDaysInput').value = '30';
+      document.getElementById('expireModal').classList.remove('hidden');
+    }
+    function closeExpireModal() {
+      activeExpireSubId = null;
+      document.getElementById('expireModal').classList.add('hidden');
+    }
+    function setExpirePreset(days) {
+      document.getElementById('expireDaysInput').value = String(days);
+    }
+    async function applyCustomExpire() {
+      if (!activeExpireSubId) return;
+      const days = Number(document.getElementById('expireDaysInput').value);
+      if (!Number.isFinite(days) || days === 0) return showToast('Введите число дней', true);
+      await adjustExpire(activeExpireSubId, days);
+      closeExpireModal();
+    }
 
     async function saveSubscription() {
       const res = await fetch('/admin/api/subscription', {
@@ -511,6 +535,28 @@ function getAdminHtml(defaultSubId) {
       return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
   </script>
+
+  <div id="expireModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 hidden">
+    <div class="glass p-6 rounded-2xl w-full max-w-md space-y-4">
+      <div class="flex justify-between items-center">
+        <h3 id="expireModalTitle" class="text-lg font-bold text-white">Изменить срок</h3>
+        <button onclick="closeExpireModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" onclick="setExpirePreset(3)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+3д</button>
+        <button type="button" onclick="setExpirePreset(7)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+7д</button>
+        <button type="button" onclick="setExpirePreset(30)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+30д</button>
+        <button type="button" onclick="setExpirePreset(90)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+90д</button>
+        <button type="button" onclick="setExpirePreset(180)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+180д</button>
+        <button type="button" onclick="setExpirePreset(365)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+365д</button>
+      </div>
+      <input type="number" id="expireDaysInput" placeholder="Количество дней (можно отрицательное)" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-sm font-mono">
+      <div class="flex justify-end gap-2">
+        <button onclick="closeExpireModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-xs">Отмена</button>
+        <button onclick="applyCustomExpire()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Применить</button>
+      </div>
+    </div>
+  </div>
 </body>
 </html>`;
 }
