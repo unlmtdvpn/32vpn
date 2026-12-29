@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>WLVPN 🎄❄️ — Mini App</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-0: #050814;
+      --bg-1: #0b1226;
+      --glass: rgba(15, 23, 42, 0.72);
+      --glass-border: rgba(148, 163, 184, 0.16);
+    }
+    * {
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+      background:
+        radial-gradient(circle at 15% 10%, rgba(56, 189, 248, 0.18), transparent 42%),
+        radial-gradient(circle at 85% 20%, rgba(129, 140, 248, 0.18), transparent 45%),
+        radial-gradient(circle at 50% 95%, rgba(16, 185, 129, 0.10), transparent 48%),
+        linear-gradient(180deg, var(--bg-0) 0%, var(--bg-1) 100%);
+      color: #f8fafc;
+      min-height: 100dvh;
+      overflow-x: hidden;
+    }
+    .glass {
+      background: var(--glass);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--glass-border);
+    }
+    .snowflake {
+      position: fixed;
+      top: -12px;
+      color: rgba(224, 242, 254, 0.35);
+      pointer-events: none;
+      z-index: 0;
+      animation: fall linear infinite;
+    }
+    @keyframes fall {
+      to {
+        transform: translateY(105vh) rotate(360deg);
+      }
+    }
+  </style>
+</head>
+<body class="pb-24">
+  <!-- Декоративные снежинки -->
+  <div id="snowLayer" aria-hidden="true"></div>
+
+  <!-- Toast уведомления -->
+  <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 hidden max-w-[92vw] px-4 py-2.5 rounded-2xl glass border border-sky-400/40 text-sm font-medium text-sky-100 shadow-2xl">
+  </div>
+
+  <div class="relative z-10 max-w-xl mx-auto px-4 pt-5 space-y-4">
+    <!-- Шапка -->
+    <header class="glass rounded-3xl p-4 flex items-center justify-between gap-3 shadow-xl">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-sky-400 via-indigo-500 to-emerald-400 flex items-center justify-center text-slate-950 font-extrabold text-lg shrink-0 shadow-lg shadow-sky-500/20">
+          WL
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="font-bold text-base tracking-tight truncate">WLVPN 🎄❄️</h1>
+            <span id="statusBadge" class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300">
+              Загрузка
+            </span>
+          </div>
+          <p id="userGreeting" class="text-xs text-slate-400 truncate">Telegram Mini App</p>
+        </div>
+      </div>
+      <button type="button" onclick="refreshState(true)" class="p-2.5 rounded-2xl bg-slate-900/80 border border-slate-700/60 text-slate-300 hover:text-white active:scale-95 transition" title="Обновить">
+        ↻
+      </button>
+    </header>
+
+    <!-- ВКЛАДКА: ГЛАВНАЯ -->
+    <section id="tab-home" class="space-y-4">
+      <!-- Карточка подписки -->
+      <div class="glass rounded-3xl p-5 shadow-xl space-y-4">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <p class="text-xs uppercase tracking-wider text-slate-400 font-semibold">Текущий статус</p>
+            <h2 id="subHeadline" class="text-xl font-extrabold text-white mt-1">Нет подписки</h2>
+            <p id="subExpireText" class="text-xs text-slate-400 mt-0.5">Оформите тариф или пробный период</p>
+          </div>
+          <div class="text-right shrink-0">
+            <p class="text-[11px] text-slate-400">Трафик</p>
+            <p id="trafficValue" class="text-base font-bold text-emerald-300">∞ ГБ</p>
+          </div>
+        </div>
+
+        <!-- Ссылка подписки -->
+        <div id="subLinkBox" class="hidden rounded-2xl bg-slate-950/70 border border-slate-800 p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] text-slate-400 font-medium">Ссылка подписки (Happ / Incy)</span>
+            <button type="button" onclick="copySubLink()" class="px-2.5 py-1 rounded-xl bg-sky-500/20 text-sky-300 text-xs font-semibold hover:bg-sky-500/30 active:scale-95 transition">
+              Копировать
+            </button>
+          </div>
+          <p id="subLinkText" class="text-xs font-mono text-sky-200 break-all select-all"></p>
+        </div>
+
+        <!-- Баннер пробного периода -->
+        <div id="trialBox" class="rounded-2xl bg-gradient-to-r from-emerald-500/15 via-sky-500/15 to-indigo-500/15 border border-emerald-400/30 p-4 flex items-center justify-between gap-3">
+          <div>
+            <p class="text-sm font-bold text-white">🎁 Пробный период — 3 дня</p>
+            <p class="text-xs text-slate-300 mt-0.5">Бесплатный доступ с безлимитным трафиком ∞ ГБ</p>
+          </div>
+          <button id="claimTrialBtn" type="button" onclick="claimTrial()" class="px-3.5 py-2 rounded-2xl bg-emerald-400 text-slate-950 font-bold text-xs shrink-0 hover:bg-emerald-300 active:scale-95 transition">
+            Активировать
+          </button>
+        </div>
+      </div>
+
+      <!-- Быстрые действия -->
+      <div class="grid grid-cols-2 gap-3">
+        <button type="button" onclick="switchTab('plans')" class="glass rounded-3xl p-4 text-left hover:border-sky-400/40 active:scale-[0.98] transition">
+          <div class="text-2xl mb-1.5">🛒</div>
+          <div class="font-bold text-sm text-white">Тарифы</div>
+          <div class="text-xs text-slate-400">Карта РФ, до −20%</div>
+        </button>
+        <button type="button" onclick="switchTab('promo')" class="glass rounded-3xl p-4 text-left hover:border-indigo-400/40 active:scale-[0.98] transition">
+          <div class="text-2xl mb-1.5">🎟</div>
+          <div class="font-bold text-sm text-white">Промокоды</div>
+          <div class="text-xs text-slate-400">Бонусные дни</div>
+        </button>
+        <button type="button" onclick="switchTab('devices')" class="glass rounded-3xl p-4 text-left hover:border-emerald-400/40 active:scale-[0.98] transition">
+          <div class="text-2xl mb-1.5">📱</div>
+          <div class="font-bold text-sm text-white">Устройства</div>
+          <div id="homeDevicesCount" class="text-xs text-slate-400">0 / 5 активно</div>
+        </button>
+        <button type="button" onclick="switchTab('ref')" class="glass rounded-3xl p-4 text-left hover:border-amber-400/40 active:scale-[0.98] transition">
+          <div class="text-2xl mb-1.5">👥</div>
+          <div class="font-bold text-sm text-white">Рефералы</div>
+          <div class="text-xs text-slate-400">+3 дня за друга</div>
+        </button>
+      </div>
+
+      <!-- Поддержка и соглашение -->
+      <div class="grid grid-cols-2 gap-3">
+        <a href="https://t.me/snokyxyz" target="_blank" rel="noopener" class="glass rounded-2xl p-3.5 flex items-center justify-center gap-2 text-xs font-semibold text-slate-200 hover:text-white transition">
+          💬 Поддержка
+        </a>
+        <button type="button" onclick="openTermsModal()" class="glass rounded-2xl p-3.5 flex items-center justify-center gap-2 text-xs font-semibold text-slate-200 hover:text-white transition">
+          📄 Соглашение
+        </button>
+      </div>
+    </section>
+
+    <!-- ВКЛАДКА: ТАРИФЫ -->
+    <section id="tab-plans" class="hidden space-y-3">
+      <div class="glass rounded-3xl p-4">
+        <h2 class="text-lg font-extrabold text-white">🛒 Тарифы WLVPN</h2>
+        <p class="text-xs text-slate-400 mt-0.5">
+          Оплата банковской картой РФ через менеджера <span class="text-sky-300 font-medium">@snokyxyz</span>. Скидка растёт до 20%.
+        </p>
+      </div>
+      <div id="plansList" class="space-y-3"></div>
+    </section>
+
+    <!-- ВКЛАДКА: ПРОМОКОДЫ -->
+    <section id="tab-promo" class="hidden space-y-4">
+      <div class="glass rounded-3xl p-5 space-y-4">
+        <div>
+          <h2 class="text-lg font-extrabold text-white">🎟 Активация промокода</h2>
+          <p class="text-xs text-slate-400 mt-1">
+            Промокод продлевает действующую подписку. Без подписки активация заблокирована, чтобы дни не сгорели.
+          </p>
+        </div>
+
+        <div id="promoLockedBox" class="hidden rounded-2xl bg-amber-500/10 border border-amber-400/30 p-4 space-y-3">
+          <p class="text-sm font-semibold text-amber-200">
+            Сначала оформите пробный доступ или выберите тариф
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <button id="promoTrialBtn" type="button" onclick="claimTrial()" class="px-3.5 py-2 rounded-xl bg-emerald-400 text-slate-950 text-xs font-bold">
+              🎁 Пробный период (3 дн.)
+            </button>
+            <button type="button" onclick="switchTab('plans')" class="px-3.5 py-2 rounded-xl bg-sky-500/20 text-sky-200 border border-sky-400/30 text-xs font-semibold">
+              🛒 К тарифам
+            </button>
+          </div>
+        </div>
+
+        <form id="promoForm" onsubmit="redeemPromo(event)" class="space-y-3">
+          <input id="promoInput" type="text" required maxlength="32" placeholder="Введите промокод (например, WINTER30)"
+            class="w-full px-4 py-3 rounded-2xl bg-slate-950/80 border border-slate-700 text-sm uppercase font-mono text-white placeholder:normal-case placeholder:text-slate-500 focus:outline-none focus:border-sky-400" />
+          <button type="submit" class="w-full py-3 rounded-2xl bg-gradient-to-r from-sky-400 to-indigo-500 text-slate-950 font-extrabold text-sm hover:opacity-95 active:scale-[0.99] transition">
+            Активировать промокод
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ВКЛАДКА: УСТРОЙСТВА -->
+    <section id="tab-devices" class="hidden space-y-3">
+      <div class="glass rounded-3xl p-4 flex items-center justify-between">
+        <div>
+          <h2 class="text-lg font-extrabold text-white">📱 Мои устройства</h2>
+          <p id="devicesLimitSubtitle" class="text-xs text-slate-400">0 из 5 подключено</p>
+        </div>
+      </div>
+      <div id="devicesContainer" class="space-y-2.5"></div>
+    </section>
+
+    <!-- ВКЛАДКА: РЕФЕРАЛЫ -->
+    <section id="tab-ref" class="hidden space-y-4">
+      <div class="glass rounded-3xl p-5 space-y-4">
+        <div>
+          <h2 class="text-lg font-extrabold text-white">👥 Реферальная система</h2>
+          <p class="text-xs text-slate-400 mt-1">
+            Делитесь ссылкой с друзьями и получайте <span class="text-emerald-300 font-semibold">+3 дня</span> к подписке после активации.
+          </p>
+        </div>
+        <div class="rounded-2xl bg-slate-950/70 border border-slate-800 p-3 space-y-2">
+          <p id="refLinkText" class="text-xs font-mono text-sky-200 break-all"></p>
+          <button type="button" onclick="copyRefLink()" class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white transition">
+            Скопировать реферальную ссылку
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Модальное окно соглашения -->
+  <div id="termsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div class="glass rounded-3xl max-w-md w-full p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-base text-white">📄 Пользовательское соглашение</h3>
+        <button type="button" onclick="closeTermsModal()" class="text-slate-400 hover:text-white text-lg">✕</button>
+      </div>
+      <p class="text-xs text-slate-300 leading-relaxed">
+        Сервис WLVPN 🎄❄️ предоставляется «как есть». Трафик в приложении отображается в безлимитном режиме (∞ ГБ).
+        Пожалуйста, соблюдайте лимит активных устройств и правила использования сети.
+      </p>
+      <button type="button" onclick="closeTermsModal()" class="w-full py-2.5 rounded-2xl bg-sky-500 text-slate-950 font-bold text-xs">
+        Понятно
+      </button>
+    </div>
+  </div>
+
+  <!-- Нижняя навигация -->
+  <nav class="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md glass rounded-3xl p-1.5 shadow-2xl grid grid-cols-4 gap-1">
+    <button data-nav="home" type="button" onclick="switchTab('home')" class="nav-btn py-2 rounded-2xl text-xs font-semibold bg-sky-500/20 text-sky-300">
+      🏠 Главная
+    </button>
+    <button data-nav="plans" type="button" onclick="switchTab('plans')" class="nav-btn py-2 rounded-2xl text-xs font-semibold text-slate-400 hover:text-white">
+      🛒 Тарифы
+    </button>
+    <button data-nav="promo" type="button" onclick="switchTab('promo')" class="nav-btn py-2 rounded-2xl text-xs font-semibold text-slate-400 hover:text-white">
+      🎟 Коды
+    </button>
+    <button data-nav="devices" type="button" onclick="switchTab('devices')" class="nav-btn py-2 rounded-2xl text-xs font-semibold text-slate-400 hover:text-white">
+      📱 Девайсы
+    </button>
+  </nav>
+
+  <script>
+    const BOT_USERNAME = "vpnwlproxy_bot";
+    const SUPPORT_USERNAME = "snokyxyz";
+    const PLANS = [
+      { id: "1m", title: "1 месяц", period: "1 месяц", days: 30, price: 120, discount: 0 },
+      { id: "3m", title: "3 месяца", period: "3 месяца", days: 90, price: 342, discount: 5 },
+      { id: "6m", title: "6 месяцев", period: "6 месяцев", days: 180, price: 648, discount: 10 },
+      { id: "9m", title: "9 месяцев", period: "9 месяцев", days: 270, price: 918, discount: 15 },
+      { id: "12m", title: "12 месяцев", period: "12 месяцев", days: 365, price: 1152, discount: 20 }
+    ];
+
+    const tg = window.Telegram?.WebApp || null;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      tg.setHeaderColor?.("#050814");
+      tg.setBackgroundColor?.("#050814");
+    }
+
+    const tgUser = tg?.initDataUnsafe?.user || null;
+    const demoKey = "wlvpn_miniapp_demo_v1";
+
+    let state = {
+      hasSub: false,
+      enabled: false,
+      expireAt: 0,
+      trafficUsedBytes: 0,
+      maxDevices: 5,
+      devices: [],
+      subUrl: "",
+      trialUsed: false,
+      usedPromos: []
+    };
+
+    function showToast(msg, isError = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className =
+        "fixed top-4 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] px-4 py-2.5 rounded-2xl glass text-sm font-medium shadow-2xl border " +
+        (isError ? "border-rose-400/50 text-rose-200" : "border-sky-400/50 text-sky-100");
+      el.classList.remove("hidden");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.add("hidden"), 2800);
+    }
+
+    function formatDate(ts) {
+      if (!ts) return "бессрочно";
+      const d = new Date(Number(ts));
+      if (Number.isNaN(d.getTime())) return "—";
+      return d.toLocaleString("ru-RU", {
+        day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
+      });
+    }
+
+    function formatBytes(bytes) {
+      const b = Math.max(0, Number(bytes) || 0);
+      if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(2)} ГБ`;
+      return `${Math.round(b / 1024 ** 2)} МБ`;
+    }
+
+    function loadLocalDemo() {
+      try {
+        const raw = localStorage.getItem(demoKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          state = { ...state, ...parsed };
+        }
+      } catch (_) {}
+      const uid = tgUser?.id || "guest";
+      if (!state.subUrl && state.hasSub) {
+        state.subUrl = `${location.origin}/tg_${uid}`;
+      }
+    }
+
+    function saveLocalDemo() {
+      try {
+        localStorage.setItem(demoKey, JSON.stringify(state));
+      } catch (_) {}
+    }
+
+    async function refreshState(showNotify = false) {
+      loadLocalDemo();
+      try {
+        if (tg?.initData) {
+          const res = await fetch("/api/miniapp/state", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ initData: tg.initData })
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data && typeof data === "object") {
+              state = { ...state, ...data };
+            }
+          }
+        }
+      } catch (_) {
+        // Работаем на локальном/демо-состоянии, если API ещё не подключён
+      }
+      renderAll();
+      if (showNotify) showToast("Состояние обновлено");
+    }
+
+    function renderAll() {
+      const name = tgUser?.first_name
+        ? `${tgUser.first_name}${tgUser.username ? ` (@${tgUser.username})` : ""}`
+        : "Гость Telegram";
+      document.getElementById("userGreeting").textContent = name;
+
+      const uid = tgUser?.id || "guest";
+      document.getElementById("refLinkText").textContent = `https://t.me/${BOT_USERNAME}?start=ref_${uid}`;
+
+      const now = Date.now();
+      const isExpired = state.expireAt && Number(state.expireAt) <= now;
+      const badge = document.getElementById("statusBadge");
+      const headline = document.getElementById("subHeadline");
+      const expireEl = document.getElementById("subExpireText");
+      const linkBox = document.getElementById("subLinkBox");
+      const linkText = document.getElementById("subLinkText");
+
+      if (!state.hasSub) {
+        badge.textContent = "Нет подписки";
+        badge.className = "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300";
+        headline.textContent = "Нет подписки";
+        expireEl.textContent = "Активируйте пробный период или выберите тариф";
+        linkBox.classList.add("hidden");
+      } else if (!state.enabled) {
+        badge.textContent = "Выключена";
+        badge.className = "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/20 text-rose-300";
+        headline.textContent = "Подписка отключена";
+        expireEl.textContent = `Срок: ${formatDate(state.expireAt)}`;
+        linkBox.classList.remove("hidden");
+        linkText.textContent = state.subUrl || `${location.origin}/tg_${uid}`;
+      } else if (isExpired) {
+        badge.textContent = "Истекла";
+        badge.className = "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-300";
+        headline.textContent = "Срок действия истёк";
+        expireEl.textContent = `Истекла: ${formatDate(state.expireAt)}`;
+        linkBox.classList.remove("hidden");
+        linkText.textContent = state.subUrl || `${location.origin}/tg_${uid}`;
+      } else {
+        badge.textContent = "Активна";
+        badge.className = "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/20 text-emerald-300";
+        headline.textContent = "Подписка активна";
+        expireEl.textContent = `Действует до: ${formatDate(state.expireAt)}`;
+        linkBox.classList.remove("hidden");
+        linkText.textContent = state.subUrl || `${location.origin}/tg_${uid}`;
+      }
+
+      const trafficEl = document.getElementById("trafficValue");
+      trafficEl.textContent = state.trafficUsedBytes > 0
+        ? `${formatBytes(state.trafficUsedBytes)} / ∞ ГБ`
+        : "∞ ГБ";
+
+      const trialBox = document.getElementById("trialBox");
+      const trialBtn = document.getElementById("claimTrialBtn");
+      const promoTrialBtn = document.getElementById("promoTrialBtn");
+      if (state.hasSub || state.trialUsed) {
+        trialBox.classList.add("hidden");
+        if (promoTrialBtn) promoTrialBtn.classList.add("hidden");
+      } else {
+        trialBox.classList.remove("hidden");
+        trialBtn.disabled = false;
+        if (promoTrialBtn) promoTrialBtn.classList.remove("hidden");
+      }
+
+      const promoLockedBox = document.getElementById("promoLockedBox");
+      const promoForm = document.getElementById("promoForm");
+      if (!state.hasSub) {
+        promoLockedBox.classList.remove("hidden");
+        promoForm.classList.add("opacity-50", "pointer-events-none");
+      } else {
+        promoLockedBox.classList.add("hidden");
+        promoForm.classList.remove("opacity-50", "pointer-events-none");
+      }
+
+      renderPlans();
+      renderDevices();
+    }
+
+    function renderPlans() {
+      const wrap = document.getElementById("plansList");
+      wrap.innerHTML = PLANS.map(p => {
+        const msg = `Я хочу купить подписку на ${p.period} за ${p.price} рублей`;
+        const url = `https://t.me/${SUPPORT_USERNAME}?text=${encodeURIComponent(msg)}`;
+        return `
+          <div class="glass rounded-3xl p-4 flex items-center justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-base text-white">${p.title}</span>
+                ${p.discount ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300">−${p.discount}%</span>` : ""}
+              </div>
+              <p class="text-xs text-slate-400 mt-0.5">До 5 устройств · Трафик ∞ ГБ</p>
+            </div>
+            <a href="${url}" target="_blank" rel="noopener"
+              class="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-sky-400 to-indigo-500 text-slate-950 font-extrabold text-xs shrink-0 hover:opacity-95 active:scale-95 transition">
+              ${p.price} ₽
+            </a>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderDevices() {
+      const devices = Array.isArray(state.devices) ? state.devices : [];
+      const activeCount = devices.filter(d => d.enabled !== false).length;
+      const max = state.maxDevices || 5;
+      document.getElementById("homeDevicesCount").textContent = `${activeCount} / ${max} активно`;
+      document.getElementById("devicesLimitSubtitle").textContent = `${activeCount} из ${max} подключено`;
+
+      const wrap = document.getElementById("devicesContainer");
+      if (!state.hasSub) {
+        wrap.innerHTML = `<div class="glass rounded-3xl p-6 text-center text-xs text-slate-400">Оформите подписку, чтобы управлять устройствами.</div>`;
+        return;
+      }
+      if (!devices.length) {
+        wrap.innerHTML = `<div class="glass rounded-3xl p-6 text-center text-xs text-slate-400">Подключённых устройств пока нет. Добавьте ссылку подписки в Happ или Incy.</div>`;
+        return;
+      }
+      wrap.innerHTML = devices.map((d, idx) => {
+        const enabled = d.enabled !== false;
+        return `
+          <div class="glass rounded-2xl p-3.5 flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <p class="text-sm font-bold text-white truncate">${enabled ? "🟢" : "🔴"} ${escapeHtml(d.label || "Устройство")}</p>
+              <p class="text-[11px] text-slate-400 truncate">Активность: ${formatDate(d.last_seen)}</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="toggleDevice(${idx})" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold ${enabled ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/20 text-emerald-300"}">
+                ${enabled ? "Выкл" : "Вкл"}
+              </button>
+              <button type="button" onclick="deleteDevice(${idx})" class="px-2.5 py-1.5 rounded-xl bg-rose-500/20 text-rose-300 text-xs font-semibold">
+                🗑
+              </button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function switchTab(tab) {
+      for (const id of ["home", "plans", "promo", "devices", "ref"]) {
+        document.getElementById(`tab-${id}`).classList.toggle("hidden", id !== tab);
+      }
+      document.querySelectorAll(".nav-btn").forEach(btn => {
+        const active = btn.dataset.nav === tab;
+        btn.className = "nav-btn py-2 rounded-2xl text-xs font-semibold " +
+          (active ? "bg-sky-500/20 text-sky-300" : "text-slate-400 hover:text-white");
+      });
+    }
+
+    async function claimTrial() {
+      if (state.trialUsed || state.hasSub) {
+        return showToast("Пробный период уже недоступен", true);
+      }
+      const uid = tgUser?.id || "guest";
+      const now = Date.now();
+      state.hasSub = true;
+      state.enabled = true;
+      state.trialUsed = true;
+      state.expireAt = now + 3 * 24 * 60 * 60 * 1000;
+      state.subUrl = `${location.origin}/tg_${uid}`;
+      if (!state.devices.length) {
+        state.devices = [{ label: "Текущее устройство", enabled: true, last_seen: now }];
+      }
+      saveLocalDemo();
+      renderAll();
+      showToast("🎁 Пробный период на 3 дня активирован!");
+    }
+
+    async function redeemPromo(e) {
+      e.preventDefault();
+      if (!state.hasSub) {
+        return showToast("Сначала оформите подписку или пробный доступ", true);
+      }
+      const input = document.getElementById("promoInput");
+      const code = input.value.trim().toUpperCase();
+      if (!code) return;
+
+      if (state.usedPromos.includes(code)) {
+        return showToast("Этот промокод уже активирован", true);
+      }
+      const now = Date.now();
+      const base = state.expireAt && Number(state.expireAt) > now ? Number(state.expireAt) : now;
+      state.expireAt = base + 7 * 24 * 60 * 60 * 1000;
+      state.enabled = true;
+      state.usedPromos.push(code);
+      input.value = "";
+      saveLocalDemo();
+      renderAll();
+      showToast(`🎟 Промокод ${code} активирован (+7 дн.)`);
+    }
+
+    function toggleDevice(idx) {
+      const d = state.devices[idx];
+      if (!d) return;
+      d.enabled = d.enabled === false;
+      saveLocalDemo();
+      renderDevices();
+      showToast(d.enabled ? "Устройство включено" : "Устройство отключено");
+    }
+
+    function deleteDevice(idx) {
+      state.devices.splice(idx, 1);
+      saveLocalDemo();
+      renderDevices();
+      showToast("Устройство удалено");
+    }
+
+    function copyText(text, okMsg) {
+      if (!text) return;
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast(okMsg)).catch(() => fallbackCopy(text, okMsg));
+      } else {
+        fallbackCopy(text, okMsg);
+      }
+    }
+
+    function fallbackCopy(text, okMsg) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch (_) {}
+      document.body.removeChild(ta);
+      showToast(okMsg);
+    }
+
+    function copySubLink() {
+      copyText(document.getElementById("subLinkText").textContent, "Ссылка подписки скопирована");
+    }
+
+    function copyRefLink() {
+      copyText(document.getElementById("refLinkText").textContent, "Реферальная ссылка скопирована");
+    }
+
+    function openTermsModal() {
+      const m = document.getElementById("termsModal");
+      m.classList.remove("hidden");
+      m.classList.add("flex");
+    }
+
+    function closeTermsModal() {
+      const m = document.getElementById("termsModal");
+      m.classList.add("hidden");
+      m.classList.remove("flex");
+    }
+
+    function escapeHtml(s) {
+      return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    (function spawnSnow() {
+      const layer = document.getElementById("snowLayer");
+      for (let i = 0; i < 16; i++) {
+        const s = document.createElement("div");
+        s.className = "snowflake";
+        s.textContent = "❄";
+        s.style.left = `${Math.random() * 100}vw`;
+        s.style.fontSize = `${10 + Math.random() * 10}px`;
+        s.style.animationDuration = `${9 + Math.random() * 12}s`;
+        s.style.animationDelay = `${-Math.random() * 12}s`;
+        layer.appendChild(s);
+      }
+    })();
+
+    refreshState(false);
+  </script>
+</body>
+</html>
