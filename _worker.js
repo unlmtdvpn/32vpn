@@ -24,7 +24,6 @@ export default {
       const url = new URL(request.url);
       const path = url.pathname;
 
-      // 1. Админ-панель и API
       if (path.startsWith("/admin")) {
         return handleAdmin(request, env, {
           getSettings,
@@ -37,12 +36,10 @@ export default {
         });
       }
 
-      // 2. Просмотр логов вебхука Telegram
       if (path === "/webhook") {
         return handleWebhookLogView(request, env);
       }
 
-      // 3. Webhook Telegram-бота
       if (path === "/tg/webhook" && request.method === "POST") {
         return handleTelegramWebhook(request, env, url.origin, {
           getSettings,
@@ -53,7 +50,6 @@ export default {
         });
       }
 
-      // 3.1. Telegram Mini App HTML (/app)
       if (path === "/app" || path === "/app/") {
         return new Response(getMiniAppHtml(), {
           headers: {
@@ -65,25 +61,20 @@ export default {
         });
       }
 
-      // 3.2. API для Telegram Mini App (без админки)
       if (path.startsWith("/api/miniapp/")) {
         return handleMiniAppApi(request, env, url.origin, path);
       }
 
       const settings = await getSettings(env);
-
-      // 4. Глобальный рубильник
       if (!settings.global_enabled) {
         return createMessageResponse("Подписка отключена");
       }
 
-      // 5. Проверка клиента (Happ / Incy)
       const ua = request.headers.get("user-agent") || "";
       if (!/happ|incy/i.test(ua)) {
         return createMessageResponse("Подписка отключена");
       }
 
-      // 6. Поиск подписки по токену или корню "/"
       let subToken = url.searchParams.get("sub");
       if (!subToken) {
         subToken = (path === "/" || path === "") ? DEFAULT_SUB_ID : path.replace(/^\/+/, "");
@@ -102,11 +93,7 @@ export default {
         return createMessageResponse("Подписка истекла");
       }
 
-      // 7. Идентификация устройства и проверка лимита
-      let hwid =
-        url.searchParams.get("hwid") ||
-        request.headers.get("hwid") ||
-        request.headers.get("x-hwid");
+      let hwid = url.searchParams.get("hwid") || request.headers.get("hwid") || request.headers.get("x-hwid");
       if (!hwid) {
         const ip = request.headers.get("cf-connecting-ip") || "unknown-ip";
         hwid = ip + "_" + simpleHash(ua);
@@ -138,12 +125,8 @@ export default {
 
       await saveSubscriptions(env, subs);
 
-      // 8. Получение кэшированных конфигов или обновление
       let data = await env.DB.get(CACHE_KEY, "json");
-      if (!data) {
-        data = await refresh(env, settings.sources);
-      }
-
+      if (!data) data = await refresh(env, settings.sources);
       return handleSub(data.main, data.backup, sub);
     } catch (e) {
       return new Response(JSON.stringify({ error: e.message }), {
@@ -178,9 +161,6 @@ async function getSettings(env) {
         admin_password: "admin123",
         tg_bot_token: "9120158390:AAFgpqaFhoZ2oDyfvGOmjqSQWuX_B4uYcyA"
       };
-      await env.DB.put(SETTINGS_KEY, JSON.stringify(s));
-    } else if (!s.tg_bot_token) {
-      s.tg_bot_token = "9120158390:AAFgpqaFhoZ2oDyfvGOmjqSQWuX_B4uYcyA";
       await env.DB.put(SETTINGS_KEY, JSON.stringify(s));
     }
     return s;
@@ -227,122 +207,38 @@ async function appendWebhookLog(env, entry) {
   try {
     let logs = await env.DB.get(WEBHOOK_LOGS_KEY, "json");
     if (!Array.isArray(logs)) logs = [];
-    logs.unshift({
-      ts: new Date().toISOString(),
-      ...entry
-    });
+    logs.unshift({ ts: new Date().toISOString(), ...entry });
     await env.DB.put(WEBHOOK_LOGS_KEY, JSON.stringify(logs.slice(0, 50)));
   } catch (_) {}
 }
 
 async function handleWebhookLogView(request, env) {
-  const esc = (str) => String(str || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-
-  const url = new URL(request.url);
-  if (url.searchParams.get("clear") === "1") {
-    await env.DB.delete(WEBHOOK_LOGS_KEY);
-    return new Response(JSON.stringify({ cleared: true }), {
-      headers: { "Content-Type": "application/json; charset=utf-8" }
-    });
-  }
-
   const settings = await getSettings(env);
   const token = (settings.tg_bot_token || "").trim();
   const webhookInfo = token ? await tgApi(token, "getWebhookInfo", {}) : null;
-
   let logs = [];
   try {
     const raw = await env.DB.get(WEBHOOK_LOGS_KEY, "json");
     if (Array.isArray(raw)) logs = raw;
   } catch (_) {}
-
-  if (url.searchParams.get("format") === "json") {
-    return new Response(JSON.stringify({
-      has_token: Boolean(token),
-      webhook_info: webhookInfo?.result || webhookInfo || null,
-      logs
-    }, null, 2), {
-      headers: { "Content-Type": "application/json; charset=utf-8" }
-    });
-  }
-
-  const rows = logs.length
-    ? logs.map(item => {
-        const statusColor = item.ok === false ? "#f87171" : "#34d399";
-        return `<tr>
-          <td style="padding:8px;border-bottom:1px solid #1e293b;white-space:nowrap;color:#94a3b8">${esc(item.ts || "")}</td>
-          <td style="padding:8px;border-bottom:1px solid #1e293b;color:${statusColor};font-weight:600">${item.ok === false ? "ERR" : "OK"}</td>
-          <td style="padding:8px;border-bottom:1px solid #1e293b;color:#e2e8f0">${esc(item.event || "")}</td>
-          <td style="padding:8px;border-bottom:1px solid #1e293b;color:#cbd5e1;font-family:monospace;font-size:12px;word-break:break-all">${esc(item.detail || "")}</td>
-        </tr>`;
-      }).join("")
-    : `<tr><td colspan="4" style="padding:16px;text-align:center;color:#64748b">Записей пока нет</td></tr>`;
-
-  const html = `<!doctype html>
-<html lang="ru">
-<head>
-  <meta charset="utf-8">
-  <title>Webhook Log</title>
-  <style>
-    body{font-family:system-ui,-apple-system,sans-serif;background:#020617;color:#e2e8f0;margin:0;padding:24px}
-    .card{background:#0f172a;border:1px solid #1e293b;border-radius:12px;padding:16px;margin-bottom:16px}
-    pre{margin:0;white-space:pre-wrap;word-break:break-all;font-size:12px;color:#93c5fd}
-    table{width:100%;border-collapse:collapse;font-size:13px}
-    button{background:#334155;color:#fff;border:0;border-radius:8px;padding:8px 12px;cursor:pointer;margin-right:8px}
-    button:hover{background:#475569}
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-      <h2 style="margin:0;font-size:18px">Telegram Webhook Log (/webhook)</h2>
-      <div>
-        <button onclick="location.reload()">Обновить</button>
-        <button onclick="fetch('/webhook?clear=1').then(()=>location.reload())">Очистить</button>
-      </div>
-    </div>
-    <div>Token configured: <b>${token ? "YES" : "NO"}</b></div>
-    <pre style="margin-top:8px">${esc(JSON.stringify(webhookInfo?.result || webhookInfo || {}, null, 2))}</pre>
-  </div>
-  <div class="card">
-    <table>
-      <thead>
-        <tr style="color:#94a3b8;text-align:left">
-          <th style="padding:8px;border-bottom:1px solid #334155">Время</th>
-          <th style="padding:8px;border-bottom:1px solid #334155">Статус</th>
-          <th style="padding:8px;border-bottom:1px solid #334155">Событие</th>
-          <th style="padding:8px;border-bottom:1px solid #334155">Детали</th>
-        </tr>
-      </thead>
-      <tbody>${rows}</tbody>
-    </table>
-  </div>
-</body>
-</html>`;
-
-  return new Response(html, {
-    headers: { "Content-Type": "text/html; charset=utf-8" }
+  return new Response(JSON.stringify({ has_token: Boolean(token), webhook_info: webhookInfo?.result || null, logs }, null, 2), {
+    headers: { "Content-Type": "application/json; charset=utf-8" }
   });
 }
 
 function createMessageResponse(msg) {
-  const uri = `vless://00000000-0000-0000-0000-000000000000@127.0.0.1:443?type=tcp&security=none#${encodeURIComponent(msg)}`;
+  const uri = "vless://00000000-0000-0000-0000-000000000000@127.0.0.1:443?type=tcp&security=none#" + encodeURIComponent(msg);
   return new Response(toBase64Utf8(uri + "\n"), {
     status: 200,
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       "Access-Control-Allow-Origin": "*",
-      "Profile-Title": "base64:" + toBase64Utf8("WLVPN 🎄❄️"),
+      "Profile-Title": "base64:" + toBase64Utf8("wlvpn ❄️"),
       "Subscription-Userinfo": "upload=0; download=0; total=0; expire=0"
     }
   });
 }
 
-// ====== Mini App KV API ======
 const MINIAPP_PROMOS_KEY = "promo_codes_db";
 const MINIAPP_DAY_MS = 24 * 60 * 60 * 1000;
 const MINIAPP_TRIAL_DAYS = 3;
@@ -369,16 +265,7 @@ function parseTgInitDataUser(initData) {
 function findMiniAppSub(subs, user) {
   if (!subs || typeof subs !== "object" || !user) return null;
   for (const [id, sub] of Object.entries(subs)) {
-    if (!sub || typeof sub !== "object") continue;
-    if (String(sub.tg_id || "") === user.id) return { id, sub };
-  }
-  const uname = user.username.replace(/^@/, "").toLowerCase();
-  if (uname) {
-    for (const [id, sub] of Object.entries(subs)) {
-      if (!sub || typeof sub !== "object") continue;
-      const sUname = String(sub.tg_username || "").replace(/^@/, "").toLowerCase();
-      if (sUname && sUname === uname) return { id, sub };
-    }
+    if (sub && String(sub.tg_id || "") === user.id) return { id, sub };
   }
   return null;
 }
@@ -386,16 +273,7 @@ function findMiniAppSub(subs, user) {
 function serializeMiniAppState(origin, user, subs, trialUsed) {
   const found = findMiniAppSub(subs, user);
   if (!found) {
-    return {
-      hasSub: false,
-      enabled: false,
-      expireAt: 0,
-      trafficUsedBytes: 0,
-      maxDevices: 5,
-      devices: [],
-      subUrl: "",
-      trialUsed: Boolean(trialUsed)
-    };
+    return { hasSub: false, enabled: false, expireAt: 0, trafficUsedBytes: 0, maxDevices: 5, devices: [], subUrl: "", trialUsed: Boolean(trialUsed) };
   }
   const { id, sub } = found;
   const devices = normalizeSubDevices(sub).map(d => ({
@@ -410,58 +288,33 @@ function serializeMiniAppState(origin, user, subs, trialUsed) {
     trafficUsedBytes: Number(sub.traffic_used_bytes || 0),
     maxDevices: Number(sub.max_devices || 5),
     devices,
-    subUrl: `${origin}/${encodeURIComponent(id)}`,
+    subUrl: origin + "/" + encodeURIComponent(id),
     trialUsed: Boolean(trialUsed || sub.trial_used)
   };
 }
 
 async function handleMiniAppApi(request, env, origin, path) {
-  if (request.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Method not allowed" }), {
-      status: 405,
-      headers: { "Content-Type": "application/json" }
-    });
-  }
-
-  let body = {};
-  try {
-    body = await request.json();
-  } catch {
-    body = {};
-  }
-
+  if (request.method !== "POST") return new Response(JSON.stringify({ error: "Method not allowed" }), { status: 405 });
+  const body = await request.json().catch(() => ({}));
   const user = parseTgInitDataUser(body.initData || "");
-  if (!user) {
-    return new Response(JSON.stringify({ error: "Invalid Telegram initData" }), {
-      status: 401,
-      headers: { "Content-Type": "application/json" }
-    });
-  }
+  if (!user) return new Response(JSON.stringify({ error: "Invalid Telegram initData" }), { status: 401 });
 
   const subs = await getSubscriptions(env);
-  const trialKey = `trial_used_${user.id}`;
+  const trialKey = "trial_used_" + user.id;
   const trialUsed = Boolean(await env.DB.get(trialKey));
 
   if (path === "/api/miniapp/state") {
-    return new Response(JSON.stringify(serializeMiniAppState(origin, user, subs, trialUsed)), {
-      headers: { "Content-Type": "application/json; charset=utf-8" }
-    });
+    return new Response(JSON.stringify(serializeMiniAppState(origin, user, subs, trialUsed)), { headers: { "Content-Type": "application/json; charset=utf-8" } });
   }
 
   if (path === "/api/miniapp/trial") {
     const found = findMiniAppSub(subs, user);
-    if (trialUsed || found?.sub?.trial_used) {
-      return new Response(JSON.stringify({ error: "Пробный период уже использован" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json; charset=utf-8" }
-      });
-    }
-    const subId = found ? found.id : `tg_${user.id}`;
+    if (trialUsed || found?.sub?.trial_used) return new Response(JSON.stringify({ error: "Пробный период уже использован" }), { status: 400 });
+    const subId = found ? found.id : "tg_" + user.id;
     const now = Date.now();
-    const displayName = [user.firstName, user.lastName].filter(Boolean).join(" ") || (user.username ? `@${user.username}` : `User ${user.id}`);
     const existing = subs[subId] || {
       id: subId,
-      name: displayName,
+      name: [user.firstName, user.lastName].filter(Boolean).join(" ") || ("User " + user.id),
       tg_id: user.id,
       tg_username: user.username,
       enabled: true,
@@ -475,102 +328,90 @@ async function handleMiniAppApi(request, env, origin, path) {
     existing.enabled = true;
     existing.trial_used = true;
     subs[subId] = existing;
-
     await saveSubscriptions(env, subs);
     await env.DB.put(trialKey, "1");
-
-    return new Response(JSON.stringify({
-      ok: true,
-      state: serializeMiniAppState(origin, user, subs, true)
-    }), {
-      headers: { "Content-Type": "application/json; charset=utf-8" }
-    });
+    return new Response(JSON.stringify({ ok: true, state: serializeMiniAppState(origin, user, subs, true) }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
   }
 
   if (path === "/api/miniapp/promo") {
     const found = findMiniAppSub(subs, user);
-    if (!found) {
-      return new Response(JSON.stringify({ error: "Сначала оформите подписку или пробный доступ" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json; charset=utf-8" }
-      });
-    }
+    if (!found) return new Response(JSON.stringify({ error: "Сначала оформите подписку или пробный доступ" }), { status: 400 });
     const code = String(body.code || "").toUpperCase().replace(/\s+/g, "");
     const promos = (await env.DB.get(MINIAPP_PROMOS_KEY, "json")) || {};
     const promo = promos[code];
-    if (!promo) {
-      return new Response(JSON.stringify({ error: "Промокод не найден" }), {
-        status: 404,
-        headers: { "Content-Type": "application/json; charset=utf-8" }
-      });
-    }
+    if (!promo) return new Response(JSON.stringify({ error: "Промокод не найден" }), { status: 404 });
     const usedBy = Array.isArray(promo.used_by) ? promo.used_by : [];
-    if (usedBy.includes(user.id)) {
-      return new Response(JSON.stringify({ error: "Промокод уже активирован" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json; charset=utf-8" }
-      });
-    }
-    if (usedBy.length >= Number(promo.max_uses || 1)) {
-      return new Response(JSON.stringify({ error: "Лимит активаций исчерпан" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json; charset=utf-8" }
-      });
-    }
-
+    if (usedBy.includes(user.id)) return new Response(JSON.stringify({ error: "Промокод уже активирован" }), { status: 400 });
     const now = Date.now();
     const base = found.sub.expire_at && Number(found.sub.expire_at) > now ? Number(found.sub.expire_at) : now;
     found.sub.expire_at = base + Number(promo.days || 1) * MINIAPP_DAY_MS;
     found.sub.enabled = true;
     await saveSubscriptions(env, subs);
-
     promo.used_by = [...usedBy, user.id];
     promos[code] = promo;
     await env.DB.put(MINIAPP_PROMOS_KEY, JSON.stringify(promos));
-
-    return new Response(JSON.stringify({
-      ok: true,
-      days: Number(promo.days || 1),
-      state: serializeMiniAppState(origin, user, subs, trialUsed)
-    }), {
-      headers: { "Content-Type": "application/json; charset=utf-8" }
-    });
+    return new Response(JSON.stringify({ ok: true, days: Number(promo.days || 1), state: serializeMiniAppState(origin, user, subs, trialUsed) }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
   }
 
   if (path === "/api/miniapp/device") {
     const found = findMiniAppSub(subs, user);
-    if (!found) {
-      return new Response(JSON.stringify({ error: "Подписка не найдена" }), {
-        status: 404,
-        headers: { "Content-Type": "application/json; charset=utf-8" }
-      });
-    }
+    if (!found) return new Response(JSON.stringify({ error: "Подписка не найдена" }), { status: 404 });
     const devices = normalizeSubDevices(found.sub);
     const idx = Number(body.index);
-    if (!Number.isInteger(idx) || idx < 0 || idx >= devices.length) {
-      return new Response(JSON.stringify({ error: "Устройство не найдено" }), {
-        status: 404,
-        headers: { "Content-Type": "application/json; charset=utf-8" }
-      });
-    }
-    if (body.action === "toggle") {
-      devices[idx].enabled = devices[idx].enabled === false;
-    } else if (body.action === "delete") {
-      devices.splice(idx, 1);
-    }
+    if (!Number.isInteger(idx) || idx < 0 || idx >= devices.length) return new Response(JSON.stringify({ error: "Устройство не найдено" }), { status: 404 });
+    if (body.action === "toggle") devices[idx].enabled = devices[idx].enabled === false;
+    else if (body.action === "delete") devices.splice(idx, 1);
     await saveSubscriptions(env, subs);
-
-    return new Response(JSON.stringify({
-      ok: true,
-      state: serializeMiniAppState(origin, user, subs, trialUsed)
-    }), {
-      headers: { "Content-Type": "application/json; charset=utf-8" }
-    });
+    return new Response(JSON.stringify({ ok: true, state: serializeMiniAppState(origin, user, subs, trialUsed) }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
   }
 
-  return new Response(JSON.stringify({ error: "Not found" }), {
-    status: 404,
-    headers: { "Content-Type": "application/json; charset=utf-8" }
+  return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+}
+
+async function fetchSrc(url) {
+  const u = new URL(url);
+  u.searchParams.set("hwid", DEFAULT_HWID);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20000);
+  try {
+    const r = await fetch(u.toString(), { headers: { "User-Agent": DEFAULT_UA, "hwid": DEFAULT_HWID }, signal: ctrl.signal });
+    if (!r.ok) return { text: "", userinfo: null };
+    return { text: await r.text(), userinfo: r.headers.get("subscription-userinfo") || null };
+  } catch {
+    return { text: "", userinfo: null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function refresh(env, sources) {
+  const srcList = (sources && sources.length > 0) ? sources : DEFAULT_SOURCES;
+  const results = await Promise.all(srcList.map(fetchSrc));
+  const data = { main: results[0] || { text: "", userinfo: null }, backup: results[1] || { text: "", userinfo: null } };
+  if (data.main.text || data.backup.text) await env.DB.put(CACHE_KEY, JSON.stringify(data));
+  return data;
+}
+
+function toBase64Utf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x2000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x2000));
+  }
+  return btoa(binary);
+}
+
+function handleSub(mainRes, backupRes, sub = null) {
+  const output = mainRes?.text || toBase64Utf8("");
+  const expireSec = sub?.expire_at ? Math.floor(Number(sub.expire_at) / 1000) : 0;
+  const userinfo = ["upload=0", "download=0", "total=0", ...(expireSec > 0 ? ["expire=" + expireSec] : [])].join("; ");
+  return new Response(output, {
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Access-Control-Allow-Origin": "*",
+      "Profile-Title": "base64:" + toBase64Utf8("WLVPN 🎄❄️"),
+      "Subscription-Userinfo": userinfo
+    }
   });
 }
 
@@ -584,47 +425,16 @@ function getMiniAppHtml() {
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
-    :root {
-      --bg-top: #040b1c;
-      --bg-mid: #0a1936;
-      --bg-bot: #071229;
-      --glass: rgba(12, 28, 62, 0.72);
-      --glass-border: rgba(186, 230, 253, 0.22);
-    }
-    html, body {
-      margin: 0; padding: 0; min-height: 100dvh;
-      font-family: Inter, system-ui, -apple-system, sans-serif; color: #f8fafc;
-      background:
-        radial-gradient(circle at 18% 8%, rgba(125, 211, 252, 0.24), transparent 44%),
-        radial-gradient(circle at 86% 16%, rgba(224, 242, 254, 0.16), transparent 48%),
-        radial-gradient(circle at 50% 90%, rgba(59, 130, 246, 0.18), transparent 55%),
-        linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 52%, var(--bg-bot) 100%);
-      overflow-x: hidden; -webkit-tap-highlight-color: transparent;
-    }
-    .glass {
-      background: var(--glass); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
-      border: 1px solid var(--glass-border);
-      box-shadow: 0 14px 36px rgba(2, 8, 23, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    }
-    .tab-panel { transition: opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1), transform 0.26s cubic-bezier(0.22, 1, 0.36, 1); will-change: opacity, transform; }
-    .tab-enter { opacity: 0; transform: translateY(10px) scale(0.992); }
-    .tab-active { opacity: 1; transform: translateY(0) scale(1); }
-    .nav-indicator {
-      position: absolute; top: 0; bottom: 0; left: 0; width: 25%; border-radius: 1rem;
-      background: linear-gradient(180deg, #ffffff 0%, #e0f2fe 100%);
-      box-shadow: 0 6px 20px rgba(186, 230, 253, 0.45);
-      transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1); pointer-events: none;
-    }
-    .garland {
-      height: 8px;
-      background-image: radial-gradient(circle, #ffffff 2.4px, transparent 2.8px),
-                        radial-gradient(circle, #7dd3fc 2.4px, transparent 2.8px),
-                        radial-gradient(circle, #bae6fd 2.4px, transparent 2.8px);
-      background-size: 36px 8px; background-position: 0 2px, 12px 2px, 24px 2px;
-      background-repeat: repeat-x; opacity: 0.85;
-    }
-    .ring-track { stroke: rgba(186, 230, 253, 0.18); }
-    .ring-fill { stroke: #e0f2fe; stroke-linecap: round; transition: stroke-dashoffset 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+    :root { --bg-top:#040b1c; --bg-mid:#0a1936; --bg-bot:#071229; --glass:rgba(12,28,62,.72); --glass-border:rgba(186,230,253,.22); }
+    html,body{margin:0;padding:0;min-height:100dvh;font-family:Inter,system-ui,-apple-system,sans-serif;color:#f8fafc;background:radial-gradient(circle at 18% 8%,rgba(125,211,252,.24),transparent 44%),radial-gradient(circle at 86% 16%,rgba(224,242,254,.16),transparent 48%),linear-gradient(180deg,var(--bg-top) 0%,var(--bg-mid) 52%,var(--bg-bot) 100%);overflow-x:hidden;-webkit-tap-highlight-color:transparent}
+    .glass{background:var(--glass);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--glass-border);box-shadow:0 14px 36px rgba(2,8,23,.45),inset 0 1px 0 rgba(255,255,255,.12)}
+    .tab-panel{transition:opacity .26s cubic-bezier(.22,1,.36,1),transform .26s cubic-bezier(.22,1,.36,1)}
+    .tab-enter{opacity:0;transform:translateY(10px) scale(.992)}
+    .tab-active{opacity:1;transform:translateY(0) scale(1)}
+    .nav-indicator{position:absolute;top:0;bottom:0;left:0;width:25%;border-radius:1rem;background:linear-gradient(180deg,#fff 0%,#e0f2fe 100%);box-shadow:0 6px 20px rgba(186,230,253,.45);transition:transform .34s cubic-bezier(.22,1,.36,1);pointer-events:none}
+    .garland{height:8px;background-image:radial-gradient(circle,#fff 2.4px,transparent 2.8px),radial-gradient(circle,#7dd3fc 2.4px,transparent 2.8px),radial-gradient(circle,#bae6fd 2.4px,transparent 2.8px);background-size:36px 8px;background-position:0 2px,12px 2px,24px 2px;background-repeat:repeat-x;opacity:.85}
+    .ring-track{stroke:rgba(186,230,253,.18)}
+    .ring-fill{stroke:#e0f2fe;stroke-linecap:round;transition:stroke-dashoffset .6s cubic-bezier(.22,1,.36,1)}
   </style>
 </head>
 <body class="pb-28">
@@ -641,7 +451,7 @@ function getMiniAppHtml() {
           <p id="userGreeting" class="text-xs text-sky-200/75 truncate">Telegram Mini App</p>
         </div>
       </div>
-      <button type="button" onclick="refreshState(true)" aria-label="Обновить" class="w-10 h-10 rounded-2xl bg-sky-950/70 border border-sky-200/25 text-sky-100 flex items-center justify-center text-base">↻</button>
+      <button type="button" onclick="refreshState(true)" class="w-10 h-10 rounded-2xl bg-sky-950/70 border border-sky-200/25 text-sky-100 flex items-center justify-center text-base">↻</button>
     </header>
 
     <section id="tab-home" class="tab-panel tab-active space-y-4">
@@ -655,7 +465,7 @@ function getMiniAppHtml() {
             </svg>
             <div class="absolute inset-0 flex flex-col items-center justify-center text-center">
               <span id="daysLeftNum" class="text-2xl font-black text-white leading-none">0</span>
-              <span id="daysLeftLabel" class="text-[10px] text-sky-200/75 mt-1">дней</span>
+              <span class="text-[10px] text-sky-200/75 mt-1">дней</span>
             </div>
           </div>
           <div class="min-w-0 flex-1">
@@ -663,7 +473,7 @@ function getMiniAppHtml() {
             <h2 id="subHeadline" class="text-lg font-extrabold text-white mt-0.5 truncate">Нет подписки</h2>
             <p id="subExpireText" class="text-xs text-sky-200/75 mt-0.5">Оформите тариф или пробный период</p>
             <div class="mt-2.5 flex items-center gap-3 text-xs">
-              <span class="px-2.5 py-1 rounded-xl bg-sky-950/75 border border-sky-200/20 text-sky-100 font-semibold">Трафик: <span id="trafficValue" class="text-white font-extrabold">∞ ГБ</span></span>
+              <span class="px-2.5 py-1 rounded-xl bg-sky-950/75 border border-sky-200/20 text-sky-100 font-semibold">Трафик: <span class="text-white font-extrabold">∞ ГБ</span></span>
             </div>
           </div>
         </div>
@@ -766,8 +576,7 @@ function getMiniAppHtml() {
         <div class="grid grid-cols-3 px-3.5 py-2.5 gap-2"><span class="text-sky-200/70">Ключ</span><span class="col-span-2 font-mono text-sky-100 break-all">dd0938fbefb860322fe035e5adf8f85084</span></div>
         <div class="grid grid-cols-3 px-3.5 py-2.5 gap-2"><span class="text-sky-200/70">Статус</span><span id="proxyStatusText" class="col-span-2 font-semibold text-sky-200"><button type="button" onclick="checkProxyStatus()" class="underline">Проверить</button></span></div>
       </div>
-      <p class="rounded-2xl bg-sky-950/70 border border-sky-200/15 p-3 text-[11px] text-sky-200/75 leading-relaxed">Этот прокси-сервер может показывать канал спонсора в списке ваших чатов. Это не раскрывает ваш трафик.</p>
-      <a href="https://t.me/proxy?server=ai.profitscheck.com&port=443&secret=dd0938fbefb860322fe035e5adf8f85084" target="_blank" rel="noopener noreferrer" class="block w-full text-center py-3.5 rounded-2xl bg-white text-sky-950 font-extrabold text-sm">Подключить прокси</a>
+      <button type="button" onclick="applyWebProxy()" class="block w-full text-center py-3.5 rounded-2xl bg-white text-sky-950 font-extrabold text-sm">Применить WEB-прокси</button>
     </div>
   </div>
 
@@ -847,7 +656,8 @@ function getMiniAppHtml() {
     }
     function openProxySheet(){ const s = document.getElementById("proxySheet"); s.classList.remove("hidden"); s.classList.add("flex"); }
     function closeProxySheet(){ const s = document.getElementById("proxySheet"); s.classList.add("hidden"); s.classList.remove("flex"); }
-    function checkProxyStatus(){ const el = document.getElementById("proxyStatusText"); el.textContent = "Доступен • 443"; el.className = "col-span-2 font-semibold text-sky-100"; showToast("Прокси готов к подключению"); }
+    function checkProxyStatus(){ const el = document.getElementById("proxyStatusText"); el.textContent = "Доступен • WEB-прокси"; el.className = "col-span-2 font-semibold text-sky-100"; showToast("WEB-прокси готов к работе"); }
+    function applyWebProxy(){ localStorage.setItem("wl_web_proxy_enabled", "1"); closeProxySheet(); showToast("WEB-прокси применён"); }
     function renderAll(){
       const uid = tgUser?.id || "guest";
       const fullName = tgUser ? [tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ") || "Пользователь" : "Пользователь";
@@ -881,7 +691,6 @@ function getMiniAppHtml() {
         ring.style.strokeDashoffset = String(circumference * (1 - Math.min(1, daysLeft / 30)));
       }
 
-      document.getElementById("trafficValue").textContent = "∞ ГБ";
       document.getElementById("trialBox").classList.toggle("hidden", Boolean(state.hasSub || state.trialUsed));
       const locked = !state.hasSub;
       document.getElementById("promoLockedBox").classList.toggle("hidden", !locked);
@@ -891,8 +700,8 @@ function getMiniAppHtml() {
       document.getElementById("plansList").innerHTML = PLANS.map(p => {
         const msg = "Я хочу купить подписку на " + p.period + " за " + p.price + " рублей";
         const url = "https://t.me/" + SUPPORT_USERNAME + "?text=" + encodeURIComponent(msg);
-        const disc = p.discount ? " <span class=\\"text-xs text-sky-200 font-semibold\\">−" + p.discount + "%</span>" : "";
-        return "<div class=\\"glass rounded-3xl p-4 flex items-center justify-between gap-3\\"><div><div class=\\"font-bold text-base text-white\\">" + p.title + disc + "</div><div class=\\"text-xs text-sky-200/70\\">До 5 устройств • ∞ ГБ</div></div><a href=\\"" + url + "\\" target=\\"_blank\\" rel=\\"noopener noreferrer\\" class=\\"px-4 py-2.5 rounded-2xl bg-white text-sky-950 font-extrabold text-xs shrink-0\\">" + p.price + " ₽</a></div>";
+        const disc = p.discount ? ' <span class="text-xs text-sky-200 font-semibold">−' + p.discount + "%</span>" : "";
+        return '<div class="glass rounded-3xl p-4 flex items-center justify-between gap-3"><div><div class="font-bold text-base text-white">' + p.title + disc + '</div><div class="text-xs text-sky-200/70">До 5 устройств • ∞ ГБ</div></div><a href="' + url + '" target="_blank" rel="noopener noreferrer" class="px-4 py-2.5 rounded-2xl bg-white text-sky-950 font-extrabold text-xs shrink-0">' + p.price + ' ₽</a></div>';
       }).join("");
 
       const devs = state.devices || [];
@@ -901,8 +710,8 @@ function getMiniAppHtml() {
       document.getElementById("homeDevicesCount").textContent = active + " / " + maxDev + " активно";
       document.getElementById("devicesLimitSubtitle").textContent = active + " / " + maxDev;
       document.getElementById("devicesContainer").innerHTML = devs.length
-        ? devs.map((d,i)=>"<div class=\\"rounded-2xl bg-sky-950/75 border border-sky-200/20 p-3.5 flex items-center justify-between gap-3\\"><div class=\\"min-w-0\\"><div class=\\"text-sm font-bold text-white truncate\\">" + (d.enabled===false?"⚪":"❄️") + " " + (d.label||"Устройство") + "</div><div class=\\"text-[11px] text-sky-200/70\\">" + fmtDate(d.last_seen) + "</div></div><div class=\\"flex gap-1.5 shrink-0\\"><button type=\\"button\\" onclick=\\"devAction(" + i + ",'toggle')\\" class=\\"px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-sky-900/90 border border-sky-200/25 text-white\\">" + (d.enabled===false?"Вкл":"Выкл") + "</button><button type=\\"button\\" onclick=\\"devAction(" + i + ",'delete')\\" class=\\"px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/20 border border-rose-300/30 text-rose-100\\">🗑</button></div></div>").join("")
-        : "<div class=\\"rounded-2xl bg-sky-950/60 border border-sky-200/15 p-5 text-center text-xs text-sky-200/70\\">Устройств пока нет</div>";
+        ? devs.map((d,i)=>'<div class="rounded-2xl bg-sky-950/75 border border-sky-200/20 p-3.5 flex items-center justify-between gap-3"><div class="min-w-0"><div class="text-sm font-bold text-white truncate">' + (d.enabled===false?"⚪":"❄️") + ' ' + (d.label||"Устройство") + '</div><div class="text-[11px] text-sky-200/70">' + fmtDate(d.last_seen) + '</div></div><div class="flex gap-1.5 shrink-0"><button type="button" onclick="devAction(' + i + ',\'toggle\')" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-sky-900/90 border border-sky-200/25 text-white">' + (d.enabled===false?"Вкл":"Выкл") + '</button><button type="button" onclick="devAction(' + i + ',\'delete\')" class="px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/20 border border-rose-300/30 text-rose-100">🗑</button></div></div>').join("")
+        : '<div class="rounded-2xl bg-sky-950/60 border border-sky-200/15 p-5 text-center text-xs text-sky-200/70">Устройств пока нет</div>';
     }
     async function claimTrial(){ try{ const d=await api("/api/miniapp/trial"); state=d.state; renderAll(); showToast("❄️ Пробный период активирован!"); }catch(e){ showToast(e.message,true); } }
     async function redeemPromo(e){ e.preventDefault(); const input=document.getElementById("promoInput"); try{ const d=await api("/api/miniapp/promo",{code:input.value.trim()}); state=d.state; input.value=""; renderAll(); showToast("🎟 Активировано (+" + d.days + " дн.)"); }catch(err){ showToast(err.message,true); } }
@@ -914,216 +723,4 @@ function getMiniAppHtml() {
   </script>
 </body>
 </html>`;
-}
-
-async function fetchSrc(url) {
-  const u = new URL(url);
-  u.searchParams.set("hwid", DEFAULT_HWID);
-
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 20000);
-
-  try {
-    let r = await fetch(u.toString(), {
-      headers: {
-        "User-Agent": DEFAULT_UA,
-        "Accept": "*/*",
-        "hwid": DEFAULT_HWID,
-        "x-hwid": DEFAULT_HWID,
-        "x-app-version": "3.9.9"
-      },
-      redirect: "manual",
-      signal: ctrl.signal
-    });
-
-    if (r.status >= 300 && r.status < 400) {
-      const cookie = (r.headers.get("set-cookie") || "").split(";")[0];
-      r = await fetch(u.toString(), {
-        headers: {
-          "User-Agent": DEFAULT_UA,
-          "Accept": "*/*",
-          "hwid": DEFAULT_HWID,
-          "x-hwid": DEFAULT_HWID,
-          "x-app-version": "3.9.9",
-          ...(cookie ? { Cookie: cookie } : {})
-        },
-        redirect: "manual",
-        signal: ctrl.signal
-      });
-    }
-
-    if (!r.ok) return { text: "", userinfo: null };
-    return {
-      text: await r.text(),
-      userinfo: r.headers.get("subscription-userinfo") || null
-    };
-  } catch (_) {
-    return { text: "", userinfo: null };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function refresh(env, sources) {
-  const srcList = (sources && sources.length > 0) ? sources : DEFAULT_SOURCES;
-  const results = await Promise.all(srcList.map(fetchSrc));
-  const main = results[0] || { text: "", userinfo: null };
-  const backup = results[1] || { text: "", userinfo: null };
-  const data = { main, backup };
-  if (main.text || backup.text) await env.DB.put(CACHE_KEY, JSON.stringify(data));
-  return data;
-}
-
-function toBase64Utf8(str) {
-  const bytes = new TextEncoder().encode(str);
-  let binary = "";
-  const chunk = 0x2000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
-function fromBase64Utf8(b64) {
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return new TextDecoder().decode(bytes);
-}
-
-function detectFormat(text) {
-  if (!text) return { type: "empty" };
-  const t = text.trim();
-  if (t.startsWith("[")) { try { const v = JSON.parse(t); if (Array.isArray(v)) return { type: "json", value: v }; } catch (_) {} }
-  if (t.startsWith("{")) { try { const v = JSON.parse(t); if (v && typeof v === "object") return { type: "json", value: [v] }; } catch (_) {} }
-
-  const c = t.replace(/\s+/g, "");
-  if (/^[A-Za-z0-9+/=]+$/.test(c) && c.length > 16) {
-    try {
-      const d = fromBase64Utf8(c).trim();
-      if (d.startsWith("[") || d.startsWith("{")) {
-        try { const v = JSON.parse(d); return { type: "json", value: Array.isArray(v) ? v : [v], wasB64: true }; } catch (_) {}
-      }
-      if (/:\/\//.test(d)) return { type: "uris", value: d.split(/\r?\n/).map(l => l.trim()).filter(Boolean), wasB64: true };
-    } catch (_) {}
-  }
-  if (/:\/\//.test(t)) return { type: "uris", value: t.split(/\r?\n/).map(l => l.trim()).filter(Boolean), wasB64: false };
-  return { type: "unknown", value: t };
-}
-
-function handleSub(mainRes, backupRes, sub = null) {
-  function getCleanName(item) {
-    let s = typeof item === "string"
-      ? (item.includes("#") ? decodeURIComponent(item.split("#").pop()) : "")
-      : (item?.remarks || item?.tag || "");
-    if (!s) return "";
-    s = s.replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1F5FF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{1F900}-\u{1F9FF}\u{2600}-\u{27BF}\u{FE0F}\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}]/gu, " ");
-    s = s.replace(/[^\p{L}\p{N}\s]+/gu, " ");
-    s = s.toLowerCase().replace(/\s+/g, " ").trim();
-    const ignore = new Set(["lte", "антиглушилка", "youtube", "без", "рекламы", "для", "востока", "рф", "авто", "самый", "быстрый", "рекомендуем", "выбрать", "именно", "его", "vless", "tcp", "reality", "ws", "tls", "json", "xhttp", "сервер", "источник", "резервный", "основной", "подписка", "хопноде", "hopnode"]);
-    return s.split(" ").filter(w => w.length > 1 && !ignore.has(w) && !/^\d+$/.test(w)).join(" ");
-  }
-
-  function getIdentity(item) {
-    if (typeof item === "string") {
-      const hash = item.indexOf("#");
-      return hash !== -1 ? item.slice(0, hash) : item;
-    }
-    if (item?.outbounds) {
-      const ob = item.outbounds.find(o => ["vless", "vmess", "trojan"].includes(o.protocol));
-      if (ob?.settings?.vnext?.[0]) return ob.settings.vnext[0].address + ":" + ob.settings.vnext[0].port;
-    }
-    return JSON.stringify(item);
-  }
-
-  function xrayToVlessUri(cfg) {
-    const ob = cfg?.outbounds?.find(o => o.protocol === "vless" && o.settings?.vnext?.[0]?.users?.[0]);
-    if (!ob) return null;
-    const v = ob.settings.vnext[0];
-    const user = v.users[0];
-    const ss = ob.streamSettings || {};
-    const rs = ss.realitySettings || {};
-    const p = new URLSearchParams({ type: ss.network || "tcp", security: ss.security || "none" });
-    if (user.flow) p.set("flow", user.flow);
-    if (rs.serverName) p.set("sni", rs.serverName);
-    return `vless://${user.id}@${v.address}:${v.port}?${p.toString()}#${encodeURIComponent(cfg.remarks || "")}`;
-  }
-
-  function mergeLists(mainList, backupList) {
-    const finalList = [...mainList];
-    const backupsByName = new Map();
-    backupList.forEach(b => {
-      const name = getCleanName(b);
-      if (name) {
-        if (!backupsByName.has(name)) backupsByName.set(name, []);
-        backupsByName.get(name).push(b);
-      }
-    });
-    finalList.forEach(m => {
-      const mName = getCleanName(m);
-      if (mName && backupsByName.has(mName)) {
-        backupsByName.get(mName).forEach(b => {
-          if (!finalList.some(f => getIdentity(f) === getIdentity(b))) finalList.push(b);
-        });
-        backupsByName.delete(mName);
-      }
-    });
-    return finalList;
-  }
-
-  function stripDescription(item) {
-    if (typeof item === "string") return item.replace(/[?&]serverDescription=[^&#]*/gi, "");
-    if (Array.isArray(item)) return item.map(stripDescription);
-    if (item && typeof item === "object") {
-      return Object.fromEntries(
-        Object.entries(item)
-          .filter(([k]) => k.toLowerCase() !== "serverdescription")
-          .map(([k, v]) => [k, stripDescription(v)])
-      );
-    }
-    return item;
-  }
-
-  const mainFmt = detectFormat(mainRes?.text || "");
-  const backupFmt = detectFormat(backupRes?.text || "");
-  let output;
-  let contentType;
-  const isAuto = (item) =>
-    (typeof item === "string" ? decodeURIComponent(item.split("#").pop() || "") : (item.remarks || ""))
-      .toLowerCase()
-      .includes("auto");
-
-  if (mainFmt.type === "uris") {
-    const mainList = stripDescription(mainFmt.value);
-    const backupList = backupFmt.type === "uris"
-      ? backupFmt.value
-      : (backupFmt.type === "json" ? backupFmt.value.map(xrayToVlessUri).filter(Boolean) : []);
-    const merged = mergeLists(mainList, stripDescription(backupList).filter(l => !isAuto(l)));
-    output = mainFmt.wasB64 ? toBase64Utf8(merged.join("\n") + "\n") : merged.join("\n") + "\n";
-    contentType = "text/plain; charset=utf-8";
-  } else if (mainFmt.type === "json") {
-    output = JSON.stringify(mainFmt.value, null, 2);
-    contentType = "application/json; charset=utf-8";
-  } else {
-    output = toBase64Utf8("");
-    contentType = "text/plain; charset=utf-8";
-  }
-
-  // Безлимитный Subscription-Userinfo (total=0 понимают Happ / Incy)
-  const expireSec = sub?.expire_at ? Math.floor(Number(sub.expire_at) / 1000) : 0;
-  const userinfo = [
-    "upload=0",
-    "download=0",
-    "total=0",
-    ...(expireSec > 0 ? [`expire=${expireSec}`] : [])
-  ].join("; ");
-
-  return new Response(output, {
-    headers: {
-      "Content-Type": contentType,
-      "Access-Control-Allow-Origin": "*",
-      "Profile-Title": "base64:" + toBase64Utf8("wlvpn ❄️"),
-      "Subscription-Userinfo": userinfo
-    }
-  });
 }
