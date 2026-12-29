@@ -126,7 +126,7 @@ export default {
       }
 
       // 8. Начисление персонального трафика (раз в день +2 ГБ, при каждом обновлении +100 МБ)
-      applyAccountTraffic(sub, { isRefresh: true });
+      // 8. Начисление персонального трафика (убрано — безлимитный режим)
       await saveSubscriptions(env, subs);
 
       // 9. Получение кэшированных конфигов или обновление
@@ -561,12 +561,12 @@ function handleSub(mainRes, backupRes, sub = null) {
   const usedBytes = Math.max(0, Math.floor(Number(sub?.traffic_used_bytes || 0)));
   const totalBytes = Math.max(
     BASE_TRAFFIC_GB * GB_BYTES,
-    Math.floor(Number(sub?.traffic_total_bytes || BASE_TRAFFIC_GB * GB_BYTES))
-  );
+  // Безлимитный Subscription-Userinfo (total=0 понимают Happ / Incy)
+  const expireSec = sub?.expire_at ? Math.floor(Number(sub.expire_at) / 1000) : 0;
   const userinfo = [
     `upload=0`,
-    `download=${usedBytes}`,
-    `total=${totalBytes}`,
+    `download=0`,
+    `total=0`,
     ...(expireSec > 0 ? [`expire=${expireSec}`] : [])
   ].join("; ");
 
