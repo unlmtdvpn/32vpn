@@ -236,6 +236,23 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
     const cb = update.callback_query;
 
     const from = message?.from || cb?.from;
+    const chatId = message?.chat?.id || cb?.message?.chat?.id;
+    const cbMessageId = cb?.message?.message_id || null;
+    if (!from || !chatId) {
+      await appendWebhookLog(env, {
+        ok: false,
+        event: "missing_from_or_chat",
+        detail: JSON.stringify(update).slice(0, 300)
+      });
+      return new Response("OK", { status: 200 });
+    }
+
+    const tgId = from.id;
+    const username = from.username ? `@${from.username}` : "";
+    const displayName = from.first_name || username || `User ${tgId}`;
+    const subs = await getSubscriptions(env);
+    const userSub = findSubByTgUser(subs, from.username, tgId);
+
     // 2. Команда /start (поддержка реферальной ссылки /start ref_<id>)
     if (message?.text && message.text.startsWith("/start")) {
       await clearUserState(env, tgId);
