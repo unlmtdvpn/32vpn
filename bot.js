@@ -101,7 +101,7 @@ function formatBytes(bytes) {
 function formatUnlimitedTraffic(sub) {
   const used = Number(sub?.traffic_used_bytes || 0);
   if (used > 0) {
-    return `${formatBytes(used)} / ∞ ГБ`;
+    return formatBytes(used) + " / ∞ ГБ";
   }
   return "∞ ГБ";
 }
