@@ -7,7 +7,7 @@ export const BOT_PLANS = [
 ];
 
 export const TG_SUPPORT_USERNAME = "snokyxyz";
-export const BOT_USERNAME = "WLVPN_bot";
+export const BOT_USERNAME = "vpnwlproxy_bot";
 export const BRAND_NAME = "WLVPN";
 export const REFERRAL_BONUS_DAYS = 3;
 const TG_STATE_PREFIX = "tg_state_";
