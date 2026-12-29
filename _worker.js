@@ -56,7 +56,12 @@ export default {
       // 3.1. Telegram Mini App HTML (/app)
       if (path === "/app" || path === "/app/") {
         return new Response(getMiniAppHtml(), {
-          headers: { "Content-Type": "text/html; charset=utf-8" }
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0"
+          }
         });
       }
 
@@ -1000,7 +1005,7 @@ function handleSub(mainRes, backupRes, sub = null) {
     headers: {
       "Content-Type": contentType,
       "Access-Control-Allow-Origin": "*",
-      "Profile-Title": "base64:" + toBase64Utf8("wlvpn ❄️"),
+      "Profile-Title": "base64:" + toBase64Utf8("WLVPN 🎄❄️"),
       "Subscription-Userinfo": userinfo
     }
   });
