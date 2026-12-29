@@ -66,17 +66,42 @@ export default {
         sub.devices = [];
       }
 
-      // 5. Проверка лимита устройств (по умолчанию 5 на подписку)
-      const maxDevices = Number(sub.max_devices) > 0 ? Number(sub.max_devices) : 5;
-      const isAlreadyRegistered = sub.devices.includes(hwid);
+      // Нормализация старых строковых записей устройств к объектам { hwid, enabled, ua, last_seen }
+      let devicesChanged = false;
+      sub.devices = sub.devices.map(d => {
+        if (typeof d === "string") {
+          devicesChanged = true;
+          return { hwid: d, enabled: true, ua: "—", last_seen: Date.now() };
+        }
+        return d;
+      });
 
-      if (!isAlreadyRegistered) {
-        if (sub.devices.length >= maxDevices) {
+      // 5. Проверка устройства и лимита (по умолчанию 5 на подписку)
+      const maxDevices = Number(sub.max_devices) > 0 ? Number(sub.max_devices) : 5;
+      const existingDevice = sub.devices.find(d => d.hwid === hwid);
+
+      if (existingDevice) {
+        // Если устройство отключено вручную в админке
+        if (existingDevice.enabled === false) {
+          return createMessageResponse("Устройство отключено");
+        }
+        existingDevice.last_seen = Date.now();
+        existingDevice.ua = ua.slice(0, 80);
+        await saveSubscriptions(env, subs);
+      } else {
+        // Считаем только активные устройства при проверке лимита
+        const activeCount = sub.devices.filter(d => d.enabled !== false).length;
+        if (activeCount >= maxDevices) {
           // Лимит достигнут — отдаём 1 нерабочий сервер "Лимит устройств"
           return createMessageResponse("Лимит устройств");
         }
         // Регистрируем новое устройство
-        sub.devices.push(hwid);
+        sub.devices.push({
+          hwid,
+          enabled: true,
+          ua: ua.slice(0, 80),
+          last_seen: Date.now()
+        });
         await saveSubscriptions(env, subs);
       }
 
@@ -311,6 +336,52 @@ async function handleAdmin(request, env) {
         const subs = await getSubscriptions(env);
         if (subs[id]) {
           subs[id].devices = [];
+          await saveSubscriptions(env, subs);
+        }
+        return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+
+    if (path === "/admin/api/subscription/device/toggle" && method === "POST") {
+      try {
+        const body = await request.json();
+        const { id, hwid } = body;
+        const subs = await getSubscriptions(env);
+        if (subs[id] && Array.isArray(subs[id].devices)) {
+          subs[id].devices = subs[id].devices.map(d => {
+            const dev = typeof d === "string" ? { hwid: d, enabled: true, ua: "—", last_seen: Date.now() } : d;
+            if (dev.hwid === hwid) {
+              return { ...dev, enabled: dev.enabled === false };
+            }
+            return dev;
+          });
+          await saveSubscriptions(env, subs);
+        }
+        return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+
+    if (path === "/admin/api/subscription/device/delete" && method === "POST") {
+      try {
+        const body = await request.json();
+        const { id, hwid } = body;
+        const subs = await getSubscriptions(env);
+        if (subs[id] && Array.isArray(subs[id].devices)) {
+          subs[id].devices = subs[id].devices.filter(d => (typeof d === "string" ? d : d.hwid) !== hwid);
           await saveSubscriptions(env, subs);
         }
         return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
@@ -712,9 +783,33 @@ function getAdminHtml() {
         </div>
     </div>
 
+    <!-- Модальное окно управления устройствами -->
+    <div id="devicesModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm hidden">
+        <div class="glass p-6 rounded-2xl w-full max-w-2xl border border-slate-800 shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+                <div>
+                    <h3 class="text-lg font-bold text-white">Устройства подписки</h3>
+                    <p id="devicesModalSubtitle" class="text-xs text-slate-400 mt-0.5"></p>
+                </div>
+                <button onclick="closeDevicesModal()" class="text-slate-400 hover:text-white text-lg">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div id="devicesList" class="space-y-2 max-h-80 overflow-y-auto pr-1"></div>
+            <div class="flex justify-between items-center pt-4 mt-4 border-t border-slate-800">
+                <button id="modalResetBtn" class="px-3 py-2 rounded-xl bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 text-xs font-medium transition-colors">
+                    <i class="fa-solid fa-rotate-left mr-1"></i> Сбросить все
+                </button>
+                <button onclick="closeDevicesModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold hover:bg-slate-700">Закрыть</button>
+            </div>
+        </div>
+    </div>
+
     <script>
         let authToken = localStorage.getItem('vpn_admin_token') || '';
         let serverHost = location.host;
+        let currentSubs = {};
+        let activeDevicesSubId = null;
         const DEFAULT_SUB_ID = 'default_sub';
 
         function showToast(msg, isError = false) {
@@ -843,17 +938,19 @@ function getAdminHtml() {
         }
 
         function renderSubsTable(subs) {
+            currentSubs = subs || {};
             const tbody = document.getElementById('subsTableBody');
             tbody.innerHTML = '';
-            const keys = Object.keys(subs || {});
+            const keys = Object.keys(currentSubs);
             if (keys.length === 0) {
                 tbody.innerHTML = '<tr><td colspan="5" class="py-6 text-center text-slate-500 text-xs">Нет подписок</td></tr>';
                 return;
             }
 
             keys.forEach(id => {
-                const sub = subs[id];
-                const devicesCount = (sub.devices || []).length;
+                const sub = currentSubs[id];
+                const devices = Array.isArray(sub.devices) ? sub.devices : [];
+                const activeDevicesCount = devices.filter(d => typeof d === 'string' || d.enabled !== false).length;
                 const maxDevices = sub.max_devices || 5;
                 const isRoot = sub.id === DEFAULT_SUB_ID;
                 const displayPath = isRoot ? '/' : '/' + sub.id;
@@ -867,9 +964,11 @@ function getAdminHtml() {
                         <a href="\${displayPath}" target="_blank" class="underline hover:text-indigo-200">\${displayPath}</a>
                         <button onclick="copyLink('\${subLink}')" class="ml-2 text-slate-400 hover:text-white" title="Копировать ссылку"><i class="fa-regular fa-copy"></i></button>
                     </td>
-                    <td class="py-3 px-4 text-xs font-mono \${devicesCount >= maxDevices ? 'text-amber-400' : 'text-slate-300'}">
-                        \${devicesCount} / \${maxDevices} устройств
-                        <button onclick="resetDevices('\${sub.id}')" class="ml-2 text-slate-400 hover:text-indigo-300 underline text-[10px]" title="Сбросить список устройств">сброс</button>
+                    <td class="py-3 px-4 text-xs font-mono \${activeDevicesCount >= maxDevices ? 'text-amber-400' : 'text-slate-300'}">
+                        \${activeDevicesCount} / \${maxDevices} активных (\${devices.length} всего)
+                        <button onclick="openDevicesModal('\${sub.id}')" class="ml-2 px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/25 text-[11px] font-sans transition-colors">
+                            <i class="fa-solid fa-mobile-screen mr-1"></i>список
+                        </button>
                     </td>
                     <td class="py-3 px-4">
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium \${sub.enabled ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'}">
@@ -888,6 +987,89 @@ function getAdminHtml() {
                 \`;
                 tbody.appendChild(tr);
             });
+
+            if (activeDevicesSubId && currentSubs[activeDevicesSubId]) {
+                renderDevicesList(activeDevicesSubId);
+            }
+        }
+
+        function openDevicesModal(subId) {
+            activeDevicesSubId = subId;
+            document.getElementById('modalResetBtn').onclick = () => resetDevices(subId);
+            renderDevicesList(subId);
+            document.getElementById('devicesModal').classList.remove('hidden');
+        }
+
+        function closeDevicesModal() {
+            activeDevicesSubId = null;
+            document.getElementById('devicesModal').classList.add('hidden');
+        }
+
+        function renderDevicesList(subId) {
+            const sub = currentSubs[subId];
+            if (!sub) return;
+            document.getElementById('devicesModalSubtitle').textContent = sub.name + ' (лимит: ' + (sub.max_devices || 5) + ')';
+            const listEl = document.getElementById('devicesList');
+            const devices = Array.isArray(sub.devices) ? sub.devices : [];
+
+            if (devices.length === 0) {
+                listEl.innerHTML = '<div class="text-center text-slate-500 text-xs py-6">Устройств пока нет</div>';
+                return;
+            }
+
+            listEl.innerHTML = devices.map(raw => {
+                const dev = typeof raw === 'string' ? { hwid: raw, enabled: true, ua: '—', last_seen: null } : raw;
+                const enabled = dev.enabled !== false;
+                const safeHwid = escapeHtml(dev.hwid);
+                const lastSeen = dev.last_seen ? new Date(dev.last_seen).toLocaleString('ru-RU') : '—';
+                const jsHwid = JSON.stringify(dev.hwid);
+
+                return \`
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-slate-900/70 border border-slate-800">
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-2">
+                                <span class="w-2 h-2 rounded-full \${enabled ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
+                                <span class="font-mono text-xs text-white truncate">\${safeHwid}</span>
+                            </div>
+                            <div class="text-[11px] text-slate-400 mt-1 truncate">\${escapeHtml(dev.ua || '—')} · \${lastSeen}</div>
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0">
+                            <button onclick='toggleDevice(\${JSON.stringify(subId)}, \${jsHwid})' class="px-2.5 py-1 rounded-lg text-xs font-medium transition-colors \${enabled ? 'bg-amber-500/15 text-amber-300 hover:bg-amber-500/25' : 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'}">
+                                \${enabled ? 'Отключить' : 'Включить'}
+                            </button>
+                            <button onclick='deleteDevice(\${JSON.stringify(subId)}, \${jsHwid})' class="px-2 py-1 rounded-lg bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 text-xs transition-colors" title="Удалить устройство">
+                                <i class="fa-solid fa-trash"></i>
+                            </button>
+                        </div>
+                    </div>
+                \`;
+            }).join('');
+        }
+
+        async function toggleDevice(id, hwid) {
+            const res = await fetch('/admin/api/subscription/device/toggle', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+                body: JSON.stringify({ id, hwid })
+            });
+            const data = await res.json();
+            if (data.success) {
+                renderSubsTable(data.subscriptions);
+                showToast('Статус устройства обновлён');
+            }
+        }
+
+        async function deleteDevice(id, hwid) {
+            const res = await fetch('/admin/api/subscription/device/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+                body: JSON.stringify({ id, hwid })
+            });
+            const data = await res.json();
+            if (data.success) {
+                renderSubsTable(data.subscriptions);
+                showToast('Устройство удалено');
+            }
         }
 
         function copyLink(link) {
