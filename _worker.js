@@ -183,7 +183,7 @@ async function getSubscriptions(env) {
       subs = {
         [DEFAULT_SUB_ID]: {
           id: DEFAULT_SUB_ID,
-          name: "Основная подписка (/)",
+          name: "Подписка (/)",
           enabled: true,
           max_devices: 5,
           devices: [],
@@ -195,7 +195,7 @@ async function getSubscriptions(env) {
       // Гарантируем наличие основной подписки на "/", даже если база уже была создана ранее
       subs[DEFAULT_SUB_ID] = {
         id: DEFAULT_SUB_ID,
-        name: "Основная подписка (/)",
+        name: "Подписка (/)",
         enabled: true,
         max_devices: 5,
         devices: [],
@@ -253,13 +253,8 @@ function formatExpire(ts) {
   return new Date(ts).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-function getMainKeyboard() {
-  return {
-    inline_keyboard: [
-      [{ text: "🛒 Купить подписку", callback_data: "menu_buy" }],
-      [{ text: "📋 Моя подписка", callback_data: "menu_my_sub" }]
-    ]
-  };
+function escapeTgMarkdown(str) {
+  return String(str || "").replace(/([_*`\[])/g, "\\$1");
 }
 
 function getPlansKeyboard() {
@@ -581,6 +576,32 @@ async function handleAdmin(request, env) {
         const subs = await getSubscriptions(env);
         if (subs[id]) {
           subs[id].enabled = !subs[id].enabled;
+          await saveSubscriptions(env, subs);
+        }
+        return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+
+    if (path === "/admin/api/subscription/expire" && method === "POST") {
+      try {
+        const body = await request.json();
+        const id = body.id;
+        const days = Number(body.days) || 0;
+        const subs = await getSubscriptions(env);
+        if (subs[id]) {
+          const now = Date.now();
+          const currentExpire = subs[id].expire_at && Number(subs[id].expire_at) > now
+            ? Number(subs[id].expire_at)
+            : now;
+          const nextExpire = currentExpire + days * 24 * 60 * 60 * 1000;
+          subs[id].expire_at = nextExpire <= now ? now : nextExpire;
           await saveSubscriptions(env, subs);
         }
         return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
@@ -1271,6 +1292,8 @@ function getAdminHtml() {
                         </span>
                     </td>
                     <td class="py-3 px-4 text-right space-x-2">
+                        <button onclick="adjustExpire('\${sub.id}', -7)" class="px-2 py-1 rounded-lg bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs font-mono transition-colors" title="Убавить 7 дней">-7д</button>
+                        <button onclick="adjustExpire('\${sub.id}', 30)" class="px-2 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 text-xs font-mono transition-colors" title="Продлить на 30 дней">+30д</button>
                         <button onclick="toggleSub('\${sub.id}')" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 hover:text-white text-xs transition-colors" title="Включить/Выключить">
                             <i class="fa-solid \${sub.enabled ? 'fa-toggle-on text-emerald-400' : 'fa-toggle-off text-slate-500'}"></i>
                         </button>
@@ -1412,6 +1435,19 @@ function getAdminHtml() {
             });
             const data = await res.json();
             if (data.success) renderSubsTable(data.subscriptions);
+        }
+
+        async function adjustExpire(id, days) {
+            const res = await fetch('/admin/api/subscription/expire', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+                body: JSON.stringify({ id, days })
+            });
+            const data = await res.json();
+            if (data.success) {
+                renderSubsTable(data.subscriptions);
+                showToast(days >= 0 ? ('Продлено на ' + days + ' дн.') : ('Убавлено на ' + Math.abs(days) + ' дн.'));
+            }
         }
 
         async function resetDevices(id) {
