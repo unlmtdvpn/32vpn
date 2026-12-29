@@ -1,12 +1,15 @@
 // ====== Тарифы и константы Telegram-бота ======
 export const BOT_PLANS = [
-  { id: "1m", label: "1 месяц — 120 ₽", period: "1 месяц", days: 30, price: 120 },
-  { id: "3m", label: "3 месяца — 340 ₽", period: "3 месяца", days: 90, price: 340 },
-  { id: "6m", label: "6 месяцев — 620 ₽", period: "6 месяцев", days: 180, price: 620 },
-  { id: "12m", label: "1 год — 860 ₽", period: "1 год", days: 365, price: 860 }
+  { id: "1m", label: "🔥 1 месяц — 120 ₽", period: "1 месяц", days: 30, price: 120 },
+  { id: "3m", label: "⚡️ 3 месяца — 340 ₽", period: "3 месяца", days: 90, price: 340 },
+  { id: "6m", label: "💎 6 месяцев — 620 ₽", period: "6 месяцев", days: 180, price: 620 },
+  { id: "12m", label: "👑 1 год — 860 ₽", period: "1 год", days: 365, price: 860 }
 ];
 
 export const TG_SUPPORT_USERNAME = "snokyxyz";
+export const BOT_USERNAME = "WLVPN_bot";
+export const BRAND_NAME = "WLVPN";
+export const REFERRAL_BONUS_DAYS = 3;
 const TG_STATE_PREFIX = "tg_state_";
 
 // ====== Telegram Bot API Helper ======
@@ -123,11 +126,16 @@ async function clearUserState(env, tgId) {
 function getMainKeyboard(hasSub) {
   const rows = [];
   if (!hasSub) {
-    rows.push([{ text: "🎁 Пробный доступ (3 дня)", callback_data: "activate_trial" }]);
+    rows.push([{ text: "🎁 Попробовать бесплатно (3 дня)", callback_data: "activate_trial" }]);
   }
-  rows.push([{ text: "🛒 Купить подписку", callback_data: "menu_buy" }]);
-  rows.push([{ text: "📋 Моя подписка", callback_data: "menu_my_sub" }]);
-  rows.push([{ text: `💬 Поддержка @${TG_SUPPORT_USERNAME}`, url: `https://t.me/${TG_SUPPORT_USERNAME}` }]);
+  rows.push([
+    { text: "🛒 Тарифы", callback_data: "menu_buy" },
+    { text: "📋 Моя подписка", callback_data: "menu_my_sub" }
+  ]);
+  rows.push([
+    { text: "👥 Реферальная система", callback_data: "menu_ref" },
+    { text: "💬 Поддержка", url: `https://t.me/${TG_SUPPORT_USERNAME}` }
+  ]);
   return { inline_keyboard: rows };
 }
 
@@ -135,7 +143,7 @@ function getPlansKeyboard() {
   return {
     inline_keyboard: [
       ...BOT_PLANS.map(p => [{ text: p.label, callback_data: `buy_${p.id}` }]),
-      [{ text: "⬅️ Назад", callback_data: "menu_home" }]
+      [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
     ]
   };
 }
@@ -143,7 +151,10 @@ function getPlansKeyboard() {
 function getMySubKeyboard() {
   return {
     inline_keyboard: [
-      [{ text: "📱 Устройства", callback_data: "my_devices" }],
+      [
+        { text: "📱 Устройства", callback_data: "my_devices" },
+        { text: "👥 Рефералы", callback_data: "menu_ref" }
+      ],
       [{ text: "🛒 Продлить / Тарифы", callback_data: "menu_buy" }],
       [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
     ]
@@ -225,76 +236,30 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
     const cb = update.callback_query;
 
     const from = message?.from || cb?.from;
-    const chatId = message?.chat?.id || cb?.message?.chat?.id;
-    const cbMessageId = cb?.message?.message_id || null;
+    // 2. Команда /start (поддержка реферальной ссылки /start ref_<id>)
+    if (message?.text && message.text.startsWith("/start")) {
+      await clearUserState(env, tgId);
+      const parts = message.text.trim().split(/\s+/);
+      const startParam = parts[1] || "";
 
-    if (!from || !chatId) {
-      await appendWebhookLog(env, {
-        ok: false,
-        event: "missing_from_or_chat",
-        detail: JSON.stringify(update).slice(0, 300)
-      });
-      return new Response("OK", { status: 200 });
-    }
-
-    const tgId = from.id;
-    const username = from.username ? `@${from.username}` : "";
-    const displayName = from.first_name || username || `User ${tgId}`;
-    const subs = await getSubscriptions(env);
-    const userSub = findSubByTgUser(subs, from.username, tgId);
-
-    // 1. Обычное текстовое сообщение (например, ожидание нового имени устройства)
-    if (message?.text && !message.text.startsWith("/start")) {
-      const state = await getUserState(env, tgId);
-      if (state?.action === "rename_device" && userSub) {
-        const devices = normalizeSubDevices(userSub);
-        const target = devices[state.deviceIndex];
-        const newName = message.text.trim().slice(0, 40);
-        if (target && newName) {
-          target.label = newName;
-          await saveSubscriptions(env, subs);
-          await clearUserState(env, tgId);
-          await renderScreen(
-            token,
-            chatId,
-            state.messageId || null,
-            `📱 *${escapeTgMarkdown(target.label)}*\n` +
-            `Статус: *${target.enabled === false ? "Заблокировано 🔒" : "Активно ✅"}*\n` +
-            `Клиент: \`${escapeTgMarkdown(target.ua || "—")}\``,
-            getDeviceActionKeyboard(state.deviceIndex, target.enabled !== false)
-          );
-          await tgApi(token, "sendMessage", {
-            chat_id: chatId,
-            text: `✅ Устройство переименовано в *${escapeTgMarkdown(newName)}*.`,
-            parse_mode: "Markdown"
-          });
-          await appendWebhookLog(env, {
-            ok: true,
-            event: "rename_device",
-            detail: `user=${username || tgId} idx=${state.deviceIndex} name=${newName}`
-          });
-          return new Response("OK", { status: 200 });
+      if (startParam.startsWith("ref_") && !userSub) {
+        const refTgId = startParam.replace(/^ref_/, "");
+        if (refTgId && String(refTgId) !== String(tgId)) {
+          await setUserState(env, tgId, { pending_referrer: refTgId });
         }
       }
 
-      await appendWebhookLog(env, {
-        ok: true,
-        event: "message",
-        detail: `chatId=${chatId} user=${username || tgId} text=${message.text.slice(0, 120)}`
-      });
-      return new Response("OK", { status: 200 });
-    }
-
-    // 2. Команда /start
-    if (message?.text && message.text.startsWith("/start")) {
-      await clearUserState(env, tgId);
       const text = !userSub
-        ? `👋 Добро пожаловать, *${escapeTgMarkdown(displayName)}*!\n\n` +
-          `Вам доступен *пробный доступ на 3 дня бесплатно* 🎁\n` +
+        ? `🚀 *${BRAND_NAME} — быстрый и безопасный VPN*\n\n` +
+          `Привет, *${escapeTgMarkdown(displayName)}*! 👋\n` +
+          `• Стабильная работа и высокая скорость\n` +
+          `• Поддержка до 5 устройств на подписку\n` +
+          `• *+3 дня бесплатно* новым пользователям\n\n` +
           `Выберите действие ниже:`
-        : `👋 С возвращением, *${escapeTgMarkdown(displayName)}*!\n` +
-          `Подписка: *${escapeTgMarkdown(userSub.plan || userSub.name || "Основной")}*\n` +
-          `Статус: *${userSub.enabled ? "Активна ✅" : "Отключена 🔒"}*`;
+        : `🚀 *${BRAND_NAME} — личный кабинет*\n\n` +
+          `С возвращением, *${escapeTgMarkdown(displayName)}*! 👋\n` +
+          `Статус: *${userSub.enabled ? "Активна ✅" : "Отключена 🔒"}*\n` +
+          `Действует до: *${formatExpire(userSub.expire_at)}*`;
 
       const sent = await renderScreen(token, chatId, null, text, getMainKeyboard(Boolean(userSub)));
       await appendWebhookLog(env, {
@@ -312,22 +277,48 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
 
       if (data === "menu_home") {
         await clearUserState(env, tgId);
-        const text = `🏠 *Главное меню*\nПользователь: *${escapeTgMarkdown(displayName)}*`;
+        const text = !userSub
+          ? `🚀 *${BRAND_NAME} — быстрый и безопасный VPN*\n\n` +
+            `• Высокая скорость без лишних настроек\n` +
+            `• До 5 устройств на одной подписке\n` +
+            `• Бонусные дни за приглашение друзей\n\n` +
+            `Выберите раздел:`
+          : `🚀 *${BRAND_NAME} — главное меню*\n\n` +
+            `Статус: *${userSub.enabled ? "Активна ✅" : "Отключена 🔒"}*\n` +
+            `Действует до: *${formatExpire(userSub.expire_at)}*`;
         await renderScreen(token, chatId, cbMessageId, text, getMainKeyboard(Boolean(userSub)));
+      } else if (data === "menu_ref") {
+        await clearUserState(env, tgId);
+        const refCount = Number(userSub?.referrals_count || 0);
+        const bonusDays = Number(userSub?.referral_bonus_days || 0);
+        const botName = settings.tg_bot_username || BOT_USERNAME;
+        const refLink = `https://t.me/${botName}?start=ref_${tgId}`;
+        const text =
+          `👥 *Реферальная система ${BRAND_NAME}*\n\n` +
+          `Приглашай друзей по своей ссылке и получай *+${REFERRAL_BONUS_DAYS} дн.* к подписке за каждого нового пользователя! 🎁\n\n` +
+          `🔗 Твоя ссылка:\n\`${refLink}\`\n\n` +
+          `📊 Приглашено друзей: *${refCount}*\n` +
+          `🎉 Получено бонусных дней: *${bonusDays}*`;
+        await renderScreen(token, chatId, cbMessageId, text, {
+          inline_keyboard: [
+            [{ text: "📨 Поделиться ссылкой", url: `https://t.me/share/url?url=${encodeURIComponent(refLink)}&text=${encodeURIComponent(`Попробуй ${BRAND_NAME} — быстрый VPN с 3 днями бесплатно!`)}` }],
+            [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
+          ]
+        });
       } else if (data === "menu_buy") {
         await clearUserState(env, tgId);
-        await renderScreen(token, chatId, cbMessageId, "🛒 *Выберите тариф:*", getPlansKeyboard());
+        await renderScreen(token, chatId, cbMessageId, `🛒 *Тарифы ${BRAND_NAME}*\n\nВыберите подходящий период:`, getPlansKeyboard());
       } else if (data.startsWith("buy_")) {
         const planId = data.replace(/^buy_/, "");
         const plan = BOT_PLANS.find(p => p.id === planId) || BOT_PLANS[0];
-        const msgText = `Хочу купить подписку на "${plan.period}" "${plan.price} ₽"`;
+        const msgText = `Хочу купить подписку ${BRAND_NAME} на "${plan.period}" "${plan.price} ₽"`;
         const buyUrl = `https://t.me/${TG_SUPPORT_USERNAME}?text=${encodeURIComponent(msgText)}`;
         await renderScreen(
           token,
           chatId,
           cbMessageId,
           `💳 Тариф: *${plan.label}*\n\n` +
-          `Для покупки отправьте сообщение в ЛС @${TG_SUPPORT_USERNAME}:\n\`${msgText}\``,
+          `Для оформления отправьте сообщение в ЛС @${TG_SUPPORT_USERNAME}:\n\`${msgText}\``,
           {
             inline_keyboard: [
               [{ text: `✉️ Написать @${TG_SUPPORT_USERNAME}`, url: buyUrl }],
@@ -340,6 +331,22 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
         );
       } else if (data === "activate_trial") {
         if (!userSub) {
+          const state = await getUserState(env, tgId);
+          const pendingRef = state?.pending_referrer || null;
+          let bonusForInvitee = 0;
+
+          if (pendingRef && String(pendingRef) !== String(tgId)) {
+            const refSub = findSubByTgUser(subs, "", pendingRef);
+            if (refSub) {
+              const now = Date.now();
+              const baseExpire = refSub.expire_at && Number(refSub.expire_at) > now ? Number(refSub.expire_at) : now;
+              refSub.expire_at = baseExpire + REFERRAL_BONUS_DAYS * 24 * 60 * 60 * 1000;
+              refSub.referrals_count = Number(refSub.referrals_count || 0) + 1;
+              refSub.referral_bonus_days = Number(refSub.referral_bonus_days || 0) + REFERRAL_BONUS_DAYS;
+              bonusForInvitee = 0;
+            }
+          }
+
           const subId = "tg_" + tgId + "_" + Math.random().toString(36).slice(2, 6);
           subs[subId] = {
             id: subId,
@@ -347,6 +354,9 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
             plan: "Пробный (3 дня)",
             tg_id: tgId,
             tg_username: username,
+            referred_by: pendingRef,
+            referrals_count: 0,
+            referral_bonus_days: bonusForInvitee,
             enabled: true,
             max_devices: 5,
             devices: [],
@@ -354,6 +364,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
             created_at: Date.now()
           };
           await saveSubscriptions(env, subs);
+          await clearUserState(env, tgId);
         }
         const activeSub = findSubByTgUser(subs, from.username, tgId);
         const subUrl = activeSub.id === defaultSubId ? `${origin}/` : `${origin}/${activeSub.id}`;
@@ -361,7 +372,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           token,
           chatId,
           cbMessageId,
-          `🎁 *Пробный доступ активирован!*\n\n` +
+          `🎁 *Пробный доступ ${BRAND_NAME} активирован!*\n\n` +
           `Ссылка: \`${subUrl}\`\n` +
           `Действует до: *${formatExpire(activeSub.expire_at)}*`,
           getMySubKeyboard()
