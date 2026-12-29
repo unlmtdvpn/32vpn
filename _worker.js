@@ -1,4 +1,3 @@
-```javascript
 import { handleAdmin } from "./admin.js";
 import {
   handleTelegramWebhook,
@@ -410,7 +409,7 @@ function handleSub(mainRes, backupRes, sub = null) {
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       "Access-Control-Allow-Origin": "*",
-      "Profile-Title": "base64:" + toBase64Utf8("wlvpn ❄️"),
+      "Profile-Title": "base64:" + toBase64Utf8("WLVPN 🎄❄️"),
       "Subscription-Userinfo": userinfo
     }
   });
@@ -687,4 +686,3 @@ function getMiniAppHtml() {
 </body>
 </html>`;
 }
-```
