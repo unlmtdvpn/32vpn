@@ -19,10 +19,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const GB_BYTES = 1024 * 1024 * 1024;
 
 const RAW_IMAGES = {
-  main: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image1.jpeg",
-  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image2.jpeg",
-  plans: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image3.jpeg",
-  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image4.jpeg"
+  main: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image1.png",
+  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image2.png",
+  plans: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image3.png",
+  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image4.png"
 };
 
 export async function tgApi(token, method, payload) {
