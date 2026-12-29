@@ -13,16 +13,24 @@ export const BRAND_NAME = "WLVPN 🎄❄️";
 export const REFERRAL_BONUS_DAYS = 3;
 export const TRIAL_DAYS = 3;
 
+export const TELEGRAM_PROXY = {
+  type: "WEB-прокси",
+  country: "Великобритания",
+  server: "ai.profitscheck.com",
+  secret: "dd0938fbefb860322fe035e5adf8f85084",
+  url: "https://t.me/proxy?server=ai.profitscheck.com&port=443&secret=dd0938fbefb860322fe035e5adf8f85084"
+};
+
 const TG_STATE_PREFIX = "tg_state_";
 const PROMOS_KEY = "promo_codes_db";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const GB_BYTES = 1024 * 1024 * 1024;
 
 const RAW_IMAGES = {
-  main: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image1.png",
-  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image2.png",
-  plans: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image3.png",
-  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image4.png"
+  main: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image1.jpeg",
+  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image2.jpeg",
+  plans: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image3.jpeg",
+  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image4.jpeg"
 };
 
 export async function tgApi(token, method, payload) {
@@ -154,6 +162,9 @@ function getMainKeyboard(hasSub) {
       { text: "🎟 Промокоды", callback_data: "menu_promo" },
       { text: "👥 Реферальная система", callback_data: "menu_ref" }
     ],
+    [
+      { text: "🌐 Telegram Proxy", callback_data: "menu_proxy" }
+    ],
     ...(hasSub
       ? []
       : [[{ text: `🎁 Пробный период (${TRIAL_DAYS} дн.)`, callback_data: "claim_trial" }]]),
@@ -168,23 +179,10 @@ function getMainKeyboard(hasSub) {
   return { inline_keyboard: rows };
 }
 
-function getPlansKeyboard() {
-  const rows = BOT_PLANS.map(p => [
-    {
-      text: `${p.title} — ${p.price} ₽${p.discount ? ` (-${p.discount}%)` : ""}`,
-      callback_data: `buy_${p.id}`
-    }
-  ]);
-  rows.push([{ text: "⬅️ Назад", callback_data: "menu_main" }]);
-  return { inline_keyboard: rows };
-}
-
-function getMySubKeyboard() {
+function getProxyKeyboard() {
   return {
     inline_keyboard: [
-      [{ text: "📱 Мои устройства", callback_data: "menu_devices" }],
-      [{ text: "🎟 Активировать промокод", callback_data: "menu_promo" }],
-      [{ text: "🔄 Продлить", callback_data: "menu_plans" }],
+      [{ text: "🔌 Подключить прокси", url: TELEGRAM_PROXY.url }],
       [{ text: "⬅️ Назад", callback_data: "menu_main" }]
     ]
   };
@@ -962,6 +960,24 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
             `Твоя ссылка:\n\`${refLink}\``,
           { inline_keyboard: [[{ text: "⬅️ Назад", callback_data: "menu_main" }]] },
           RAW_IMAGES.ref,
+          logFn
+        );
+        return new Response("OK", { status: 200 });
+      }
+
+      if (data === "menu_proxy") {
+        await renderScreen(
+          token,
+          chatId,
+          messageId,
+          `🌐 *Прокси-сервер для Telegram*\n\n` +
+            `• Тип: *${escapeTgMarkdown(TELEGRAM_PROXY.type)}*\n` +
+            `• Страна: *${escapeTgMarkdown(TELEGRAM_PROXY.country)}*\n` +
+            `• Сервер: \`${escapeTgMarkdown(TELEGRAM_PROXY.server)}\`\n` +
+            `• Ключ: \`${escapeTgMarkdown(TELEGRAM_PROXY.secret)}\`\n\n` +
+            `_Этот прокси-сервер может показывать канал спонсора в списке ваших чатов. Это не раскрывает ваш трафик._`,
+          getProxyKeyboard(),
+          null,
           logFn
         );
         return new Response("OK", { status: 200 });
