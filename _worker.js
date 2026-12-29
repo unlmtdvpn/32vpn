@@ -18,6 +18,7 @@ const SUBS_KEY = "subscriptions_db";
 const WEBHOOK_LOGS_KEY = "tg_webhook_logs";
 const DEFAULT_SUB_ID = "default_sub";
 
+// Убедитесь, что в этом файле нет повторного объявления BOT_PLANS, tgApi или handleTelegramWebhook
 export default {
   async fetch(request, env) {
     try {
