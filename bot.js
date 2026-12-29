@@ -13,10 +13,10 @@ export const REFERRAL_BONUS_DAYS = 3;
 const TG_STATE_PREFIX = "tg_state_";
 
 const MENU_IMAGES = {
-  home: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image1.jpeg",
-  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image2.jpeg",
-  buy: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image3.jpeg",
-  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image4.jpeg"
+  home: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image1.jpeg",
+  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image2.jpeg",
+  buy: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image3.jpeg",
+  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image4.jpeg"
 };
 
 // ====== Telegram Bot API Helper ======
