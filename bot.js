@@ -11,6 +11,12 @@ export const BOT_USERNAME = "vpnwlproxy_bot";
 export const BRAND_NAME = "WLVPN 🎄❄️";
 export const REFERRAL_BONUS_DAYS = 3;
 const TG_STATE_PREFIX = "tg_state_";
+const MENU_IMAGES = {
+  home: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image1.jpeg",
+  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image2.jpeg",
+  buy: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image3.jpeg",
+  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image4.jpeg"
+};
 
 // ====== Telegram Bot API Helper ======
 export async function tgApi(token, method, payload) {
@@ -141,6 +147,58 @@ function getMainKeyboard(hasSub) {
   ]);
   return { inline_keyboard: rows };
 }
+
+function getPlansKeyboard() {
+  return {
+    inline_keyboard: [
+      ...BOT_PLANS.map(p => [{ text: p.label, callback_data: `buy_${p.id}` }]),
+      [{ text: "⬅️ Назад в меню", callback_data: "menu_home" }]
+    ]
+  };
+}
+
+function getMySubKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: "📱 Устройства", callback_data: "my_devices" }],
+      [
+        { text: "🛒 Тарифы", callback_data: "menu_buy" },
+        { text: "🏠 В меню", callback_data: "menu_home" }
+      ]
+    ]
+  };
+}
+
+function getDevicesListKeyboard(devices) {
+  const rows = (devices || []).map((d, i) => [
+    {
+      text: `${d.enabled === false ? "🔒" : "📱"} ${d.label || `Устройство ${i + 1}`}`,
+      callback_data: `dev_view_${i}`
+    }
+  ]);
+  rows.push([
+    { text: "⬅️ К подписке", callback_data: "menu_my_sub" },
+    { text: "🏠 В меню", callback_data: "menu_home" }
+  ]);
+  return { inline_keyboard: rows };
+}
+
+function getDeviceActionKeyboard(idx, isEnabled) {
+  return {
+    inline_keyboard: [
+      [
+        { text: "✏️ Переименовать", callback_data: `dev_rename_${idx}` },
+        { text: isEnabled ? "🔒 Заблокировать" : "✅ Разблокировать", callback_data: `dev_toggle_${idx}` }
+      ],
+      [{ text: "🗑 Удалить устройство", callback_data: `dev_delete_${idx}` }],
+      [
+        { text: "⬅️ К устройствам", callback_data: "my_devices" },
+        { text: "🏠 В меню", callback_data: "menu_home" }
+      ]
+    ]
+  };
+}
+
 // ====== Отправка или редактирование сообщения в одном окне (с поддержкой фото) ======
 async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMode = "Markdown", photoUrl = null) {
   if (photoUrl) {
@@ -157,15 +215,19 @@ async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMo
         reply_markup: replyMarkup
       });
       if (editedMedia?.ok) return editedMedia;
-      await tgApi(token, "deleteMessage", { chat_id: chatId, message_id: messageId });
     }
-    return tgApi(token, "sendPhoto", {
+    const sentPhoto = await tgApi(token, "sendPhoto", {
       chat_id: chatId,
       photo: photoUrl,
       caption: text,
       parse_mode: parseMode,
       reply_markup: replyMarkup
     });
+    if (sentPhoto?.ok) {
+      if (messageId) await tgApi(token, "deleteMessage", { chat_id: chatId, message_id: messageId });
+      return sentPhoto;
+    }
+    // Fallback: если картинка недоступна, отправляем/редактируем текстом, чтобы бот не молчал
   }
 
   if (messageId) {
@@ -214,6 +276,67 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
     const chatId = message?.chat?.id || cb?.message?.chat?.id;
     const cbMessageId = cb?.message?.message_id || null;
     if (!from || !chatId) {
+      await appendWebhookLog(env, {
+        ok: false,
+        event: "missing_from_or_chat",
+        detail: JSON.stringify(update).slice(0, 300)
+      });
+      return new Response("OK", { status: 200 });
+    }
+
+    const tgId = from.id;
+    const username = from.username ? `@${from.username}` : "";
+    const displayName = from.first_name || username || `User ${tgId}`;
+    const subs = await getSubscriptions(env);
+    const userSub = findSubByTgUser(subs, from.username, tgId);
+
+    // 1. Обработка текстовых сообщений (состояние переименования устройства)
+    if (message?.text && !message.text.startsWith("/start")) {
+      const state = await getUserState(env, tgId);
+      if (state?.action === "rename_device" && userSub) {
+        const newLabel = message.text.trim().slice(0, 32);
+        const devices = normalizeSubDevices(userSub);
+        const dev = devices[state.deviceIndex];
+        if (dev && newLabel) {
+          dev.label = newLabel;
+          await saveSubscriptions(env, subs);
+          await clearUserState(env, tgId);
+          await renderScreen(
+            token,
+            chatId,
+            state.messageId || null,
+            `✅ Устройство переименовано в *${escapeTgMarkdown(newLabel)}*\n\n` +
+            `Статус: *${dev.enabled === false ? "Заблокировано 🔒" : "Активно ✅"}*\n` +
+            `Клиент: \`${escapeTgMarkdown(dev.ua || "—")}\``,
+            getDeviceActionKeyboard(state.deviceIndex, dev.enabled !== false)
+          );
+        }
+        return new Response("OK", { status: 200 });
+      }
+    }
+
+    // 2. Команда /start (поддержка реферальной ссылки /start ref_<id>)
+    if (message?.text && message.text.startsWith("/start")) {
+      await clearUserState(env, tgId);
+      const parts = message.text.trim().split(/\s+/);
+      const payload = parts[1] || "";
+      if (payload.startsWith("ref_") && !userSub) {
+        const refId = payload.replace(/^ref_/, "");
+        if (refId && String(refId) !== String(tgId)) {
+          await setUserState(env, tgId, { pending_referrer: refId });
+        }
+      }
+
+      const text = !userSub
+        ? `🚀 *${BRAND_NAME} — быстрый и безопасный VPN*\n\n` +
+          `• Высокая скорость без лишних настроек\n` +
+          `• До 5 устройств на одной подписке\n` +
+          `• Бонусные дни за приглашение друзей\n\n` +
+          `Нажмите *«Попробовать бесплатно»*, чтобы получить 3 дня:`
+        : `🚀 *${BRAND_NAME} — главное меню*\n\n` +
+          `Статус: *${userSub.enabled ? "Активна ✅" : "Отключена 🔒"}*\n` +
+          `Действует до: *${formatExpire(userSub.expire_at)}*`;
+
       const sent = await renderScreen(
         token,
         chatId,
@@ -221,7 +344,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
         text,
         getMainKeyboard(Boolean(userSub)),
         "Markdown",
-        `${origin}/image1.jpeg`
+        MENU_IMAGES.home
       );
       await appendWebhookLog(env, {
         ok: Boolean(sent?.ok),
@@ -247,7 +370,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           : `🚀 *${BRAND_NAME} — главное меню*\n\n` +
             `Статус: *${userSub.enabled ? "Активна ✅" : "Отключена 🔒"}*\n` +
             `Действует до: *${formatExpire(userSub.expire_at)}*`;
-        await renderScreen(token, chatId, cbMessageId, text, getMainKeyboard(Boolean(userSub)), "Markdown", `${origin}/image1.jpeg`);
+        await renderScreen(token, chatId, cbMessageId, text, getMainKeyboard(Boolean(userSub)), "Markdown", MENU_IMAGES.home);
       } else if (data === "menu_ref") {
         await clearUserState(env, tgId);
         const refCount = Number(userSub?.referrals_count || 0);
@@ -272,7 +395,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
             ]
           },
           "Markdown",
-          `${origin}/image2.jpeg`
+          MENU_IMAGES.ref
         );
       } else if (data === "menu_buy") {
         await clearUserState(env, tgId);
@@ -283,7 +406,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           `🛒 *Тарифы ${BRAND_NAME}*\n\nВыберите подходящий период:`,
           getPlansKeyboard(),
           "Markdown",
-          `${origin}/image3.jpeg`
+          MENU_IMAGES.buy
         );
       } else if (data === "menu_terms") {
         await clearUserState(env, tgId);
@@ -298,7 +421,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
             ]
           },
           "Markdown",
-          `${origin}/image4.jpeg`
+          MENU_IMAGES.terms
         );
       } else if (data.startsWith("buy_")) {
         const planId = data.replace(/^buy_/, "");
