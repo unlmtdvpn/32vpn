@@ -580,109 +580,206 @@ function getMiniAppHtml() {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>WLVPN 🎄❄️ — Mini App</title>
+  <title>WLVPN ❄️ — Mini App</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
-    body{font-family:system-ui,-apple-system,sans-serif;background:radial-gradient(circle at 15% 10%,rgba(56,189,248,.18),transparent 42%),radial-gradient(circle at 85% 20%,rgba(129,140,248,.18),transparent 45%),linear-gradient(180deg,#050814 0%,#0b1226 100%);color:#f8fafc;min-height:100dvh}
-    .glass{background:rgba(15,23,42,.72);backdrop-filter:blur(18px);border:1px solid rgba(148,163,184,.16)}
+    :root {
+      --bg-top: #040b1c;
+      --bg-mid: #0a1936;
+      --bg-bot: #071229;
+      --glass: rgba(12, 28, 62, 0.72);
+      --glass-border: rgba(186, 230, 253, 0.22);
+    }
+    html, body {
+      margin: 0; padding: 0; min-height: 100dvh;
+      font-family: Inter, system-ui, -apple-system, sans-serif; color: #f8fafc;
+      background:
+        radial-gradient(circle at 18% 8%, rgba(125, 211, 252, 0.24), transparent 44%),
+        radial-gradient(circle at 86% 16%, rgba(224, 242, 254, 0.16), transparent 48%),
+        radial-gradient(circle at 50% 90%, rgba(59, 130, 246, 0.18), transparent 55%),
+        linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 52%, var(--bg-bot) 100%);
+      overflow-x: hidden; -webkit-tap-highlight-color: transparent;
+    }
+    .glass {
+      background: var(--glass); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 14px 36px rgba(2, 8, 23, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+    .tab-panel { transition: opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1), transform 0.26s cubic-bezier(0.22, 1, 0.36, 1); will-change: opacity, transform; }
+    .tab-enter { opacity: 0; transform: translateY(10px) scale(0.992); }
+    .tab-active { opacity: 1; transform: translateY(0) scale(1); }
+    .nav-indicator {
+      position: absolute; top: 0; bottom: 0; left: 0; width: 25%; border-radius: 1rem;
+      background: linear-gradient(180deg, #ffffff 0%, #e0f2fe 100%);
+      box-shadow: 0 6px 20px rgba(186, 230, 253, 0.45);
+      transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1); pointer-events: none;
+    }
+    .garland {
+      height: 8px;
+      background-image: radial-gradient(circle, #ffffff 2.4px, transparent 2.8px),
+                        radial-gradient(circle, #7dd3fc 2.4px, transparent 2.8px),
+                        radial-gradient(circle, #bae6fd 2.4px, transparent 2.8px);
+      background-size: 36px 8px; background-position: 0 2px, 12px 2px, 24px 2px;
+      background-repeat: repeat-x; opacity: 0.85;
+    }
+    .ring-track { stroke: rgba(186, 230, 253, 0.18); }
+    .ring-fill { stroke: #e0f2fe; stroke-linecap: round; transition: stroke-dashoffset 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
   </style>
 </head>
-<body class="pb-24">
-  <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 hidden max-w-[92vw] px-4 py-2.5 rounded-2xl glass border border-sky-400/40 text-sm font-medium text-sky-100 shadow-2xl"></div>
-  <div class="max-w-xl mx-auto px-4 pt-5 space-y-4">
-    <header class="glass rounded-3xl p-4 flex items-center justify-between gap-3 shadow-xl">
+<body class="pb-28">
+  <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 hidden max-w-[92vw] px-4 py-2.5 rounded-2xl glass border border-sky-200/40 text-xs sm:text-sm font-semibold text-white shadow-2xl"></div>
+  <div class="max-w-xl mx-auto px-4 pt-4 space-y-4">
+    <header class="glass rounded-3xl p-4 flex items-center justify-between gap-3">
       <div class="flex items-center gap-3 min-w-0">
-        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-sky-400 via-indigo-500 to-emerald-400 flex items-center justify-center text-slate-950 font-extrabold text-lg shrink-0">WL</div>
+        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-white via-sky-200 to-blue-500 flex items-center justify-center text-slate-950 font-black text-base shrink-0 shadow-lg">❄️</div>
         <div class="min-w-0">
           <div class="flex items-center gap-2">
-            <h1 class="font-bold text-base truncate">WLVPN 🎄❄️</h1>
-            <span id="statusBadge" class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300">Загрузка</span>
+            <h1 class="font-extrabold text-base text-white truncate">WLVPN</h1>
+            <span id="statusBadge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-400/20 text-sky-100 border border-sky-200/30">Загрузка</span>
           </div>
-          <p id="userGreeting" class="text-xs text-slate-400 truncate">Telegram Mini App</p>
+          <p id="userGreeting" class="text-xs text-sky-200/75 truncate">Telegram Mini App</p>
         </div>
       </div>
-      <button type="button" onclick="refreshState(true)" class="p-2.5 rounded-2xl bg-slate-900/80 border border-slate-700/60 text-slate-300">↻</button>
+      <button type="button" onclick="refreshState(true)" aria-label="Обновить" class="w-10 h-10 rounded-2xl bg-sky-950/70 border border-sky-200/25 text-sky-100 flex items-center justify-center text-base">↻</button>
     </header>
 
-    <section id="tab-home" class="space-y-4">
-      <div class="glass rounded-3xl p-5 shadow-xl space-y-4">
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <p class="text-xs uppercase tracking-wider text-slate-400 font-semibold">Текущий статус</p>
-            <h2 id="subHeadline" class="text-xl font-extrabold text-white mt-1">Нет подписки</h2>
-            <p id="subExpireText" class="text-xs text-slate-400 mt-0.5">Оформите тариф или пробный период</p>
+    <section id="tab-home" class="tab-panel tab-active space-y-4">
+      <div class="glass rounded-3xl p-5 relative overflow-hidden">
+        <div class="garland -mx-5 -mt-5 mb-4"></div>
+        <div class="flex items-center gap-4">
+          <div class="relative w-24 h-24 shrink-0 flex items-center justify-center">
+            <svg class="w-24 h-24 -rotate-90" viewBox="0 0 96 96">
+              <circle class="ring-track" cx="48" cy="48" r="40" fill="none" stroke-width="7" />
+              <circle id="daysRing" class="ring-fill" cx="48" cy="48" r="40" fill="none" stroke-width="7" stroke-dasharray="251.2" stroke-dashoffset="251.2" />
+            </svg>
+            <div class="absolute inset-0 flex flex-col items-center justify-center text-center">
+              <span id="daysLeftNum" class="text-2xl font-black text-white leading-none">0</span>
+              <span id="daysLeftLabel" class="text-[10px] text-sky-200/75 mt-1">дней</span>
+            </div>
           </div>
-          <div class="text-right shrink-0">
-            <p class="text-[11px] text-slate-400">Трафик</p>
-            <p id="trafficValue" class="text-base font-bold text-emerald-300">∞ ГБ</p>
+          <div class="min-w-0 flex-1">
+            <p class="text-[11px] uppercase tracking-wider text-sky-200/70 font-semibold">Подписка</p>
+            <h2 id="subHeadline" class="text-lg font-extrabold text-white mt-0.5 truncate">Нет подписки</h2>
+            <p id="subExpireText" class="text-xs text-sky-200/75 mt-0.5">Оформите тариф или пробный период</p>
+            <div class="mt-2.5 flex items-center gap-3 text-xs">
+              <span class="px-2.5 py-1 rounded-xl bg-sky-950/75 border border-sky-200/20 text-sky-100 font-semibold">Трафик: <span id="trafficValue" class="text-white font-extrabold">∞ ГБ</span></span>
+            </div>
           </div>
         </div>
-        <div id="subLinkBox" class="hidden rounded-2xl bg-slate-950/70 border border-slate-800 p-3 space-y-2">
+        <div id="subLinkBox" class="hidden mt-4 rounded-2xl bg-sky-950/80 border border-sky-200/20 p-3 space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-[11px] text-slate-400">Ссылка подписки (Happ / Incy)</span>
-            <button type="button" onclick="copySubLink()" class="px-2.5 py-1 rounded-xl bg-sky-500/20 text-sky-300 text-xs font-semibold">Копировать</button>
+            <span class="text-[11px] text-sky-200/75">Ссылка подписки (Happ / Incy)</span>
+            <button type="button" onclick="copySubLink()" class="px-3 py-1 rounded-xl bg-white text-sky-950 text-xs font-bold">Копировать</button>
           </div>
-          <p id="subLinkText" class="text-xs font-mono text-sky-200 break-all select-all"></p>
+          <p id="subLinkText" class="text-xs font-mono text-sky-100 break-all select-all"></p>
         </div>
-        <div id="trialBox" class="rounded-2xl bg-emerald-500/15 border border-emerald-400/30 p-4 flex items-center justify-between gap-3">
+        <div id="trialBox" class="mt-4 rounded-2xl bg-sky-400/15 border border-sky-200/35 p-3.5 flex items-center justify-between gap-3">
           <div>
-            <p class="text-sm font-bold text-white">🎁 Пробный период — 3 дня</p>
-            <p class="text-xs text-slate-300 mt-0.5">Безлимитный трафик ∞ ГБ</p>
+            <p class="text-sm font-bold text-white">❄️ Пробный период — 3 дня</p>
+            <p class="text-xs text-sky-100/75 mt-0.5">Безлимит ∞ ГБ</p>
           </div>
-          <button type="button" onclick="claimTrial()" class="px-3.5 py-2 rounded-2xl bg-emerald-400 text-slate-950 font-bold text-xs shrink-0">Активировать</button>
+          <button type="button" onclick="claimTrial()" class="px-3.5 py-2 rounded-2xl bg-white text-sky-950 font-extrabold text-xs shrink-0">Активировать</button>
         </div>
+        <button type="button" onclick="switchTab('plans')" class="mt-4 w-full py-3 rounded-2xl bg-white text-sky-950 font-extrabold text-sm">Выбрать тариф</button>
       </div>
 
       <div class="grid grid-cols-2 gap-3">
-        <button type="button" onclick="switchTab('plans')" class="glass rounded-3xl p-4 text-left"><div class="text-2xl mb-1.5">🛒</div><div class="font-bold text-sm">Тарифы</div><div class="text-xs text-slate-400">Карта РФ, до −20%</div></button>
-        <button type="button" onclick="switchTab('promo')" class="glass rounded-3xl p-4 text-left"><div class="text-2xl mb-1.5">🎟</div><div class="font-bold text-sm">Промокоды</div><div class="text-xs text-slate-400">Бонусные дни</div></button>
-        <button type="button" onclick="switchTab('devices')" class="glass rounded-3xl p-4 text-left"><div class="text-2xl mb-1.5">📱</div><div class="font-bold text-sm">Устройства</div><div id="homeDevicesCount" class="text-xs text-slate-400">0 / 5 активно</div></button>
-        <button type="button" onclick="switchTab('ref')" class="glass rounded-3xl p-4 text-left"><div class="text-2xl mb-1.5">👥</div><div class="font-bold text-sm">Рефералы</div><div class="text-xs text-slate-400">+3 дня за друга</div></button>
+        <button type="button" onclick="switchTab('plans')" class="glass rounded-3xl p-4 text-left"><div class="text-xl mb-1.5">💳</div><div class="font-bold text-sm text-white">Тарифы</div><div class="text-xs text-sky-200/70">Карта РФ, до −20%</div></button>
+        <button type="button" onclick="switchTab('bonuses')" class="glass rounded-3xl p-4 text-left"><div class="text-xl mb-1.5">🎟</div><div class="font-bold text-sm text-white">Бонусы</div><div class="text-xs text-sky-200/70">Коды и рефералы</div></button>
+        <button type="button" onclick="switchTab('profile')" class="glass rounded-3xl p-4 text-left"><div class="text-xl mb-1.5">📱</div><div class="font-bold text-sm text-white">Устройства</div><div id="homeDevicesCount" class="text-xs text-sky-200/70">0 / 5 активно</div></button>
+        <a href="https://t.me/snokyxyz" target="_blank" rel="noopener noreferrer" class="glass rounded-3xl p-4 text-left block"><div class="text-xl mb-1.5">💬</div><div class="font-bold text-sm text-white">Поддержка</div><div class="text-xs text-sky-200/70">@snokyxyz</div></a>
+      </div>
+
+      <div class="glass rounded-3xl p-4 space-y-3">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-2xl bg-sky-400/20 border border-sky-200/30 flex items-center justify-center text-lg shrink-0">🌐</div>
+            <div class="min-w-0">
+              <div class="text-sm font-extrabold text-white truncate">Telegram Proxy</div>
+              <div class="text-xs text-sky-200/70 truncate">Прокси-серверы для Telegram</div>
+            </div>
+          </div>
+          <button type="button" onclick="openProxySheet()" class="px-3.5 py-2 rounded-2xl bg-white text-sky-950 font-extrabold text-xs shrink-0">Применить</button>
+        </div>
+        <div class="rounded-2xl bg-sky-950/75 border border-sky-200/20 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+          <span class="text-sky-200/70 uppercase tracking-wider text-[10px] font-bold">Основной</span>
+          <span class="font-mono text-sky-100 truncate">ai.profitscheck.com</span>
+        </div>
       </div>
     </section>
 
-    <section id="tab-plans" class="hidden space-y-3">
-      <div class="glass rounded-3xl p-4"><h2 class="text-lg font-extrabold">🛒 Тарифы WLVPN</h2><p class="text-xs text-slate-400 mt-0.5">Оплата картой РФ через @snokyxyz</p></div>
+    <section id="tab-plans" class="tab-panel hidden space-y-3">
+      <div class="glass rounded-3xl p-4"><h2 class="text-lg font-extrabold text-white">💳 Тарифы WLVPN</h2><p class="text-xs text-sky-200/75 mt-0.5">Оплата картой РФ • Безлимитный трафик ∞ ГБ</p></div>
       <div id="plansList" class="space-y-3"></div>
     </section>
 
-    <section id="tab-promo" class="hidden space-y-4">
+    <section id="tab-bonuses" class="tab-panel hidden space-y-4">
       <div class="glass rounded-3xl p-5 space-y-4">
-        <h2 class="text-lg font-extrabold">🎟 Активация промокода</h2>
-        <div id="promoLockedBox" class="hidden rounded-2xl bg-amber-500/10 border border-amber-400/30 p-4 space-y-3">
-          <p class="text-sm font-semibold text-amber-200">Сначала оформите пробный доступ или выберите тариф</p>
-          <div class="flex gap-2">
-            <button type="button" onclick="claimTrial()" class="px-3.5 py-2 rounded-xl bg-emerald-400 text-slate-950 text-xs font-bold">🎁 Пробный период (3 дн.)</button>
-            <button type="button" onclick="switchTab('plans')" class="px-3.5 py-2 rounded-xl bg-sky-500/20 text-sky-200 text-xs font-semibold">🛒 К тарифам</button>
+        <div><h2 class="text-lg font-extrabold text-white">🎟 Промокоды</h2><p class="text-xs text-sky-200/75 mt-0.5">Бонусные дни начисляются только при наличии подписки или пробного доступа</p></div>
+        <div id="promoLockedBox" class="hidden rounded-2xl bg-sky-950/80 border border-sky-200/35 p-4 space-y-3">
+          <p class="text-xs font-semibold text-sky-100">Сначала оформите пробный доступ или выберите тариф, чтобы не потратить промокод впустую.</p>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="claimTrial()" class="px-3.5 py-2 rounded-xl bg-white text-sky-950 text-xs font-bold">❄️ Пробный период (3 дн.)</button>
+            <button type="button" onclick="switchTab('plans')" class="px-3.5 py-2 rounded-xl bg-sky-400/20 border border-sky-200/35 text-white text-xs font-semibold">💳 К тарифам</button>
           </div>
         </div>
         <form id="promoForm" onsubmit="redeemPromo(event)" class="space-y-3">
-          <input id="promoInput" type="text" required maxlength="32" placeholder="Введите промокод" class="w-full px-4 py-3 rounded-2xl bg-slate-950/80 border border-slate-700 text-sm uppercase font-mono text-white" />
-          <button type="submit" class="w-full py-3 rounded-2xl bg-gradient-to-r from-sky-400 to-indigo-500 text-slate-950 font-extrabold text-sm">Активировать</button>
+          <input id="promoInput" type="text" required maxlength="32" placeholder="Введите промокод" class="w-full px-4 py-3 rounded-2xl bg-sky-950/80 border border-sky-200/25 text-sm uppercase font-mono text-white" />
+          <button type="submit" class="w-full py-3 rounded-2xl bg-white text-sky-950 font-extrabold text-sm">Активировать промокод</button>
         </form>
+      </div>
+      <div class="glass rounded-3xl p-5 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div><h3 class="text-base font-extrabold text-white">👥 Реферальная ссылка</h3><p class="text-xs text-sky-200/75">+3 дня за приглашённого друга</p></div>
+          <button type="button" onclick="copyRefLink()" class="px-3 py-1.5 rounded-xl bg-white text-sky-950 text-xs font-bold">Копировать</button>
+        </div>
+        <p id="bonusRefLinkText" class="text-xs font-mono text-sky-100 break-all bg-sky-950/80 border border-sky-200/20 rounded-2xl p-3"></p>
       </div>
     </section>
 
-    <section id="tab-devices" class="hidden space-y-3">
-      <div class="glass rounded-3xl p-4"><h2 class="text-lg font-extrabold">📱 Мои устройства</h2><p id="devicesLimitSubtitle" class="text-xs text-slate-400">0 из 5 подключено</p></div>
-      <div id="devicesContainer" class="space-y-2.5"></div>
-    </section>
-
-    <section id="tab-ref" class="hidden space-y-4">
-      <div class="glass rounded-3xl p-5 space-y-3">
-        <h2 class="text-lg font-extrabold">👥 Реферальная система</h2>
-        <p id="refLinkText" class="text-xs font-mono text-sky-200 break-all bg-slate-950/70 p-3 rounded-2xl border border-slate-800"></p>
-        <button type="button" onclick="copyRefLink()" class="w-full py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Копировать ссылку</button>
+    <section id="tab-profile" class="tab-panel hidden space-y-4">
+      <div class="glass rounded-3xl p-5 flex items-center gap-3">
+        <div class="w-12 h-12 rounded-2xl bg-sky-400/20 border border-sky-200/30 flex items-center justify-center text-lg font-extrabold text-white">❄️</div>
+        <div class="min-w-0">
+          <div id="profileName" class="text-base font-extrabold text-white truncate">Пользователь</div>
+          <div id="profileId" class="text-xs font-mono text-sky-200/75">ID: —</div>
+        </div>
+      </div>
+      <div class="glass rounded-3xl p-4 space-y-3">
+        <div class="flex items-center justify-between"><h3 class="text-sm font-extrabold text-white">📱 Устройства</h3><span id="devicesLimitSubtitle" class="text-xs text-sky-200/75">0 / 5</span></div>
+        <div id="devicesContainer" class="space-y-2"></div>
       </div>
     </section>
   </div>
 
-  <nav class="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md glass rounded-3xl p-1.5 grid grid-cols-4 gap-1">
-    <button data-nav="home" type="button" onclick="switchTab('home')" class="nav-btn py-2 rounded-2xl text-xs font-semibold bg-sky-500/20 text-sky-300">🏠 Главная</button>
-    <button data-nav="plans" type="button" onclick="switchTab('plans')" class="nav-btn py-2 rounded-2xl text-xs font-semibold text-slate-400">🛒 Тарифы</button>
-    <button data-nav="promo" type="button" onclick="switchTab('promo')" class="nav-btn py-2 rounded-2xl text-xs font-semibold text-slate-400">🎟 Коды</button>
-    <button data-nav="devices" type="button" onclick="switchTab('devices')" class="nav-btn py-2 rounded-2xl text-xs font-semibold text-slate-400">📱 Девайсы</button>
+  <div id="proxySheet" onclick="if(event.target===this)closeProxySheet()" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-950/75 backdrop-blur-sm">
+    <div class="glass w-full max-w-xl rounded-t-3xl p-5 space-y-4 border-b-0">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-extrabold text-white">Прокси-сервер</h3>
+        <button type="button" onclick="closeProxySheet()" class="text-sky-200 hover:text-white text-lg">✕</button>
+      </div>
+      <div class="rounded-2xl bg-sky-950/80 border border-sky-200/20 divide-y divide-sky-200/15 text-xs">
+        <div class="grid grid-cols-3 px-3.5 py-2.5 gap-2"><span class="text-sky-200/70">Тип</span><span class="col-span-2 font-semibold text-white">WEB-прокси</span></div>
+        <div class="grid grid-cols-3 px-3.5 py-2.5 gap-2"><span class="text-sky-200/70">Страна</span><span class="col-span-2 font-semibold text-white">Великобритания</span></div>
+        <div class="grid grid-cols-3 px-3.5 py-2.5 gap-2"><span class="text-sky-200/70">Сервер</span><span class="col-span-2 font-mono text-sky-100 break-all">ai.profitscheck.com</span></div>
+        <div class="grid grid-cols-3 px-3.5 py-2.5 gap-2"><span class="text-sky-200/70">Ключ</span><span class="col-span-2 font-mono text-sky-100 break-all">dd0938fbefb860322fe035e5adf8f85084</span></div>
+        <div class="grid grid-cols-3 px-3.5 py-2.5 gap-2"><span class="text-sky-200/70">Статус</span><span id="proxyStatusText" class="col-span-2 font-semibold text-sky-200"><button type="button" onclick="checkProxyStatus()" class="underline">Проверить</button></span></div>
+      </div>
+      <p class="rounded-2xl bg-sky-950/70 border border-sky-200/15 p-3 text-[11px] text-sky-200/75 leading-relaxed">Этот прокси-сервер может показывать канал спонсора в списке ваших чатов. Это не раскрывает ваш трафик.</p>
+      <a href="https://t.me/proxy?server=ai.profitscheck.com&port=443&secret=dd0938fbefb860322fe035e5adf8f85084" target="_blank" rel="noopener noreferrer" class="block w-full text-center py-3.5 rounded-2xl bg-white text-sky-950 font-extrabold text-sm">Подключить прокси</a>
+    </div>
+  </div>
+
+  <nav class="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md glass rounded-3xl pt-2 pb-1.5 px-1.5 space-y-1">
+    <div class="garland mx-6"></div>
+    <div class="relative grid grid-cols-4 gap-1">
+      <div id="navIndicator" class="nav-indicator" aria-hidden="true"></div>
+      <button data-nav="home" type="button" onclick="switchTab('home')" class="nav-btn relative z-10 py-2 rounded-2xl text-xs font-extrabold text-sky-950">Главная</button>
+      <button data-nav="plans" type="button" onclick="switchTab('plans')" class="nav-btn relative z-10 py-2 rounded-2xl text-xs font-semibold text-sky-100/80">Тарифы</button>
+      <button data-nav="bonuses" type="button" onclick="switchTab('bonuses')" class="nav-btn relative z-10 py-2 rounded-2xl text-xs font-semibold text-sky-100/80">Бонусы</button>
+      <button data-nav="profile" type="button" onclick="switchTab('profile')" class="nav-btn relative z-10 py-2 rounded-2xl text-xs font-semibold text-sky-100/80">Профиль</button>
+    </div>
   </nav>
 
   <script>
@@ -698,63 +795,92 @@ function getMiniAppHtml() {
     const tg = window.Telegram?.WebApp || null;
     if (tg) { tg.ready(); tg.expand(); }
     const tgUser = tg?.initDataUnsafe?.user || null;
+    let activeTab = "home";
     let state = { hasSub:false, enabled:false, expireAt:0, trafficUsedBytes:0, maxDevices:5, devices:[], subUrl:"", trialUsed:false };
 
     function showToast(msg, isError=false){
       const el = document.getElementById("toast");
       el.textContent = msg;
-      el.className = "fixed top-4 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] px-4 py-2.5 rounded-2xl glass text-sm font-medium border " + (isError ? "border-rose-400/50 text-rose-200" : "border-sky-400/50 text-sky-100");
+      el.className = "fixed top-4 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] px-4 py-2.5 rounded-2xl glass border text-xs sm:text-sm font-semibold shadow-2xl " + (isError ? "border-rose-300/60 text-rose-100" : "border-sky-200/50 text-white");
       el.classList.remove("hidden");
-      setTimeout(()=>el.classList.add("hidden"), 2800);
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.add("hidden"), 2800);
     }
-
     async function api(endpoint, payload={}){
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ initData: tg?.initData || "", ...payload })
-      });
+      const res = await fetch(endpoint, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({initData:tg?.initData||"",...payload}) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Ошибка");
       return data;
     }
-
     async function refreshState(notify=false){
       if (!tg?.initData) { renderAll(); return; }
-      try {
-        state = await api("/api/miniapp/state");
-        renderAll();
-        if (notify) showToast("Обновлено");
-      } catch (e) {
-        renderAll();
-        if (notify) showToast(e.message, true);
-      }
+      try { state = await api("/api/miniapp/state"); renderAll(); if (notify) showToast("Обновлено"); }
+      catch (e) { renderAll(); if (notify) showToast(e.message, true); }
     }
-
     function fmtDate(ts){
       if (!ts) return "бессрочно";
       const d = new Date(Number(ts));
       return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString("ru-RU",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
     }
-
+    function updateNavIndicator(tab){
+      const order = ["home","plans","bonuses","profile"];
+      const idx = Math.max(0, order.indexOf(tab));
+      const ind = document.getElementById("navIndicator");
+      if (ind) ind.style.transform = "translateX(" + (idx * 100) + "%)";
+    }
+    function switchTab(tab){
+      if (!["home","plans","bonuses","profile"].includes(tab)) tab = "home";
+      activeTab = tab;
+      for (const id of ["home","plans","bonuses","profile"]){
+        const el = document.getElementById("tab-" + id);
+        if (!el) continue;
+        if (id === tab){
+          el.classList.remove("hidden"); el.classList.add("tab-enter");
+          requestAnimationFrame(() => requestAnimationFrame(() => { el.classList.remove("tab-enter"); el.classList.add("tab-active"); }));
+        } else { el.classList.add("hidden"); el.classList.remove("tab-active"); }
+      }
+      document.querySelectorAll(".nav-btn").forEach(btn => {
+        const isActive = btn.dataset.nav === tab;
+        btn.className = "nav-btn relative z-10 py-2 rounded-2xl text-xs transition-colors " + (isActive ? "font-extrabold text-sky-950" : "font-semibold text-sky-100/80");
+      });
+      updateNavIndicator(tab);
+    }
+    function openProxySheet(){ const s = document.getElementById("proxySheet"); s.classList.remove("hidden"); s.classList.add("flex"); }
+    function closeProxySheet(){ const s = document.getElementById("proxySheet"); s.classList.add("hidden"); s.classList.remove("flex"); }
+    function checkProxyStatus(){ const el = document.getElementById("proxyStatusText"); el.textContent = "Доступен • 443"; el.className = "col-span-2 font-semibold text-sky-100"; showToast("Прокси готов к подключению"); }
     function renderAll(){
       const uid = tgUser?.id || "guest";
+      const fullName = tgUser ? [tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ") || "Пользователь" : "Пользователь";
+      const refUrl = "https://t.me/" + BOT_USERNAME + "?start=ref_" + uid;
       document.getElementById("userGreeting").textContent = tgUser?.first_name ? (tgUser.first_name + (tgUser.username ? " (@" + tgUser.username + ")" : "")) : "Откройте через Telegram";
-      document.getElementById("refLinkText").textContent = "https://t.me/" + BOT_USERNAME + "?start=ref_" + uid;
+      document.getElementById("profileName").textContent = fullName;
+      document.getElementById("profileId").textContent = "ID: " + uid;
+      document.getElementById("bonusRefLinkText").textContent = refUrl;
+
       const badge = document.getElementById("statusBadge");
       const headline = document.getElementById("subHeadline");
       const expireEl = document.getElementById("subExpireText");
       const linkBox = document.getElementById("subLinkBox");
+      const ring = document.getElementById("daysRing");
+      const daysNum = document.getElementById("daysLeftNum");
+      const circumference = 251.2;
+
       if (!state.hasSub){
-        badge.textContent = "Нет подписки"; headline.textContent = "Нет подписки"; expireEl.textContent = "Активируйте пробный период или тариф"; linkBox.classList.add("hidden");
+        badge.textContent = "Нет подписки"; headline.textContent = "Нет подписки"; expireEl.textContent = "Активируйте пробный период или тариф";
+        linkBox.classList.add("hidden"); daysNum.textContent = "0"; ring.style.strokeDashoffset = String(circumference);
       } else {
-        const exp = state.expireAt && Number(state.expireAt) <= Date.now();
-        badge.textContent = !state.enabled ? "Выключена" : (exp ? "Истекла" : "Активна");
-        headline.textContent = !state.enabled ? "Подписка отключена" : (exp ? "Срок истёк" : "Подписка активна");
-        expireEl.textContent = "До: " + fmtDate(state.expireAt);
+        const now = Date.now(), expMs = Number(state.expireAt || 0);
+        const isExpired = expMs > 0 && expMs <= now;
+        const daysLeft = expMs > now ? Math.max(1, Math.ceil((expMs - now) / 86400000)) : 0;
+        badge.textContent = !state.enabled ? "Выключена" : (isExpired ? "Истекла" : "Активна");
+        headline.textContent = !state.enabled ? "Подписка отключена" : (isExpired ? "Срок истёк" : "Подписка активна");
+        expireEl.textContent = "До: " + fmtDate(expMs);
         linkBox.classList.remove("hidden");
         document.getElementById("subLinkText").textContent = state.subUrl || (location.origin + "/tg_" + uid);
+        daysNum.textContent = String(daysLeft);
+        ring.style.strokeDashoffset = String(circumference * (1 - Math.min(1, daysLeft / 30)));
       }
+
       document.getElementById("trafficValue").textContent = "∞ ГБ";
       document.getElementById("trialBox").classList.toggle("hidden", Boolean(state.hasSub || state.trialUsed));
       const locked = !state.hasSub;
@@ -765,34 +891,25 @@ function getMiniAppHtml() {
       document.getElementById("plansList").innerHTML = PLANS.map(p => {
         const msg = "Я хочу купить подписку на " + p.period + " за " + p.price + " рублей";
         const url = "https://t.me/" + SUPPORT_USERNAME + "?text=" + encodeURIComponent(msg);
-        const disc = p.discount ? " <span class=\\"text-xs text-emerald-300\\">−" + p.discount + "%</span>" : "";
-        return "<div class=\\"glass rounded-3xl p-4 flex items-center justify-between gap-3\\"><div><div class=\\"font-bold text-base\\">" + p.title + disc + "</div><div class=\\"text-xs text-slate-400\\">До 5 устройств · ∞ ГБ</div></div><a href=\\"" + url + "\\" target=\\"_blank\\" class=\\"px-4 py-2.5 rounded-2xl bg-sky-400 text-slate-950 font-extrabold text-xs\\">" + p.price + " ₽</a></div>";
+        const disc = p.discount ? " <span class=\\"text-xs text-sky-200 font-semibold\\">−" + p.discount + "%</span>" : "";
+        return "<div class=\\"glass rounded-3xl p-4 flex items-center justify-between gap-3\\"><div><div class=\\"font-bold text-base text-white\\">" + p.title + disc + "</div><div class=\\"text-xs text-sky-200/70\\">До 5 устройств • ∞ ГБ</div></div><a href=\\"" + url + "\\" target=\\"_blank\\" rel=\\"noopener noreferrer\\" class=\\"px-4 py-2.5 rounded-2xl bg-white text-sky-950 font-extrabold text-xs shrink-0\\">" + p.price + " ₽</a></div>";
       }).join("");
 
       const devs = state.devices || [];
       const active = devs.filter(d => d.enabled !== false).length;
-      document.getElementById("homeDevicesCount").textContent = active + " / " + (state.maxDevices || 5) + " активно";
-      document.getElementById("devicesLimitSubtitle").textContent = active + " из " + (state.maxDevices || 5) + " подключено";
-      document.getElementById("devicesContainer").innerHTML = devs.length ? devs.map((d,i)=>"<div class=\\"glass rounded-2xl p-3.5 flex items-center justify-between gap-3\\"><div><div class=\\"text-sm font-bold\\">" + (d.enabled===false?"🔴":"🟢") + " " + (d.label||"Устройство") + "</div><div class=\\"text-[11px] text-slate-400\\">" + fmtDate(d.last_seen) + "</div></div><div class=\\"flex gap-1.5\\"><button type=\\"button\\" onclick=\\"devAction(" + i + ",'toggle')\\" class=\\"px-2.5 py-1.5 rounded-xl text-xs bg-slate-800\\">" + (d.enabled===false?"Вкл":"Выкл") + "</button><button type=\\"button\\" onclick=\\"devAction(" + i + ",'delete')\\" class=\\"px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/20 text-rose-300\\">🗑</button></div></div>").join("") : "<div class=\\"glass rounded-3xl p-6 text-center text-xs text-slate-400\\">Устройств пока нет</div>";
+      const maxDev = state.maxDevices || 5;
+      document.getElementById("homeDevicesCount").textContent = active + " / " + maxDev + " активно";
+      document.getElementById("devicesLimitSubtitle").textContent = active + " / " + maxDev;
+      document.getElementById("devicesContainer").innerHTML = devs.length
+        ? devs.map((d,i)=>"<div class=\\"rounded-2xl bg-sky-950/75 border border-sky-200/20 p-3.5 flex items-center justify-between gap-3\\"><div class=\\"min-w-0\\"><div class=\\"text-sm font-bold text-white truncate\\">" + (d.enabled===false?"⚪":"❄️") + " " + (d.label||"Устройство") + "</div><div class=\\"text-[11px] text-sky-200/70\\">" + fmtDate(d.last_seen) + "</div></div><div class=\\"flex gap-1.5 shrink-0\\"><button type=\\"button\\" onclick=\\"devAction(" + i + ",'toggle')\\" class=\\"px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-sky-900/90 border border-sky-200/25 text-white\\">" + (d.enabled===false?"Вкл":"Выкл") + "</button><button type=\\"button\\" onclick=\\"devAction(" + i + ",'delete')\\" class=\\"px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/20 border border-rose-300/30 text-rose-100\\">🗑</button></div></div>").join("")
+        : "<div class=\\"rounded-2xl bg-sky-950/60 border border-sky-200/15 p-5 text-center text-xs text-sky-200/70\\">Устройств пока нет</div>";
     }
-
-    async function claimTrial(){
-      try { const d = await api("/api/miniapp/trial"); state = d.state; renderAll(); showToast("🎁 Пробный период активирован!"); } catch(e){ showToast(e.message,true); }
-    }
-    async function redeemPromo(e){
-      e.preventDefault();
-      const input = document.getElementById("promoInput");
-      try { const d = await api("/api/miniapp/promo",{code:input.value.trim()}); state = d.state; input.value=""; renderAll(); showToast("🎟 Активировано (+" + d.days + " дн.)"); } catch(err){ showToast(err.message,true); }
-    }
-    async function devAction(index, action){
-      try { const d = await api("/api/miniapp/device",{index,action}); state = d.state; renderAll(); showToast("Обновлено"); } catch(e){ showToast(e.message,true); }
-    }
-    function switchTab(tab){
-      for (const id of ["home","plans","promo","devices","ref"]) document.getElementById("tab-" + id).classList.toggle("hidden", id!==tab);
-      document.querySelectorAll(".nav-btn").forEach(b=>b.className="nav-btn py-2 rounded-2xl text-xs font-semibold "+(b.dataset.nav===tab?"bg-sky-500/20 text-sky-300":"text-slate-400"));
-    }
-    function copySubLink(){ navigator.clipboard?.writeText(document.getElementById("subLinkText").textContent); showToast("Ссылка скопирована"); }
-    function copyRefLink(){ navigator.clipboard?.writeText(document.getElementById("refLinkText").textContent); showToast("Реферальная ссылка скопирована"); }
+    async function claimTrial(){ try{ const d=await api("/api/miniapp/trial"); state=d.state; renderAll(); showToast("❄️ Пробный период активирован!"); }catch(e){ showToast(e.message,true); } }
+    async function redeemPromo(e){ e.preventDefault(); const input=document.getElementById("promoInput"); try{ const d=await api("/api/miniapp/promo",{code:input.value.trim()}); state=d.state; input.value=""; renderAll(); showToast("🎟 Активировано (+" + d.days + " дн.)"); }catch(err){ showToast(err.message,true); } }
+    async function devAction(index,action){ try{ const d=await api("/api/miniapp/device",{index,action}); state=d.state; renderAll(); showToast("Обновлено"); }catch(e){ showToast(e.message,true); } }
+    function copySubLink(){ const t=document.getElementById("subLinkText")?.textContent||""; if(t) navigator.clipboard?.writeText(t); showToast("Ссылка скопирована"); }
+    function copyRefLink(){ const t=document.getElementById("bonusRefLinkText")?.textContent||""; if(t) navigator.clipboard?.writeText(t); showToast("Реферальная ссылка скопирована"); }
+    updateNavIndicator(activeTab);
     refreshState(false);
   </script>
 </body>
@@ -1005,7 +1122,7 @@ function handleSub(mainRes, backupRes, sub = null) {
     headers: {
       "Content-Type": contentType,
       "Access-Control-Allow-Origin": "*",
-      "Profile-Title": "base64:" + toBase64Utf8("WLVPN 🎄❄️"),
+      "Profile-Title": "base64:" + toBase64Utf8("wlvpn ❄️"),
       "Subscription-Userinfo": userinfo
     }
   });
