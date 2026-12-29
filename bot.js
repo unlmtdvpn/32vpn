@@ -457,6 +457,18 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           dev.label = newLabel;
           await saveSubscriptions(env, subs);
           await clearUserState(env, tgId);
+          await renderScreen(
+            token,
+            chatId,
+            state.messageId || null,
+            `✅ Устройство переименовано в *${escapeTgMarkdown(newLabel)}*.`,
+            getDeviceActionKeyboard(state.deviceIndex, dev.enabled !== false)
+          );
+          return new Response("OK", { status: 200 });
+        }
+      }
+    }
+
     // 2. Команда /start и /admin
     if (message?.text && message.text.startsWith("/admin")) {
       if (!isBotAdmin(from)) {
