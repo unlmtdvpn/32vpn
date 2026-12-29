@@ -1,3 +1,4 @@
+```javascript
 export const BOT_PLANS = [
   { id: "1m", title: "1 месяц", period: "1 месяц", days: 30, price: 120, discount: 0 },
   { id: "3m", title: "3 месяца", period: "3 месяца", days: 90, price: 342, discount: 5 },
@@ -18,7 +19,7 @@ export const TELEGRAM_PROXY = {
   country: "Великобритания",
   server: "ai.profitscheck.com",
   secret: "dd0938fbefb860322fe035e5adf8f85084",
-  url: "https://t.me/proxy?server=ai.profitscheck.com&port=443&secret=dd0938fbefb860322fe035e5adf8f85084"
+  webUrl: "https://vpn.snokyhosting.space/app"
 };
 
 const TG_STATE_PREFIX = "tg_state_";
@@ -169,20 +170,29 @@ function getMainKeyboard(hasSub) {
       ? []
       : [[{ text: `🎁 Пробный период (${TRIAL_DAYS} дн.)`, callback_data: "claim_trial" }]]),
     [
-      { text: "💬 Поддержка", url: `https://t.me/${TG_SUPPORT_USERNAME}` },
-      { text: "📄 Соглашение", callback_data: "menu_terms" }
+function getPlansKeyboard() {
+  return {
+    inline_keyboard: [
+      ...BOT_PLANS.map(p => [{ text: `${p.title} — ${p.price} ₽`, callback_data: `buy_${p.id}` }]),
+      [{ text: "⬅️ Назад", callback_data: "menu_main" }]
     ]
-  ];
-  if (hasSub) {
-    rows.splice(1, 0, [{ text: "📱 Мои устройства", callback_data: "menu_devices" }]);
-  }
-  return { inline_keyboard: rows };
+  };
 }
 
 function getProxyKeyboard() {
   return {
     inline_keyboard: [
-      [{ text: "🔌 Подключить прокси", url: TELEGRAM_PROXY.url }],
+      [{ text: "✅ Применить WEB-прокси", callback_data: "apply_proxy" }],
+      [{ text: "⬅️ Назад", callback_data: "menu_main" }]
+    ]
+  };
+}
+
+function getMySubKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: "📱 Мои устройства", callback_data: "menu_devices" }],
+      [{ text: "🛒 Продлить тариф", callback_data: "menu_plans" }],
       [{ text: "⬅️ Назад", callback_data: "menu_main" }]
     ]
   };
@@ -983,6 +993,21 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
         return new Response("OK", { status: 200 });
       }
 
+      if (data === "apply_proxy") {
+        await renderScreen(
+          token,
+          chatId,
+          messageId,
+          `✅ *WEB-прокси применён*\n\n` +
+            `Сервер: \`${escapeTgMarkdown(TELEGRAM_PROXY.server)}\`\n` +
+            `Страна: *${escapeTgMarkdown(TELEGRAM_PROXY.country)}*`,
+          { inline_keyboard: [[{ text: "⬅️ В меню", callback_data: "menu_main" }]] },
+          null,
+          logFn
+        );
+        return new Response("OK", { status: 200 });
+      }
+
       if (data === "menu_terms") {
         await renderScreen(
           token,
@@ -1230,3 +1255,4 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
     return new Response("OK", { status: 200 });
   }
 }
+```
