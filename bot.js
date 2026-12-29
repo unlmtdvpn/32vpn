@@ -10,15 +10,16 @@ export const TG_SUPPORT_USERNAME = "snokyxyz";
 export const BOT_USERNAME = "vpnwlproxy_bot";
 export const BRAND_NAME = "WLVPN 🎄❄️";
 export const REFERRAL_BONUS_DAYS = 3;
+export const TRIAL_DAYS = 3;
 const TG_STATE_PREFIX = "tg_state_";
 const PROMOS_KEY = "promo_codes_db";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const RAW_IMAGES = {
-  main: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image1.png",
-  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image2.png",
-  plans: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image3.png",
-  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/refs/heads/main/image4.png"
+  main: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image1.jpeg",
+  ref: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image2.jpeg",
+  plans: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image3.jpeg",
+  terms: "https://raw.githubusercontent.com/unlmtdvpn/32vpn/main/image4.jpeg"
 };
 
 export async function tgApi(token, method, payload) {
@@ -136,6 +137,9 @@ function getMainKeyboard(hasSub) {
       { text: "🎟 Промокоды", callback_data: "menu_promo" },
       { text: "👥 Реферальная система", callback_data: "menu_ref" }
     ],
+    ...(hasSub
+      ? []
+      : [[{ text: `🎁 Пробный период (${TRIAL_DAYS} дн.)`, callback_data: "claim_trial" }]]),
     [
       { text: "💬 Поддержка", url: `https://t.me/${TG_SUPPORT_USERNAME}` },
       { text: "📄 Соглашение", callback_data: "menu_terms" }
@@ -308,7 +312,6 @@ async function renderScreen(token, chatId, messageId, text, replyMarkup, photoUr
       });
     }
 
-    // Пробуем отправить по URL напрямую
     const urlRes = await tgApi(token, "sendPhoto", {
       chat_id: chatId,
       photo: photoUrl,
@@ -416,7 +419,6 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       return new Response("OK", { status: 200 });
     }
 
-    // Pre-checkout для Telegram Stars
     if (update.pre_checkout_query) {
       await tgApi(token, "answerPreCheckoutQuery", {
         pre_checkout_query_id: update.pre_checkout_query.id,
@@ -425,7 +427,6 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       return new Response("OK", { status: 200 });
     }
 
-    // Успешная оплата Stars
     if (update.message?.successful_payment) {
       const msg = update.message;
       const chatId = msg.chat.id;
@@ -455,7 +456,6 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       return new Response("OK", { status: 200 });
     }
 
-    // Callback-кнопки
     if (update.callback_query) {
       const cq = update.callback_query;
       const chatId = cq.message?.chat?.id;
@@ -469,7 +469,6 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       await tgApi(token, "answerCallbackQuery", { callback_query_id: cq.id }).catch(() => {});
       if (!chatId) return new Response("OK", { status: 200 });
 
-      // Админ-кнопки (только для @snokyxyz)
       if (data.startsWith("adm_")) {
         if (!isAdminUser(from)) {
           return new Response("OK", { status: 200 });
@@ -744,6 +743,39 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       const found = findSubByTgUser(subs, username, tgId);
       const hasSub = Boolean(found);
 
+      if (data === "claim_trial") {
+        const trialFlagKey = `trial_used_${tgId}`;
+        const alreadyUsed = await env.DB.get(trialFlagKey);
+        if (alreadyUsed || found?.sub?.trial_used) {
+          await tgApi(token, "sendMessage", {
+            chat_id: chatId,
+            text: "⚠️ Пробный период уже был использован для этого аккаунта.",
+            reply_markup: getMainKeyboard(hasSub)
+          });
+          return new Response("OK", { status: 200 });
+        }
+
+        const { id: subId, sub } = ensureUserSub(subs, tgId, username, displayName, 0);
+        extendSubDays(sub, TRIAL_DAYS);
+        sub.trial_used = true;
+        await saveSubscriptions(env, subs);
+        await env.DB.put(trialFlagKey, "1");
+
+        const subUrl = buildSubUrl(origin, subId);
+        await renderScreen(
+          token,
+          chatId,
+          messageId,
+          `🎁 *Пробный период активирован!* (+${TRIAL_DAYS} дн.)\n\n` +
+            `Действует до: *${escapeTgMarkdown(formatExpire(sub.expire_at))}*\n\n` +
+            `Ссылка подписки:\n\`${subUrl}\``,
+          getMainKeyboard(true),
+          null,
+          logFn
+        );
+        return new Response("OK", { status: 200 });
+      }
+
       if (data === "menu_main") {
         await clearUserState(env, tgId);
         const statusText = found
@@ -799,10 +831,11 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
             token,
             chatId,
             messageId,
-            `📋 *Моя подписка*\n\nАктивной подписки пока нет. Выбери тариф или активируй промокод.`,
+            `📋 *Моя подписка*\n\nАктивной подписки пока нет. Выбери тариф, активируй промокод или возьми пробный период.`,
             {
               inline_keyboard: [
                 [{ text: "🛒 Тарифы", callback_data: "menu_plans" }],
+                [{ text: `🎁 Пробный период (${TRIAL_DAYS} дн.)`, callback_data: "claim_trial" }],
                 [{ text: "🎟 Промокоды", callback_data: "menu_promo" }],
                 [{ text: "⬅️ Назад", callback_data: "menu_main" }]
               ]
@@ -954,7 +987,6 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       return new Response("OK", { status: 200 });
     }
 
-    // Обычные сообщения
     const msg = update.message;
     if (!msg?.text) {
       return new Response("OK", { status: 200 });
@@ -967,7 +999,6 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
     const displayName = [from.first_name, from.last_name].filter(Boolean).join(" ") || (username ? `@${username}` : `User ${tgId}`);
     const text = msg.text.trim();
 
-    // Команда /admin — строго только @snokyxyz
     if (/^\/admin\b/i.test(text)) {
       if (!isAdminUser(from)) {
         return new Response("OK", { status: 200 });
@@ -993,7 +1024,6 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       return new Response("OK", { status: 200 });
     }
 
-    // Состояния ввода
     const state = await getUserState(env, tgId);
 
     if (state?.action === "admin_create_promo") {
@@ -1110,7 +1140,6 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       return new Response("OK", { status: 200 });
     }
 
-    // Команда /start
     if (/^\/start\b/i.test(text)) {
       await clearUserState(env, tgId);
       const subs = await getSubscriptions(env);
