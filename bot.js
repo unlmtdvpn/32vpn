@@ -197,8 +197,9 @@ function getDeviceActionKeyboard(idx, isEnabled) {
 }
 
 // ====== Отправка / обновление экрана с безопасным fallback на текст ======
-async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMode = "Markdown", photoUrl = null) {
+async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMode = "Markdown", photoUrl = null, env = null, appendWebhookLog = null) {
   if (photoUrl) {
+    // 1. Пробуем обновить медиа у текущего фото-сообщения
     if (messageId) {
       const editedMedia = await tgApi(token, "editMessageMedia", {
         chat_id: chatId,
@@ -214,6 +215,7 @@ async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMo
       if (editedMedia?.ok) return editedMedia;
     }
 
+    // 2. Если предыдущее сообщение было текстовым (или editMessageMedia не прошёл) — шлём новое фото с подписью
     const sentPhoto = await tgApi(token, "sendPhoto", {
       chat_id: chatId,
       photo: photoUrl,
@@ -222,8 +224,19 @@ async function renderScreen(token, chatId, messageId, text, replyMarkup, parseMo
       reply_markup: replyMarkup
     });
     if (sentPhoto?.ok) {
-      if (messageId) await tgApi(token, "deleteMessage", { chat_id: chatId, message_id: messageId });
+      if (messageId) {
+        await tgApi(token, "deleteMessage", { chat_id: chatId, message_id: messageId });
+      }
       return sentPhoto;
+    }
+
+    // Логируем причину, по которой Telegram отклонил фото (например, не скачал RAW по URL)
+    if (env && typeof appendWebhookLog === "function") {
+      await appendWebhookLog(env, {
+        ok: false,
+        event: "photo_failed",
+        detail: `url=${photoUrl} err=${JSON.stringify(sentPhoto || {}).slice(0, 220)}`
+      });
     }
   }
 
@@ -342,7 +355,9 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
         text,
         getMainKeyboard(Boolean(userSub)),
         "Markdown",
-        MENU_IMAGES.home
+        MENU_IMAGES.home,
+        env,
+        appendWebhookLog
       );
       await appendWebhookLog(env, {
         ok: Boolean(sent?.ok),
@@ -368,7 +383,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           : `🚀 *${BRAND_NAME} — главное меню*\n\n` +
             `Статус: *${userSub.enabled ? "Активна ✅" : "Отключена 🔒"}*\n` +
             `Действует до: *${formatExpire(userSub.expire_at)}*`;
-        await renderScreen(token, chatId, cbMessageId, text, getMainKeyboard(Boolean(userSub)), "Markdown", MENU_IMAGES.home);
+        await renderScreen(token, chatId, cbMessageId, text, getMainKeyboard(Boolean(userSub)), "Markdown", MENU_IMAGES.home, env, appendWebhookLog);
       } else if (data === "menu_ref") {
         await clearUserState(env, tgId);
         const refCount = Number(userSub?.referrals_count || 0);
@@ -393,7 +408,9 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
             ]
           },
           "Markdown",
-          MENU_IMAGES.ref
+          MENU_IMAGES.ref,
+          env,
+          appendWebhookLog
         );
       } else if (data === "menu_buy") {
         await clearUserState(env, tgId);
@@ -404,7 +421,9 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           `🛒 *Тарифы ${BRAND_NAME}*\n\nВыберите подходящий период:`,
           getPlansKeyboard(),
           "Markdown",
-          MENU_IMAGES.buy
+          MENU_IMAGES.buy,
+          env,
+          appendWebhookLog
         );
       } else if (data === "menu_terms") {
         await clearUserState(env, tgId);
@@ -419,7 +438,9 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
             ]
           },
           "Markdown",
-          MENU_IMAGES.terms
+          MENU_IMAGES.terms,
+          env,
+          appendWebhookLog
         );
       } else if (data.startsWith("buy_")) {
         const planId = data.replace(/^buy_/, "");
