@@ -7,11 +7,10 @@ import {
 } from "./bot.js";
 
 const DEFAULT_SOURCES = [
-  "https://newsub.chkav-vpn.space/-psgceQX7b8YZfpp",
   "https://newsub.chkav-vpn.space/-psgceQX7b8YZfpp"
 ];
 const DEFAULT_HWID = "B0C68E06-4B2B-D6FB-56DA-4131018AC445";
-const DEFAULT_UA = "INCY/3.9.9/windows 11";
+const DEFAULT_UA = "INCY/4.0.8/windows 11 Dalvik/21.0.12+8-LTS";
 const CACHE_KEY = "sub_cache";
 const SETTINGS_KEY = "admin_settings";
 const SUBS_KEY = "subscriptions_db";
@@ -374,7 +373,34 @@ async function fetchSrc(url) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 20000);
   try {
-    const r = await fetch(u.toString(), { headers: { "User-Agent": DEFAULT_UA, "hwid": DEFAULT_HWID }, signal: ctrl.signal });
+    let r = await fetch(u.toString(), {
+      headers: {
+        "User-Agent": DEFAULT_UA,
+        "Accept": "*/*",
+        "hwid": DEFAULT_HWID,
+        "x-hwid": DEFAULT_HWID,
+        "x-app-version": "4.0.8"
+      },
+      redirect: "manual",
+      signal: ctrl.signal
+    });
+
+    if (r.status >= 300 && r.status < 400) {
+      const cookie = (r.headers.get("set-cookie") || "").split(";")[0];
+      r = await fetch(u.toString(), {
+        headers: {
+          "User-Agent": DEFAULT_UA,
+          "Accept": "*/*",
+          "hwid": DEFAULT_HWID,
+          "x-hwid": DEFAULT_HWID,
+          "x-app-version": "4.0.8",
+          ...(cookie ? { Cookie: cookie } : {})
+        },
+        redirect: "manual",
+        signal: ctrl.signal
+      });
+    }
+
     if (!r.ok) return { text: "", userinfo: null };
     return { text: await r.text(), userinfo: r.headers.get("subscription-userinfo") || null };
   } catch {
@@ -385,10 +411,10 @@ async function fetchSrc(url) {
 }
 
 async function refresh(env, sources) {
-  const srcList = (sources && sources.length > 0) ? sources : DEFAULT_SOURCES;
-  const results = await Promise.all(srcList.map(fetchSrc));
-  const data = { main: results[0] || { text: "", userinfo: null }, backup: results[1] || { text: "", userinfo: null } };
-  if (data.main.text || data.backup.text) await env.DB.put(CACHE_KEY, JSON.stringify(data));
+  const chkavUrl = (Array.isArray(sources) && sources.find(s => /chkav/i.test(s))) || DEFAULT_SOURCES[0];
+  const main = await fetchSrc(chkavUrl);
+  const data = { main, backup: { text: "", userinfo: null } };
+  if (main.text) await env.DB.put(CACHE_KEY, JSON.stringify(data));
   return data;
 }
 
