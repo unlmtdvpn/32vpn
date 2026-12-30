@@ -1,3 +1,4 @@
+```javascript
 // ====== Админ-панель и API ======
 export async function handleAdmin(request, env, deps) {
   const {
@@ -548,11 +549,20 @@ function getAdminHtml(defaultSubId) {
       document.getElementById('devicesModalTitle').textContent = 'Устройства: ' + sub.name;
       const devices = Array.isArray(sub.devices) ? sub.devices : [];
       document.getElementById('devicesList').innerHTML = devices.length ? devices.map(raw => {
-        const d = typeof raw === 'string' ? { hwid: raw, label: 'Устройство', enabled: true } : raw;
+        const d = typeof raw === 'string' ? { hwid: raw, label: 'Устройство', ua: '—', last_seen: null, enabled: true } : raw;
         const en = d.enabled !== false;
-        return \`<div class="flex items-center justify-between p-3 rounded-xl bg-slate-900 border border-slate-800">
-          <div><div class="text-xs font-bold text-white">\${esc(d.label || 'Устройство')}</div><div class="text-[11px] font-mono text-slate-400">\${esc(d.hwid)}</div></div>
-          <div class="space-x-2">
+        const lastSeen = d.last_seen ? new Date(Number(d.last_seen)).toLocaleString('ru-RU') : '—';
+        return \`<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-slate-900 border border-slate-800">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full \${en ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
+              <span class="text-xs font-bold text-white truncate">\${esc(d.label || 'Устройство')}</span>
+            </div>
+            <div class="text-[11px] font-mono text-indigo-300 break-all mt-1">HWID: \${esc(d.hwid || '—')}</div>
+            <div class="text-[11px] font-mono text-slate-400 break-all mt-0.5">UA: \${esc(d.ua || '—')}</div>
+            <div class="text-[10px] text-slate-500 mt-0.5">Последняя активность: \${esc(lastSeen)}</div>
+          </div>
+          <div class="space-x-2 shrink-0">
             <button onclick='toggleDev(\${JSON.stringify(subId)}, \${JSON.stringify(d.hwid)})' class="px-2 py-1 rounded text-xs \${en ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'}">\${en ? 'Блок' : 'Разблок'}</button>
             <button onclick='delDev(\${JSON.stringify(subId)}, \${JSON.stringify(d.hwid)})' class="px-2 py-1 rounded bg-rose-500/20 text-rose-300 text-xs">Удалить</button>
           </div>
@@ -607,3 +617,4 @@ function getAdminHtml(defaultSubId) {
 </body>
 </html>`;
 }
+```
