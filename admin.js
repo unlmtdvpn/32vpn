@@ -38,7 +38,7 @@ function normalizeDevices(sub) {
 }
 
 function isAuthorized(request, settings) {
-  const expected = String(settings?.admin_password || "admin123");
+  const expected = String(settings?.admin_password || "123321");
   const hdr = request.headers.get("x-admin-password") || "";
   if (hdr && hdr === expected) return true;
 
@@ -96,7 +96,7 @@ export async function handleAdmin(request, env, deps) {
   if (path === "/admin/api/login" && request.method === "POST") {
     const body = await request.json().catch(() => ({}));
     const pass = String(body?.password || "");
-    const expected = String(settings.admin_password || "admin123");
+    const expected = String(settings.admin_password || "123321");
     if (!pass || pass !== expected) {
       return jsonResp({ ok: false, error: "Неверный пароль" }, 401);
     }
@@ -125,7 +125,7 @@ export async function handleAdmin(request, env, deps) {
       settings: {
         global_enabled: settings.global_enabled !== false,
         sources: Array.isArray(settings.sources) ? settings.sources : [],
-        admin_password: settings.admin_password || "admin123",
+        admin_password: settings.admin_password || "123321",
         tg_bot_token: settings.tg_bot_token || ""
       },
       subs,
@@ -140,7 +140,7 @@ export async function handleAdmin(request, env, deps) {
       ...settings,
       global_enabled: body.global_enabled !== false,
       sources: Array.isArray(body.sources) && body.sources.length ? body.sources : settings.sources,
-      admin_password: String(body.admin_password || settings.admin_password || "admin123").trim(),
+      admin_password: String(body.admin_password || settings.admin_password || "123321").trim(),
       tg_bot_token: String(body.tg_bot_token ?? settings.tg_bot_token ?? "").trim()
     };
     await saveSettings(env, next);
@@ -592,7 +592,7 @@ function getAdminHtml() {
 
       document.getElementById("loginForm").addEventListener("submit", async function (e) {
         e.preventDefault();
-        const pass = document.getElementById("loginPassword").value;
+        const pass = document.getElementById("loginPassword").value.trim();
         const errEl = document.getElementById("loginError");
         errEl.classList.add("hidden");
         try {
@@ -600,9 +600,13 @@ function getAdminHtml() {
           adminPass = pass;
           document.getElementById("loginScreen").classList.add("hidden");
           document.getElementById("appScreen").classList.remove("hidden");
-          await loadState();
+          try {
+            await loadState();
+          } catch (loadErr) {
+            toast("Вошли, но ошибка загрузки данных: " + loadErr.message);
+          }
         } catch (err) {
-          errEl.textContent = err.message;
+          errEl.textContent = err.message || "Ошибка входа";
           errEl.classList.remove("hidden");
         }
       });
