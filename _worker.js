@@ -5,6 +5,13 @@ import {
   detectDeviceModel,
   normalizeSubDevices
 } from "./bot.js";
+import {
+  handleSupportWebhook,
+  getSupportBotToken,
+  saveSupportBotToken,
+  getTickets,
+  saveTickets
+} from "./supbot.js";
 
 const DEFAULT_SOURCES = [
   "https://sub.node-green.ru/TZkqb2PJ-yPXE2qJ"
@@ -38,7 +45,13 @@ export default {
           refreshCache: refresh,
           cacheKey: CACHE_KEY,
           rawCacheKey: RAW_CACHE_KEY,
-          defaultSubId: DEFAULT_SUB_ID
+          defaultSubId: DEFAULT_SUB_ID,
+          supportBot: {
+            getToken: (s) => getSupportBotToken(env, s),
+            saveToken: (t) => saveSupportBotToken(env, t),
+            getTickets: () => getTickets(env),
+            saveTickets: (t) => saveTickets(env, t)
+          }
         });
       }
 
@@ -53,6 +66,15 @@ export default {
           saveSubscriptions,
           appendWebhookLog,
           defaultSubId: DEFAULT_SUB_ID
+        });
+      }
+
+      if ((path === "/support/webhook" || path === "/tg/support-webhook") && request.method === "POST") {
+        return handleSupportWebhook(request, env, {
+          tgApi,
+          getSettings,
+          saveSettings,
+          appendWebhookLog
         });
       }
 
@@ -655,7 +677,7 @@ function handleSub(mainRes, backupRes, sub = null) {
     headers: {
       "Content-Type": contentType,
       "Access-Control-Allow-Origin": "*",
-      "Profile-Title": "base64:" + toBase64Utf8("wlvpn ❄️"),
+      "Profile-Title": "base64:" + toBase64Utf8("WLVPN 🎄❄️"),
       "Subscription-Userinfo": userinfo
     }
   });
@@ -827,7 +849,7 @@ function getMiniAppHtml() {
         const el = document.getElementById("toast");
         if (!el) return;
         el.textContent = msg;
-        el.className = "fixed top-4 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] px-4 py-2.5 rounded-2xl glass border text-xs sm:text-sm font-semibold shadow-2xl pointer-events-none " + (isError ? "border-rose-300/60 text-rose-100" : "border-sky-200/50 text-white");
+        el.className = "fixed top-4 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] px-4 py-2.5 rounded-2xl glass border text-xs sm:text-sm font-semibold text-white shadow-2xl pointer-events-none " + (isError ? "border-rose-300/60 text-rose-100" : "border-sky-200/50 text-white");
         el.classList.remove("hidden");
         clearTimeout(showToast._t);
         showToast._t = setTimeout(() => el.classList.add("hidden"), 2800);
