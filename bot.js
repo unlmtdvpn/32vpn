@@ -183,7 +183,10 @@ async function getPromos(env) {
 }
 
 async function savePromos(env, promos) {
-function getMainKeyboard(hasSub) {
+  await env.DB.put(PROMOS_KEY, JSON.stringify(promos));
+}
+
+function getMainKeyboard(hasSub, isAdmin = false) {
   const rows = [
     [
       { text: "🛒 Тарифы", callback_data: "menu_plans" },
@@ -480,20 +483,6 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
           token, chatId, messageId,
           "🚀 *" + escapeTgMarkdown(BRAND_NAME) + " — главное меню*\n\nСтатус: *" + escapeTgMarkdown(statusText) + "*" + trafficLine,
           getMainKeyboard(hasSub, isAdmin), RAW_IMAGES.main, logFn
-        );
-        return new Response("OK", { status: 200 });
-      }
-
-      if (data === "menu_main") {
-        await clearUserState(env, tgId);
-        const statusText = found
-          ? (found.sub.enabled === false ? "Выключена 🔴" : (found.sub.expire_at && Date.now() > Number(found.sub.expire_at) ? "Истекла ⌛" : "Активна ✅ (до " + formatExpire(found.sub.expire_at) + ")"))
-          : "Нет подписки";
-        const trafficLine = found ? "\nТрафик: *" + escapeTgMarkdown(formatUnlimitedTraffic(found.sub)) + "*" : "";
-        await renderScreen(
-          token, chatId, messageId,
-          "🚀 *" + escapeTgMarkdown(BRAND_NAME) + " — главное меню*\n\nСтатус: *" + escapeTgMarkdown(statusText) + "*" + trafficLine,
-          getMainKeyboard(hasSub), RAW_IMAGES.main, logFn
         );
         return new Response("OK", { status: 200 });
       }
