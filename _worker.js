@@ -11,7 +11,7 @@ const DEFAULT_SOURCES = [
   "https://newsub.chkav-vpn.space/-psgceQX7b8YZfpp"
 ];
 const DEFAULT_HWID = "B0C68E06-4B2B-D6FB-56DA-4131018AC445";
-const DEFAULT_UA = "INCY/3.9.9/windows 11 Dalvik/21.0.12+8-LTS";
+const DEFAULT_UA = "INCY/3.9.9/windows 11";
 const CACHE_KEY = "sub_cache";
 const SETTINGS_KEY = "admin_settings";
 const SUBS_KEY = "subscriptions_db";
