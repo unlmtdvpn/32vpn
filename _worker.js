@@ -12,6 +12,7 @@ const DEFAULT_SOURCES = [
 const DEFAULT_HWID = "40574432-BF49-2F49-9D52-10BC9728BD5C";
 const DEFAULT_UA = "INCY/4.0.8/android";
 const CACHE_KEY = "sub_cache";
+const RAW_CACHE_KEY = "sub_raw_cache";
 const SETTINGS_KEY = "admin_settings";
 const SUBS_KEY = "subscriptions_db";
 const WEBHOOK_LOGS_KEY = "tg_webhook_logs";
@@ -32,6 +33,7 @@ export default {
           tgApi,
           refreshCache: refresh,
           cacheKey: CACHE_KEY,
+          rawCacheKey: RAW_CACHE_KEY,
           defaultSubId: DEFAULT_SUB_ID
         });
       }
@@ -108,7 +110,7 @@ export default {
           return createMessageResponse("Устройство отключено");
         }
         existingDevice.last_seen = Date.now();
-        existingDevice.ua = ua.slice(0, 80);
+        existingDevice.ua = ua;
       } else {
         const activeCount = devices.filter(d => d.enabled !== false).length;
         if (activeCount >= maxDevices) {
@@ -118,20 +120,23 @@ export default {
           hwid,
           label: detectDeviceModel(ua),
           enabled: true,
-          ua: ua.slice(0, 80),
+          ua,
           last_seen: Date.now()
         });
       }
 
+      sub.devices = devices;
       await saveSubscriptions(env, subs);
 
       let data = await env.DB.get(CACHE_KEY, "json");
-      if (!data) data = await refresh(env, settings.sources);
+      if (!data) {
+        data = await refresh(env, settings.sources);
+      }
       return handleSub(data.main, data.backup, sub);
     } catch (e) {
-      return new Response(JSON.stringify({ error: e.message }), {
+      return new Response(JSON.stringify({ error: e && e.message ? e.message : String(e) }), {
         status: 500,
-        headers: { "Content-Type": "application/json" }
+        headers: { "Content-Type": "application/json; charset=utf-8" }
       });
     }
   },
@@ -154,7 +159,7 @@ function simpleHash(str) {
 async function getSettings(env) {
   try {
     let s = await env.DB.get(SETTINGS_KEY, "json");
-    if (!s) {
+    if (!s || typeof s !== "object") {
       s = {
         global_enabled: true,
         sources: DEFAULT_SOURCES,
@@ -162,6 +167,12 @@ async function getSettings(env) {
         tg_bot_token: "9120158390:AAFgpqaFhoZ2oDyfvGOmjqSQWuX_B4uYcyA"
       };
       await env.DB.put(SETTINGS_KEY, JSON.stringify(s));
+    }
+    if (!Array.isArray(s.sources) || s.sources.length === 0) {
+      s.sources = DEFAULT_SOURCES;
+    }
+    if (typeof s.global_enabled !== "boolean") {
+      s.global_enabled = true;
     }
     return s;
   } catch {
@@ -181,7 +192,7 @@ async function saveSettings(env, settings) {
 async function getSubscriptions(env) {
   try {
     let subs = await env.DB.get(SUBS_KEY, "json");
-    if (!subs) subs = {};
+    if (!subs || typeof subs !== "object") subs = {};
     if (!subs[DEFAULT_SUB_ID]) {
       subs[DEFAULT_SUB_ID] = {
         id: DEFAULT_SUB_ID,
@@ -221,9 +232,10 @@ async function handleWebhookLogView(request, env) {
     const raw = await env.DB.get(WEBHOOK_LOGS_KEY, "json");
     if (Array.isArray(raw)) logs = raw;
   } catch (_) {}
-  return new Response(JSON.stringify({ has_token: Boolean(token), webhook_info: webhookInfo?.result || null, logs }, null, 2), {
-    headers: { "Content-Type": "application/json; charset=utf-8" }
-  });
+  return new Response(
+    JSON.stringify({ has_token: Boolean(token), webhook_info: webhookInfo?.result || null, logs }, null, 2),
+    { headers: { "Content-Type": "application/json; charset=utf-8" } }
+  );
 }
 
 function createMessageResponse(msg) {
@@ -273,7 +285,16 @@ function findMiniAppSub(subs, user) {
 function serializeMiniAppState(origin, user, subs, trialUsed) {
   const found = findMiniAppSub(subs, user);
   if (!found) {
-    return { hasSub: false, enabled: false, expireAt: 0, trafficUsedBytes: 0, maxDevices: 5, devices: [], subUrl: "", trialUsed: Boolean(trialUsed) };
+    return {
+      hasSub: false,
+      enabled: false,
+      expireAt: 0,
+      trafficUsedBytes: 0,
+      maxDevices: 5,
+      devices: [],
+      subUrl: "",
+      trialUsed: Boolean(trialUsed)
+    };
   }
   const { id, sub } = found;
   const devices = normalizeSubDevices(sub).map(d => ({
@@ -294,22 +315,39 @@ function serializeMiniAppState(origin, user, subs, trialUsed) {
 }
 
 async function handleMiniAppApi(request, env, origin, path) {
-  if (request.method !== "POST") return new Response(JSON.stringify({ error: "Method not allowed" }), { status: 405 });
+  if (request.method !== "POST") {
+    return new Response(JSON.stringify({ error: "Method not allowed" }), {
+      status: 405,
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
+  }
   const body = await request.json().catch(() => ({}));
   const user = parseTgInitDataUser(body.initData || "");
-  if (!user) return new Response(JSON.stringify({ error: "Invalid Telegram initData" }), { status: 401 });
+  if (!user) {
+    return new Response(JSON.stringify({ error: "Invalid Telegram initData" }), {
+      status: 401,
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
+  }
 
   const subs = await getSubscriptions(env);
   const trialKey = "trial_used_" + user.id;
   const trialUsed = Boolean(await env.DB.get(trialKey));
 
   if (path === "/api/miniapp/state") {
-    return new Response(JSON.stringify(serializeMiniAppState(origin, user, subs, trialUsed)), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    return new Response(JSON.stringify(serializeMiniAppState(origin, user, subs, trialUsed)), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
   }
 
   if (path === "/api/miniapp/trial") {
     const found = findMiniAppSub(subs, user);
-    if (trialUsed || found?.sub?.trial_used) return new Response(JSON.stringify({ error: "Пробный период уже использован" }), { status: 400 });
+    if (trialUsed || found?.sub?.trial_used) {
+      return new Response(JSON.stringify({ error: "Пробный период уже использован" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      });
+    }
     const subId = found ? found.id : "tg_" + user.id;
     const now = Date.now();
     const existing = subs[subId] || {
@@ -330,18 +368,35 @@ async function handleMiniAppApi(request, env, origin, path) {
     subs[subId] = existing;
     await saveSubscriptions(env, subs);
     await env.DB.put(trialKey, "1");
-    return new Response(JSON.stringify({ ok: true, state: serializeMiniAppState(origin, user, subs, true) }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    return new Response(JSON.stringify({ ok: true, state: serializeMiniAppState(origin, user, subs, true) }), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
   }
 
   if (path === "/api/miniapp/promo") {
     const found = findMiniAppSub(subs, user);
-    if (!found) return new Response(JSON.stringify({ error: "Сначала оформите подписку или пробный доступ" }), { status: 400 });
+    if (!found) {
+      return new Response(JSON.stringify({ error: "Сначала оформите подписку или пробный доступ" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      });
+    }
     const code = String(body.code || "").toUpperCase().replace(/\s+/g, "");
     const promos = (await env.DB.get(MINIAPP_PROMOS_KEY, "json")) || {};
     const promo = promos[code];
-    if (!promo) return new Response(JSON.stringify({ error: "Промокод не найден" }), { status: 404 });
+    if (!promo) {
+      return new Response(JSON.stringify({ error: "Промокод не найден" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      });
+    }
     const usedBy = Array.isArray(promo.used_by) ? promo.used_by : [];
-    if (usedBy.includes(user.id)) return new Response(JSON.stringify({ error: "Промокод уже активирован" }), { status: 400 });
+    if (usedBy.includes(user.id)) {
+      return new Response(JSON.stringify({ error: "Промокод уже активирован" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      });
+    }
     const now = Date.now();
     const base = found.sub.expire_at && Number(found.sub.expire_at) > now ? Number(found.sub.expire_at) : now;
     found.sub.expire_at = base + Number(promo.days || 1) * MINIAPP_DAY_MS;
@@ -350,22 +405,41 @@ async function handleMiniAppApi(request, env, origin, path) {
     promo.used_by = [...usedBy, user.id];
     promos[code] = promo;
     await env.DB.put(MINIAPP_PROMOS_KEY, JSON.stringify(promos));
-    return new Response(JSON.stringify({ ok: true, days: Number(promo.days || 1), state: serializeMiniAppState(origin, user, subs, trialUsed) }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    return new Response(
+      JSON.stringify({ ok: true, days: Number(promo.days || 1), state: serializeMiniAppState(origin, user, subs, trialUsed) }),
+      { headers: { "Content-Type": "application/json; charset=utf-8" } }
+    );
   }
 
   if (path === "/api/miniapp/device") {
     const found = findMiniAppSub(subs, user);
-    if (!found) return new Response(JSON.stringify({ error: "Подписка не найдена" }), { status: 404 });
+    if (!found) {
+      return new Response(JSON.stringify({ error: "Подписка не найдена" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      });
+    }
     const devices = normalizeSubDevices(found.sub);
     const idx = Number(body.index);
-    if (!Number.isInteger(idx) || idx < 0 || idx >= devices.length) return new Response(JSON.stringify({ error: "Устройство не найдено" }), { status: 404 });
+    if (!Number.isInteger(idx) || idx < 0 || idx >= devices.length) {
+      return new Response(JSON.stringify({ error: "Устройство не найдено" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json; charset=utf-8" }
+      });
+    }
     if (body.action === "toggle") devices[idx].enabled = devices[idx].enabled === false;
     else if (body.action === "delete") devices.splice(idx, 1);
+    found.sub.devices = devices;
     await saveSubscriptions(env, subs);
-    return new Response(JSON.stringify({ ok: true, state: serializeMiniAppState(origin, user, subs, trialUsed) }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    return new Response(JSON.stringify({ ok: true, state: serializeMiniAppState(origin, user, subs, trialUsed) }), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
   }
 
-  return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+  return new Response(JSON.stringify({ error: "Not found" }), {
+    status: 404,
+    headers: { "Content-Type": "application/json; charset=utf-8" }
+  });
 }
 
 async function fetchSrc(url) {
@@ -387,8 +461,10 @@ async function fetchSrc(url) {
     });
 
     if (r.status >= 300 && r.status < 400) {
+      const locationHeader = r.headers.get("location");
+      const targetUrl = locationHeader ? new URL(locationHeader, u.toString()).toString() : u.toString();
       const cookie = (r.headers.get("set-cookie") || "").split(";")[0];
-      r = await fetch(u.toString(), {
+      r = await fetch(targetUrl, {
         headers: {
           "User-Agent": DEFAULT_UA,
           "Accept": "*/*",
@@ -414,8 +490,11 @@ async function fetchSrc(url) {
 async function refresh(env, sources) {
   const srcUrl = (Array.isArray(sources) && sources.find(s => typeof s === "string" && s.trim())) || DEFAULT_SOURCES[0];
   const main = await fetchSrc(srcUrl);
-  const data = { main, backup: { text: "", userinfo: null } };
-  if (main.text) await env.DB.put(CACHE_KEY, JSON.stringify(data));
+  const data = { main, backup: { text: "", userinfo: null }, updated_at: Date.now(), source: srcUrl };
+  if (main.text) {
+    await env.DB.put(CACHE_KEY, JSON.stringify(data));
+    await env.DB.put(RAW_CACHE_KEY, main.text);
+  }
   return data;
 }
 
@@ -460,7 +539,6 @@ function cleanSubscriptionOutput(rawText) {
   if (!rawText) return { output: toBase64Utf8(""), contentType: "text/plain; charset=utf-8" };
   const t = rawText.trim();
 
-  // Plain JSON
   if (t.startsWith("[") || t.startsWith("{")) {
     try {
       const parsed = JSON.parse(t);
@@ -471,7 +549,6 @@ function cleanSubscriptionOutput(rawText) {
     } catch {}
   }
 
-  // Base64-encoded JSON or URI list
   const compact = t.replace(/\s+/g, "");
   if (/^[A-Za-z0-9+/=]+$/.test(compact) && compact.length > 16) {
     try {
@@ -497,7 +574,6 @@ function cleanSubscriptionOutput(rawText) {
     } catch {}
   }
 
-  // Plain URI list
   if (/:\/\//.test(t)) {
     const cleaned = t
       .split(/\r?\n/)
