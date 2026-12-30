@@ -621,6 +621,27 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
 
       const subs = await getSubscriptions(env);
       const found = findSubByTgUser(subs, username, tgId);
+      const hasSub = Boolean(found);
+      const statusText = found
+        ? (found.sub.enabled === false ? "Выключена 🔴" : (found.sub.expire_at && Date.now() > Number(found.sub.expire_at) ? "Истекла ⌛" : "Активна ✅ (до " + formatExpire(found.sub.expire_at) + ")"))
+        : "Нет подписки";
+      const trafficLine = found ? "\nТрафик: *" + escapeTgMarkdown(formatUnlimitedTraffic(found.sub)) + "*" : "";
+      await renderScreen(
+        token,
+        chatId,
+        null,
+        "🚀 *" + escapeTgMarkdown(BRAND_NAME) + " — главное меню*\n\nСтатус: *" + escapeTgMarkdown(statusText) + "*" + trafficLine,
+        getMainKeyboard(hasSub, isAdmin),
+        RAW_IMAGES.main,
+        logFn
+      );
+      return new Response("OK", { status: 200 });
+    }
+
+    const state = await getUserState(env, tgId);
+    if (state?.action === "redeem_promo") {
+      const subs = await getSubscriptions(env);
+      const found = findSubByTgUser(subs, username, tgId);
       if (!found) {
         await clearUserState(env, tgId);
         const alreadyUsed = Boolean(await env.DB.get("trial_used_" + tgId));
@@ -639,6 +660,19 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       await saveSubscriptions(env, subs);
       await clearUserState(env, tgId);
       await tgApi(token, "sendMessage", { chat_id: chatId, text: "✅ Промокод активирован (+" + promo.days + " дн.).", reply_markup: getMainKeyboard(true, isAdmin) });
+      return new Response("OK", { status: 200 });
+    }
+
+    if (state?.action === "rename_device") {
+      const subs = await getSubscriptions(env);
+      const sub = subs[state.subId];
+      const devs = normalizeSubDevices(sub);
+      if (devs[state.idx]) {
+        devs[state.idx].label = text.slice(0, 32);
+        await saveSubscriptions(env, subs);
+      }
+      await clearUserState(env, tgId);
+      await tgApi(token, "sendMessage", { chat_id: chatId, text: "✅ Название устройства обновлено.", reply_markup: getMainKeyboard(true, isAdmin) });
       return new Response("OK", { status: 200 });
     }
 
