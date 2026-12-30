@@ -7,10 +7,10 @@ import {
 } from "./bot.js";
 
 const DEFAULT_SOURCES = [
-  "https://newsub.chkav-vpn.space/-psgceQX7b8YZfpp"
+  "https://sub.node-green.ru/TZkqb2PJ-yPXE2qJ"
 ];
-const DEFAULT_HWID = "B0C68E06-4B2B-D6FB-56DA-4131018AC445";
-const DEFAULT_UA = "INCY/4.0.8/windows 11 Dalvik/21.0.12+8-LTS";
+const DEFAULT_HWID = "40574432-BF49-2F49-9D52-10BC9728BD5C";
+const DEFAULT_UA = "INCY/4.0.8/android";
 const CACHE_KEY = "sub_cache";
 const SETTINGS_KEY = "admin_settings";
 const SUBS_KEY = "subscriptions_db";
@@ -412,8 +412,8 @@ async function fetchSrc(url) {
 }
 
 async function refresh(env, sources) {
-  const chkavUrl = (Array.isArray(sources) && sources.find(s => /chkav/i.test(s))) || DEFAULT_SOURCES[0];
-  const main = await fetchSrc(chkavUrl);
+  const srcUrl = (Array.isArray(sources) && sources.find(s => typeof s === "string" && s.trim())) || DEFAULT_SOURCES[0];
+  const main = await fetchSrc(srcUrl);
   const data = { main, backup: { text: "", userinfo: null } };
   if (main.text) await env.DB.put(CACHE_KEY, JSON.stringify(data));
   return data;
