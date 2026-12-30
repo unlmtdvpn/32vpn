@@ -7,7 +7,7 @@ import {
 } from "./bot.js";
 
 const DEFAULT_SOURCES = [
-  "https://sub.node-green.ru/TZkqb2PJ-yPXE2qJ",
+  "https://newsub.chkav-vpn.space/-psgceQX7b8YZfpp",
   "https://newsub.chkav-vpn.space/-psgceQX7b8YZfpp"
 ];
 const DEFAULT_HWID = "B0C68E06-4B2B-D6FB-56DA-4131018AC445";
