@@ -6,6 +6,7 @@ export async function handleAdmin(request, env, deps) {
     getSubscriptions,
     saveSubscriptions,
     tgApi,
+    refreshCache,
     cacheKey,
     defaultSubId
   } = deps;
@@ -95,6 +96,27 @@ export async function handleAdmin(request, env, deps) {
       } catch (e) {
         return new Response(JSON.stringify({ success: false, error: e.message }), {
           status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+
+    if (path === "/admin/api/refresh-cache" && method === "POST") {
+      try {
+        const data = typeof refreshCache === "function"
+          ? await refreshCache(env, settings.sources)
+          : null;
+        const ok = Boolean(data?.main?.text);
+        return new Response(JSON.stringify({
+          success: ok,
+          error: ok ? null : "Не удалось получить данные от источника Chkav",
+          length: data?.main?.text ? data.main.text.length : 0
+        }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 500,
           headers: { "Content-Type": "application/json" }
         });
       }
@@ -264,7 +286,12 @@ function getAdminHtml(defaultSubId) {
         <div class="glass p-6 rounded-2xl">
           <h3 class="text-white font-bold text-base mb-2">Источники</h3>
           <textarea id="sourcesInput" rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white font-mono"></textarea>
-          <button onclick="saveSettingsForm()" class="mt-3 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Сохранить источники</button>
+          <div class="mt-3 flex flex-wrap gap-2">
+            <button onclick="saveSettingsForm()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Сохранить источники</button>
+            <button onclick="refreshServerSub()" id="refreshSubBtn" class="px-4 py-2 rounded-xl bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-xs font-semibold hover:bg-emerald-600/30 transition-all">
+              <i class="fa-solid fa-rotate mr-1.5"></i>Обновить подписку на сервере
+            </button>
+          </div>
         </div>
       </div>
 
@@ -397,6 +424,26 @@ function getAdminHtml(defaultSubId) {
       const res = await fetch('/admin/api/tg/set-webhook', { method: 'POST', headers: { Authorization: 'Bearer ' + authToken } });
       const data = await res.json();
       showToast(data.success ? 'Webhook подключён' : (data.error || 'Ошибка'), !data.success);
+    }
+
+    async function refreshServerSub() {
+      const btn = document.getElementById('refreshSubBtn');
+      const prev = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i>Обновление...';
+      try {
+        const res = await fetch('/admin/api/refresh-cache', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + authToken }
+        });
+        const data = await res.json();
+        showToast(data.success ? 'Подписка на сервере обновлена!' : (data.error || 'Ошибка обновления'), !data.success);
+      } catch {
+        showToast('Ошибка сети при обновлении', true);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = prev;
+      }
     }
 
     function renderSubsTable(subs) {
