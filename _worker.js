@@ -30,6 +30,7 @@ export default {
           getSubscriptions,
           saveSubscriptions,
           tgApi,
+          refreshCache: refresh,
           cacheKey: CACHE_KEY,
           defaultSubId: DEFAULT_SUB_ID
         });
@@ -427,13 +428,98 @@ function toBase64Utf8(str) {
   return btoa(binary);
 }
 
+function fromBase64Utf8(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+function stripServerDescription(item) {
+  if (typeof item === "string") {
+    return item
+      .replace(/([?&])serverDescription=[^&#]*(&?)/gi, (_, p1, p2) => (p2 ? p1 : ""))
+      .replace(/[?&]#/, "#")
+      .replace(/[?&]$/, "");
+  }
+  if (Array.isArray(item)) {
+    return item.map(stripServerDescription);
+  }
+  if (item && typeof item === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(item)) {
+      if (k.toLowerCase() === "serverdescription") continue;
+      out[k] = stripServerDescription(v);
+    }
+    return out;
+  }
+  return item;
+}
+
+function cleanSubscriptionOutput(rawText) {
+  if (!rawText) return { output: toBase64Utf8(""), contentType: "text/plain; charset=utf-8" };
+  const t = rawText.trim();
+
+  // Plain JSON
+  if (t.startsWith("[") || t.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(t);
+      return {
+        output: JSON.stringify(stripServerDescription(parsed), null, 2),
+        contentType: "application/json; charset=utf-8"
+      };
+    } catch {}
+  }
+
+  // Base64-encoded JSON or URI list
+  const compact = t.replace(/\s+/g, "");
+  if (/^[A-Za-z0-9+/=]+$/.test(compact) && compact.length > 16) {
+    try {
+      const decoded = fromBase64Utf8(compact).trim();
+      if (decoded.startsWith("[") || decoded.startsWith("{")) {
+        const parsed = JSON.parse(decoded);
+        return {
+          output: toBase64Utf8(JSON.stringify(stripServerDescription(parsed))),
+          contentType: "text/plain; charset=utf-8"
+        };
+      }
+      if (/:\/\//.test(decoded)) {
+        const cleaned = decoded
+          .split(/\r?\n/)
+          .map(line => stripServerDescription(line.trim()))
+          .filter(Boolean)
+          .join("\n") + "\n";
+        return {
+          output: toBase64Utf8(cleaned),
+          contentType: "text/plain; charset=utf-8"
+        };
+      }
+    } catch {}
+  }
+
+  // Plain URI list
+  if (/:\/\//.test(t)) {
+    const cleaned = t
+      .split(/\r?\n/)
+      .map(line => stripServerDescription(line.trim()))
+      .filter(Boolean)
+      .join("\n") + "\n";
+    return {
+      output: cleaned,
+      contentType: "text/plain; charset=utf-8"
+    };
+  }
+
+  return { output: rawText, contentType: "text/plain; charset=utf-8" };
+}
+
 function handleSub(mainRes, backupRes, sub = null) {
-  const output = mainRes?.text || toBase64Utf8("");
+  const { output, contentType } = cleanSubscriptionOutput(mainRes?.text || "");
   const expireSec = sub?.expire_at ? Math.floor(Number(sub.expire_at) / 1000) : 0;
   const userinfo = ["upload=0", "download=0", "total=0", ...(expireSec > 0 ? ["expire=" + expireSec] : [])].join("; ");
   return new Response(output, {
     headers: {
-      "Content-Type": "text/plain; charset=utf-8",
+      "Content-Type": contentType,
       "Access-Control-Allow-Origin": "*",
       "Profile-Title": "base64:" + toBase64Utf8("WLVPN 🎄❄️"),
       "Subscription-Userinfo": userinfo
