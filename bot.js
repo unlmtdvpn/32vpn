@@ -7,8 +7,10 @@ export const BOT_PLANS = [
 ];
 
 export const ADMIN_USERNAME = "snokyxyz";
-export const TG_SUPPORT_USERNAME = "snokyxyz";
+export const TG_SUPPORT_USERNAME = "wlvpnsupport_bot";
+export const SUPPORT_BOT_USERNAME = "wlvpnsupport_bot";
 export const BOT_USERNAME = "vpnwlproxy_bot";
+export const REQUIRED_CHANNEL_USERNAME = "wlvpnofficial";
 export const BRAND_NAME = "WLVPN 🎄❄️";
 export const REFERRAL_BONUS_DAYS = 3;
 export const TRIAL_DAYS = 3;
@@ -42,6 +44,45 @@ export async function tgApi(token, method, payload) {
 function isAdminUser(from) {
   const uname = String(from?.username || "").replace(/^@/, "").toLowerCase();
   return uname === ADMIN_USERNAME.toLowerCase();
+}
+
+function getChannelSubscribeKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: "📢 Подписаться на канал", url: "https://t.me/" + REQUIRED_CHANNEL_USERNAME }],
+      [{ text: "✅ Проверить подписку", callback_data: "check_sub_channel" }]
+    ]
+  };
+}
+
+async function isUserSubscribedToChannel(token, userId, logFn = null) {
+  try {
+    const res = await tgApi(token, "getChatMember", {
+      chat_id: "@" + REQUIRED_CHANNEL_USERNAME,
+      user_id: Number(userId)
+    });
+    if (!res || !res.ok) {
+      if (logFn) {
+        await logFn({
+          ok: false,
+          event: "channel_check_failed",
+          detail: "user=" + userId + " -> " + (res?.description || "unknown")
+        });
+      }
+      return false;
+    }
+    const status = res.result?.status;
+    return status === "creator" || status === "administrator" || status === "member" || status === "restricted";
+  } catch (e) {
+    if (logFn) {
+      await logFn({
+        ok: false,
+        event: "channel_check_exception",
+        detail: "user=" + userId + " -> " + (e?.message || e)
+      });
+    }
+    return false;
+  }
 }
 
 export function detectDeviceModel(ua) {
@@ -142,9 +183,6 @@ async function getPromos(env) {
 }
 
 async function savePromos(env, promos) {
-  await env.DB.put(PROMOS_KEY, JSON.stringify(promos));
-}
-
 function getMainKeyboard(hasSub) {
   const rows = [
     [
@@ -159,6 +197,7 @@ function getMainKeyboard(hasSub) {
       ? []
       : [[{ text: "🎁 Пробный период (" + TRIAL_DAYS + " дн.)", callback_data: "claim_trial" }]]),
     [
+      { text: "💬 Поддержка", url: "https://t.me/" + SUPPORT_BOT_USERNAME },
       { text: "📄 Соглашение", callback_data: "menu_terms" }
     ]
   ];
@@ -203,36 +242,6 @@ function getDeviceActionKeyboard(idx, isEnabled) {
       [{ text: "⬅️ К списку", callback_data: "menu_devices" }]
     ]
   };
-}
-
-function getAdminMainKeyboard(globalEnabled) {
-  return {
-    inline_keyboard: [
-      [{ text: globalEnabled ? "🟢 Подписки: ВКЛ" : "🔴 Подписки: ВЫКЛ", callback_data: "adm_toggle_global" }],
-      [
-        { text: "👥 Пользователи", callback_data: "adm_users_0" },
-        { text: "🎟 Промокоды", callback_data: "adm_promos" }
-      ],
-      [{ text: "🔄 Обновить кэш источников", callback_data: "adm_refresh_cache" }],
-      [{ text: "✖️ Закрыть", callback_data: "adm_close" }]
-    ]
-  };
-}
-
-function getAdminPromosKeyboard(promos) {
-  const codes = Object.keys(promos || {});
-  const rows = codes.slice(0, 20).map(code => {
-    const p = promos[code];
-    const used = Array.isArray(p.used_by) ? p.used_by.length : 0;
-    const max = Number(p.max_uses || 1);
-    return [
-      { text: "🎟 " + code + " (+" + p.days + "д, " + used + "/" + max + ")", callback_data: "adm_promo_info_" + encodeURIComponent(code) },
-      { text: "🗑", callback_data: "adm_promo_del_" + encodeURIComponent(code) }
-    ];
-  });
-  rows.push([{ text: "➕ Создать промокод", callback_data: "adm_promo_new" }]);
-  rows.push([{ text: "⬅️ В админку", callback_data: "adm_main" }]);
-  return { inline_keyboard: rows };
 }
 
 async function fetchPhotoFormData(chatId, photoUrl, caption, replyMarkup) {
@@ -414,193 +423,38 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       await tgApi(token, "answerCallbackQuery", { callback_query_id: cq.id }).catch(() => {});
       if (!chatId) return new Response("OK", { status: 200 });
 
-      if (data.startsWith("adm_")) {
-        if (!isAdminUser(from)) return new Response("OK", { status: 200 });
-
-        if (data === "adm_close") {
-          await clearUserState(env, tgId);
-          await tgApi(token, "deleteMessage", { chat_id: chatId, message_id: messageId }).catch(() => {});
-          return new Response("OK", { status: 200 });
-        }
-
-        if (data === "adm_main") {
-          await clearUserState(env, tgId);
-          const curSettings = await getSettings(env);
-          const subs = await getSubscriptions(env);
-          const promos = await getPromos(env);
-          const totalSubs = Object.keys(subs).length;
-          const activeSubs = Object.values(subs).filter(s => s?.enabled && (!s.expire_at || Number(s.expire_at) > Date.now())).length;
-          await renderScreen(
-            token, chatId, messageId,
-            "🛠 *Админ-панель " + escapeTgMarkdown(BRAND_NAME) + "*\n\n" +
-            "Подписок: *" + totalSubs + "* (активных: *" + activeSubs + "*)\n" +
-            "Промокодов: *" + Object.keys(promos).length + "*",
-            getAdminMainKeyboard(Boolean(curSettings.global_enabled)),
-            null, logFn
-          );
-          return new Response("OK", { status: 200 });
-        }
-
-        if (data === "adm_toggle_global") {
-          const curSettings = await getSettings(env);
-          curSettings.global_enabled = !curSettings.global_enabled;
-          await env.DB.put("admin_settings", JSON.stringify(curSettings));
-          await renderScreen(
-            token, chatId, messageId,
-            "🛠 *Админ-панель " + escapeTgMarkdown(BRAND_NAME) + "*\n\n" +
-            "Глобальный статус: *" + (curSettings.global_enabled ? "ВКЛ" : "ВЫКЛ") + "*",
-            getAdminMainKeyboard(Boolean(curSettings.global_enabled)),
-            null, logFn
-          );
-          return new Response("OK", { status: 200 });
-        }
-
-        if (data === "adm_refresh_cache") {
-          await env.DB.delete("sub_cache");
-          const curSettings = await getSettings(env);
-          await renderScreen(
-            token, chatId, messageId,
-            "✅ Кэш источников сброшен.",
-            getAdminMainKeyboard(Boolean(curSettings.global_enabled)),
-            null, logFn
-          );
-          return new Response("OK", { status: 200 });
-        }
-
-        if (data.startsWith("adm_users_")) {
-          const page = Math.max(0, Number(data.replace("adm_users_", "")) || 0);
-          const subs = await getSubscriptions(env);
-          const entries = Object.entries(subs);
-          const perPage = 8;
-          const totalPages = Math.max(1, Math.ceil(entries.length / perPage));
-          const safePage = Math.min(page, totalPages - 1);
-          const slice = entries.slice(safePage * perPage, safePage * perPage + perPage);
-
-          const lines = slice.length
-            ? slice.map(([id, s]) => (s.enabled === false ? "🔴" : "🟢") + " `" + id + "` — " + escapeTgMarkdown(s.tg_username ? "@" + s.tg_username : (s.name || id)))
-            : ["Подписок пока нет"];
-
-          const rows = slice.map(([id, s]) => [{
-            text: (s.enabled === false ? "🔴" : "🟢") + " " + String(s.tg_username || s.name || id).slice(0, 26),
-            callback_data: "adm_user_" + encodeURIComponent(id)
-          }]);
-          const nav = [];
-          if (safePage > 0) nav.push({ text: "⬅️", callback_data: "adm_users_" + (safePage - 1) });
-          nav.push({ text: (safePage + 1) + "/" + totalPages, callback_data: "adm_noop" });
-          if (safePage < totalPages - 1) nav.push({ text: "➡️", callback_data: "adm_users_" + (safePage + 1) });
-          rows.push(nav);
-          rows.push([{ text: "⬅️ В админку", callback_data: "adm_main" }]);
-
-          await renderScreen(token, chatId, messageId, "👥 *Пользователи* (" + entries.length + ")\n\n" + lines.join("\n"), { inline_keyboard: rows }, null, logFn);
-          return new Response("OK", { status: 200 });
-        }
-
-        if (data.startsWith("adm_user_") && !data.startsWith("adm_users_")) {
-          const subId = decodeURIComponent(data.replace("adm_user_", ""));
-          const subs = await getSubscriptions(env);
-          const s = subs[subId];
-          if (!s) return new Response("OK", { status: 200 });
-          const devs = normalizeSubDevices(s);
-          const kb = {
-            inline_keyboard: [
-              [
-                { text: "+7д", callback_data: "adm_add_" + encodeURIComponent(subId) + "_7" },
-                { text: "+30д", callback_data: "adm_add_" + encodeURIComponent(subId) + "_30" },
-                { text: "+90д", callback_data: "adm_add_" + encodeURIComponent(subId) + "_90" }
-              ],
-              [
-                { text: s.enabled === false ? "✅ Включить" : "⛔ Выключить", callback_data: "adm_tgl_" + encodeURIComponent(subId) },
-                { text: "🔄 Сброс устройств", callback_data: "adm_rst_" + encodeURIComponent(subId) }
-              ],
-              [{ text: "🗑 Удалить подписку", callback_data: "adm_del_" + encodeURIComponent(subId) }],
-              [{ text: "⬅️ К списку", callback_data: "adm_users_0" }]
-            ]
-          };
-          await renderScreen(
-            token, chatId, messageId,
-            "👤 *Подписка* `" + escapeTgMarkdown(subId) + "`\n" +
-            "Статус: *" + (s.enabled === false ? "Выключена" : "Активна") + "*\n" +
-            "До: *" + escapeTgMarkdown(formatExpire(s.expire_at)) + "*\n" +
-            "Устройств: *" + devs.length + "/" + (s.max_devices || 5) + "*",
-            kb, null, logFn
-          );
-          return new Response("OK", { status: 200 });
-        }
-
-        if (data.startsWith("adm_add_")) {
-          const rest = data.replace("adm_add_", "");
-          const idx = rest.lastIndexOf("_");
-          const subId = decodeURIComponent(rest.slice(0, idx));
-          const days = Number(rest.slice(idx + 1)) || 0;
-          const subs = await getSubscriptions(env);
-          if (subs[subId]) { extendSubDays(subs[subId], days); await saveSubscriptions(env, subs); }
-          update.callback_query.data = "adm_user_" + encodeURIComponent(subId);
-          return handleTelegramWebhook(request, env, origin, deps);
-        }
-
-        if (data.startsWith("adm_tgl_")) {
-          const subId = decodeURIComponent(data.replace("adm_tgl_", ""));
-          const subs = await getSubscriptions(env);
-          if (subs[subId]) { subs[subId].enabled = subs[subId].enabled === false; await saveSubscriptions(env, subs); }
-          update.callback_query.data = "adm_user_" + encodeURIComponent(subId);
-          return handleTelegramWebhook(request, env, origin, deps);
-        }
-
-        if (data.startsWith("adm_rst_")) {
-          const subId = decodeURIComponent(data.replace("adm_rst_", ""));
-          const subs = await getSubscriptions(env);
-          if (subs[subId]) { subs[subId].devices = []; await saveSubscriptions(env, subs); }
-          update.callback_query.data = "adm_user_" + encodeURIComponent(subId);
-          return handleTelegramWebhook(request, env, origin, deps);
-        }
-
-        if (data.startsWith("adm_del_")) {
-          const subId = decodeURIComponent(data.replace("adm_del_", ""));
-          const subs = await getSubscriptions(env);
-          delete subs[subId];
-          await saveSubscriptions(env, subs);
-          update.callback_query.data = "adm_users_0";
-          return handleTelegramWebhook(request, env, origin, deps);
-        }
-
-        if (data === "adm_promos") {
-          await clearUserState(env, tgId);
-          const promos = await getPromos(env);
-          const codes = Object.keys(promos);
-          const text = codes.length
-            ? "🎟 *Промокоды*\n\n" + codes.map(c => "• `" + escapeTgMarkdown(c) + "` — *+" + promos[c].days + "д*").join("\n")
-            : "🎟 *Промокодов пока нет.*";
-          await renderScreen(token, chatId, messageId, text, getAdminPromosKeyboard(promos), null, logFn);
-          return new Response("OK", { status: 200 });
-        }
-
-        if (data === "adm_promo_new") {
-          await setUserState(env, tgId, { action: "admin_create_promo" });
-          await renderScreen(token, chatId, messageId, "➕ Отправь: `КОД ДНИ ЛИМИТ`", { inline_keyboard: [[{ text: "⬅️ Отмена", callback_data: "adm_promos" }]] }, null, logFn);
-          return new Response("OK", { status: 200 });
-        }
-
-        if (data.startsWith("adm_promo_del_")) {
-          const code = decodeURIComponent(data.replace("adm_promo_del_", "")).toUpperCase();
-          const promos = await getPromos(env);
-          delete promos[code];
-          await savePromos(env, promos);
-          await renderScreen(token, chatId, messageId, "🗑 Удалён `" + escapeTgMarkdown(code) + "`", getAdminPromosKeyboard(promos), null, logFn);
-          return new Response("OK", { status: 200 });
-        }
-
-        return new Response("OK", { status: 200 });
-      }
-
       const subs = await getSubscriptions(env);
       const found = findSubByTgUser(subs, username, tgId);
       const hasSub = Boolean(found);
+      const isAdmin = isAdminUser(from);
+
+      if (data === "check_sub_channel") {
+        const isMember = await isUserSubscribedToChannel(token, tgId, logFn);
+        if (!isMember) {
+          await tgApi(token, "sendMessage", {
+            chat_id: chatId,
+            text: "❌ Подписка на канал @" + REQUIRED_CHANNEL_USERNAME + " не найдена. Подпишитесь и нажмите «Проверить подписку».",
+            reply_markup: getChannelSubscribeKeyboard()
+          });
+          return new Response("OK", { status: 200 });
+        }
+
+        const statusText = found
+          ? (found.sub.enabled === false ? "Выключена 🔴" : (found.sub.expire_at && Date.now() > Number(found.sub.expire_at) ? "Истекла ⌛" : "Активна ✅ (до " + formatExpire(found.sub.expire_at) + ")"))
+          : "Нет подписки";
+        await renderScreen(
+          token, chatId, messageId,
+          "🚀 *" + escapeTgMarkdown(BRAND_NAME) + " — главное меню*\n\nСтатус: *" + escapeTgMarkdown(statusText) + "*",
+          getMainKeyboard(hasSub, isAdmin), RAW_IMAGES.main, logFn
+        );
+        return new Response("OK", { status: 200 });
+      }
 
       if (data === "claim_trial") {
         const trialFlagKey = "trial_used_" + tgId;
         const alreadyUsed = await env.DB.get(trialFlagKey);
         if (alreadyUsed || found?.sub?.trial_used) {
-          await tgApi(token, "sendMessage", { chat_id: chatId, text: "⚠️ Пробный период уже использован.", reply_markup: getMainKeyboard(hasSub) });
+          await tgApi(token, "sendMessage", { chat_id: chatId, text: "⚠️ Пробный период уже использован.", reply_markup: getMainKeyboard(hasSub, isAdmin) });
           return new Response("OK", { status: 200 });
         }
         const { id: subId, sub } = ensureUserSub(subs, tgId, username, displayName, 0);
@@ -611,7 +465,21 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
         await renderScreen(
           token, chatId, messageId,
           "🎁 *Пробный период активирован!* (+" + TRIAL_DAYS + " дн.)\n\nСсылка:\n`" + buildSubUrl(origin, subId) + "`",
-          getMainKeyboard(true), null, logFn
+          getMainKeyboard(true, isAdmin), null, logFn
+        );
+        return new Response("OK", { status: 200 });
+      }
+
+      if (data === "menu_main") {
+        await clearUserState(env, tgId);
+        const statusText = found
+          ? (found.sub.enabled === false ? "Выключена 🔴" : (found.sub.expire_at && Date.now() > Number(found.sub.expire_at) ? "Истекла ⌛" : "Активна ✅ (до " + formatExpire(found.sub.expire_at) + ")"))
+          : "Нет подписки";
+        const trafficLine = found ? "\nТрафик: *" + escapeTgMarkdown(formatUnlimitedTraffic(found.sub)) + "*" : "";
+        await renderScreen(
+          token, chatId, messageId,
+          "🚀 *" + escapeTgMarkdown(BRAND_NAME) + " — главное меню*\n\nСтатус: *" + escapeTgMarkdown(statusText) + "*" + trafficLine,
+          getMainKeyboard(hasSub, isAdmin), RAW_IMAGES.main, logFn
         );
         return new Response("OK", { status: 200 });
       }
@@ -722,11 +590,17 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
         const plan = BOT_PLANS.find(p => p.id === planId);
         if (!plan) return new Response("OK", { status: 200 });
         const msgText = "Я хочу купить подписку на " + plan.period + " за " + plan.price + " рублей";
-        const buyUrl = "https://t.me/" + TG_SUPPORT_USERNAME + "?text=" + encodeURIComponent(msgText);
+        const supportBotUrl = "https://t.me/" + SUPPORT_BOT_USERNAME + "?start=buy_" + encodeURIComponent(plan.id);
         await renderScreen(
           token, chatId, messageId,
-          "💳 *Оплата*\n\nТариф: *" + escapeTgMarkdown(plan.title) + "* (" + plan.price + " ₽)",
-          { inline_keyboard: [[{ text: "💳 Написать @" + TG_SUPPORT_USERNAME, url: buyUrl }], [{ text: "⬅️ Назад", callback_data: "menu_plans" }]] },
+          "💳 *Оплата*\n\nТариф: *" + escapeTgMarkdown(plan.title) + "* (" + plan.price + " ₽)\n\n" +
+          "Оформите заявку через бота поддержки — сообщение для оператора:\n`" + msgText + "`",
+          {
+            inline_keyboard: [
+              [{ text: "🎫 Перейти в @" + SUPPORT_BOT_USERNAME, url: supportBotUrl }],
+              [{ text: "⬅️ Назад", callback_data: "menu_plans" }]
+            ]
+          },
           null, logFn
         );
         return new Response("OK", { status: 200 });
@@ -742,24 +616,20 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
     const tgId = String(from.id || chatId);
     const username = from.username || "";
     const text = msg.text.trim();
+    const isAdmin = isAdminUser(from);
 
     if (/^\/start\b/i.test(text)) {
       await clearUserState(env, tgId);
-      const subs = await getSubscriptions(env);
-      const found = findSubByTgUser(subs, username, tgId);
-      const statusText = found
-        ? (found.sub.enabled === false ? "Выключена 🔴" : (found.sub.expire_at && Date.now() > Number(found.sub.expire_at) ? "Истекла ⌛" : "Активна ✅ (до " + formatExpire(found.sub.expire_at) + ")"))
-        : "Нет подписки";
-      await renderScreen(
-        token, chatId, null,
-        "🚀 *" + escapeTgMarkdown(BRAND_NAME) + " — главное меню*\n\nСтатус: *" + escapeTgMarkdown(statusText) + "*",
-        getMainKeyboard(Boolean(found)), RAW_IMAGES.main, logFn
-      );
-      return new Response("OK", { status: 200 });
-    }
+      const isMember = await isUserSubscribedToChannel(token, tgId, logFn);
+      if (!isMember) {
+        await tgApi(token, "sendMessage", {
+          chat_id: chatId,
+          text: "📢 Для доступа к боту подпишитесь на наш канал @" + REQUIRED_CHANNEL_USERNAME + ", затем нажмите «Проверить подписку».",
+          reply_markup: getChannelSubscribeKeyboard()
+        });
+        return new Response("OK", { status: 200 });
+      }
 
-    const state = await getUserState(env, tgId);
-    if (state?.action === "redeem_promo") {
       const subs = await getSubscriptions(env);
       const found = findSubByTgUser(subs, username, tgId);
       if (!found) {
@@ -779,7 +649,7 @@ export async function handleTelegramWebhook(request, env, origin, deps) {
       extendSubDays(found.sub, Number(promo.days || 1));
       await saveSubscriptions(env, subs);
       await clearUserState(env, tgId);
-      await tgApi(token, "sendMessage", { chat_id: chatId, text: "✅ Промокод активирован (+" + promo.days + " дн.).", reply_markup: getMainKeyboard(true) });
+      await tgApi(token, "sendMessage", { chat_id: chatId, text: "✅ Промокод активирован (+" + promo.days + " дн.).", reply_markup: getMainKeyboard(true, isAdmin) });
       return new Response("OK", { status: 200 });
     }
 
