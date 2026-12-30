@@ -11,7 +11,7 @@ import {
   saveSupportBotToken,
   getTickets,
   saveTickets
-} from "./supbot.js";
+} from "./bot2/botsupport.js";
 
 const DEFAULT_SOURCES = [
   "https://sub.node-green.ru/TZkqb2PJ-yPXE2qJ"
@@ -30,7 +30,7 @@ const MINIAPP_DAY_MS = 24 * 60 * 60 * 1000;
 const MINIAPP_TRIAL_DAYS = 3;
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     try {
       const url = new URL(request.url);
       const path = url.pathname;
