@@ -6,144 +6,6 @@ import {
   normalizeSubDevices
 } from "./bot.js";
 
-const DEFAULT_SUPPORT_TOKEN = "9193349271:AAE8itJd5007U5wB8iSS-HEBRCNA01iBnwE";
-const SUPPORT_TOKEN_KEY = "support_bot_token";
-const TICKETS_KEY = "support_tickets_db";
-const SUPPORT_STATE_PREFIX = "support_state_";
-const SUPPORT_ADMIN_USERNAME = "snokyxyz";
-
-async function getSupportBotToken(env, settings = null) {
-  try {
-    const stored = await env.DB.get(SUPPORT_TOKEN_KEY);
-    if (stored && String(stored).trim()) return String(stored).trim();
-  } catch (_) {}
-  if (settings && typeof settings.support_bot_token === "string" && settings.support_bot_token.trim()) {
-    return settings.support_bot_token.trim();
-  }
-  return DEFAULT_SUPPORT_TOKEN;
-}
-
-async function saveSupportBotToken(env, token) {
-  const clean = String(token || "").trim();
-  await env.DB.put(SUPPORT_TOKEN_KEY, clean || DEFAULT_SUPPORT_TOKEN);
-}
-
-async function getTickets(env) {
-  try {
-    const db = await env.DB.get(TICKETS_KEY, "json");
-    return db && typeof db === "object" ? db : {};
-  } catch {
-    return {};
-  }
-}
-
-async function saveTickets(env, tickets) {
-  await env.DB.put(TICKETS_KEY, JSON.stringify(tickets));
-}
-
-async function handleSupportWebhook(request, env, deps) {
-  const { tgApi: apiFn, getSettings, saveSettings, appendWebhookLog } = deps;
-  const logFn = async (entry) => {
-    if (typeof appendWebhookLog === "function") await appendWebhookLog(env, entry);
-  };
-
-  try {
-    const settings = typeof getSettings === "function" ? await getSettings(env) : {};
-    const token = await getSupportBotToken(env, settings);
-    if (!token) return new Response("OK", { status: 200 });
-
-    const update = await request.json().catch(() => null);
-    if (!update) return new Response("OK", { status: 200 });
-
-    const tickets = await getTickets(env);
-    const msg = update.message;
-    const cq = update.callback_query;
-
-    if (cq) {
-      const chatId = cq.message?.chat?.id;
-      const from = cq.from || {};
-      const tgId = String(from.id || chatId);
-      const data = String(cq.data || "");
-      await apiFn(token, "answerCallbackQuery", { callback_query_id: cq.id }).catch(() => {});
-      if (!chatId) return new Response("OK", { status: 200 });
-
-      if (data === "sup_create") {
-        await env.DB.put(SUPPORT_STATE_PREFIX + tgId, JSON.stringify({ action: "awaiting_ticket_message" }), { expirationTtl: 1800 });
-        await apiFn(token, "sendMessage", { chat_id: chatId, text: "✍️ Напишите сообщение для техподдержки одним текстом." });
-      }
-      return new Response("OK", { status: 200 });
-    }
-
-    if (!msg?.text) return new Response("OK", { status: 200 });
-    const chatId = msg.chat.id;
-    const from = msg.from || {};
-    const tgId = String(from.id || chatId);
-    const username = from.username || "";
-    const displayName = [from.first_name, from.last_name].filter(Boolean).join(" ") || (username ? "@" + username : "User " + tgId);
-    const text = msg.text.trim();
-
-    if (/^\/start\b/i.test(text)) {
-      await apiFn(token, "sendMessage", {
-        chat_id: chatId,
-        text: "👋 *Техподдержка WLVPN*\n\nНажмите кнопку ниже, чтобы создать тикет.",
-        parse_mode: "Markdown",
-        reply_markup: { inline_keyboard: [[{ text: "🎫 Создать тикет", callback_data: "sup_create" }]] }
-      });
-      return new Response("OK", { status: 200 });
-    }
-
-    const isAdmin = String(from.username || "").replace(/^@/, "").toLowerCase() === SUPPORT_ADMIN_USERNAME;
-    if (isAdmin && settings.support_admin_chat_id !== String(chatId)) {
-      settings.support_admin_chat_id = String(chatId);
-      if (typeof saveSettings === "function") await saveSettings(env, settings);
-    }
-
-    if (/^\/admin\b/i.test(text) && isAdmin) {
-      const list = Object.values(tickets).filter(t => t.status !== "closed").slice(0, 15);
-      const body = list.length
-        ? list.map(t => "• #" + t.id + " (" + (t.username ? "@" + t.username : t.user_id) + "): " + String(t.last_message || "").slice(0, 80)).join("\n")
-        : "Открытых тикетов нет.";
-      await apiFn(token, "sendMessage", { chat_id: chatId, text: "📥 *Открытые тикеты:*\n\n" + body, parse_mode: "Markdown" });
-      return new Response("OK", { status: 200 });
-    }
-
-    const now = Date.now();
-    const ticketId = String(now).slice(-6) + "_" + Math.random().toString(36).slice(2, 5);
-    const ticket = {
-      id: ticketId,
-      user_id: tgId,
-      username,
-      name: displayName,
-      status: "open",
-      created_at: now,
-      updated_at: now,
-      last_message: text,
-      messages: [{ from: "user", text, ts: now }]
-    };
-    tickets[ticketId] = ticket;
-    await saveTickets(env, tickets);
-    await env.DB.delete(SUPPORT_STATE_PREFIX + tgId).catch(() => {});
-
-    if (settings.support_admin_chat_id) {
-      await apiFn(token, "sendMessage", {
-        chat_id: settings.support_admin_chat_id,
-        text: "🆕 *Новый тикет #" + ticketId + "* от *" + (username ? "@" + username : displayName) + "* (`" + tgId + "`):\n\n" + text,
-        parse_mode: "Markdown"
-      }).catch(() => {});
-    }
-
-    await apiFn(token, "sendMessage", {
-      chat_id: chatId,
-      text: "✅ Тикет *#" + ticketId + "* создан! Оператор скоро ответит.",
-      parse_mode: "Markdown"
-    });
-    return new Response("OK", { status: 200 });
-  } catch (e) {
-    await logFn({ ok: false, event: "support_webhook_error", detail: e?.message || String(e) });
-    return new Response("OK", { status: 200 });
-  }
-}
-
 const DEFAULT_SOURCES = [
   "https://sub.node-green.ru/TZkqb2PJ-yPXE2qJ"
 ];
@@ -176,13 +38,7 @@ export default {
           refreshCache: refresh,
           cacheKey: CACHE_KEY,
           rawCacheKey: RAW_CACHE_KEY,
-          defaultSubId: DEFAULT_SUB_ID,
-          supportBot: {
-            getToken: (s) => getSupportBotToken(env, s),
-            saveToken: (t) => saveSupportBotToken(env, t),
-            getTickets: () => getTickets(env),
-            saveTickets: (t) => saveTickets(env, t)
-          }
+          defaultSubId: DEFAULT_SUB_ID
         });
       }
 
@@ -197,15 +53,6 @@ export default {
           saveSubscriptions,
           appendWebhookLog,
           defaultSubId: DEFAULT_SUB_ID
-        });
-      }
-
-      if ((path === "/support/webhook" || path === "/tg/support-webhook") && request.method === "POST") {
-        return handleSupportWebhook(request, env, {
-          tgApi,
-          getSettings,
-          saveSettings,
-          appendWebhookLog
         });
       }
 
