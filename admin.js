@@ -1,5 +1,5 @@
 ```javascript
-// ====== Админ-панель и API ======
+// ====== Админ-панель и API (WLVPN) ======
 export async function handleAdmin(request, env, deps) {
   const {
     getSettings,
@@ -20,6 +20,7 @@ export async function handleAdmin(request, env, deps) {
     const authHeader = request.headers.get("Authorization") || "";
     const settings = await getSettings(env);
 
+    // Авторизация по паролю администратора
     if (path === "/admin/api/login" && method === "POST") {
       try {
         const body = await request.json();
@@ -40,13 +41,15 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
-    if (authHeader !== `Bearer ${settings.admin_password}`) {
+    // Проверка Bearer-токена для всех остальных API-эндпоинтов
+    if (authHeader !== "Bearer " + settings.admin_password) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
         status: 401,
         headers: { "Content-Type": "application/json" }
       });
     }
 
+    // Получение настроек и всех подписок
     if (path === "/admin/api/data" && method === "GET") {
       const subs = await getSubscriptions(env);
       return new Response(JSON.stringify({ settings, subscriptions: subs, host: url.host }), {
@@ -54,6 +57,7 @@ export async function handleAdmin(request, env, deps) {
       });
     }
 
+    // Сохранение настроек и сброс кэша
     if (path === "/admin/api/settings" && method === "POST") {
       try {
         const body = await request.json();
@@ -80,6 +84,7 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
+    // Регистрация Telegram Webhook
     if (path === "/admin/api/tg/set-webhook" && method === "POST") {
       try {
         const token = (settings.tg_bot_token || "").trim();
@@ -102,6 +107,7 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
+    // Принудительное обновление кэша подписки на сервере (только Chkav)
     if (path === "/admin/api/refresh-cache" && method === "POST") {
       try {
         const data = typeof refreshCache === "function"
@@ -123,6 +129,7 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
+    // Создание или обновление подписки
     if (path === "/admin/api/subscription" && method === "POST") {
       try {
         const body = await request.json();
@@ -137,6 +144,7 @@ export async function handleAdmin(request, env, deps) {
           max_devices,
           enabled: body.enabled !== false,
           devices: subs[id]?.devices || [],
+          expire_at: subs[id]?.expire_at || 0,
           created_at: subs[id]?.created_at || Date.now()
         };
         await saveSubscriptions(env, subs);
@@ -151,84 +159,134 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
+    // Включение / выключение подписки
     if (path === "/admin/api/subscription/toggle" && method === "POST") {
-      const body = await request.json();
-      const subs = await getSubscriptions(env);
-      if (subs[body.id]) {
-        subs[body.id].enabled = !subs[body.id].enabled;
-        await saveSubscriptions(env, subs);
-      }
-      return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
-        headers: { "Content-Type": "application/json" }
-      });
-    }
-
-    if (path === "/admin/api/subscription/expire" && method === "POST") {
-      const body = await request.json();
-      const days = Number(body.days) || 0;
-      const subs = await getSubscriptions(env);
-      const sub = subs[body.id];
-      if (sub) {
-        const now = Date.now();
-        const currentExpire = sub.expire_at && Number(sub.expire_at) > now ? Number(sub.expire_at) : now;
-        const nextExpire = currentExpire + days * 24 * 60 * 60 * 1000;
-        sub.expire_at = nextExpire <= now ? now : nextExpire;
-        await saveSubscriptions(env, subs);
-      }
-      return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
-        headers: { "Content-Type": "application/json" }
-      });
-    }
-
-    if (path === "/admin/api/subscription/reset-devices" && method === "POST") {
-      const body = await request.json();
-      const subs = await getSubscriptions(env);
-      if (subs[body.id]) {
-        subs[body.id].devices = [];
-        await saveSubscriptions(env, subs);
-      }
-      return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
-        headers: { "Content-Type": "application/json" }
-      });
-    }
-
-    if (path === "/admin/api/subscription/device/toggle" && method === "POST") {
-      const { id, hwid } = await request.json();
-      const subs = await getSubscriptions(env);
-      if (subs[id] && Array.isArray(subs[id].devices)) {
-        subs[id].devices = subs[id].devices.map(d => {
-          const dev = typeof d === "string" ? { hwid: d, label: "Устройство", enabled: true, ua: "—", last_seen: Date.now() } : d;
-          return dev.hwid === hwid ? { ...dev, enabled: dev.enabled === false } : dev;
+      try {
+        const body = await request.json();
+        const subs = await getSubscriptions(env);
+        if (subs[body.id]) {
+          subs[body.id].enabled = !subs[body.id].enabled;
+          await saveSubscriptions(env, subs);
+        }
+        return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
+          headers: { "Content-Type": "application/json" }
         });
-        await saveSubscriptions(env, subs);
+      } catch (e) {
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
       }
-      return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
-        headers: { "Content-Type": "application/json" }
-      });
     }
 
+    // Изменение срока действия подписки (в днях)
+    if (path === "/admin/api/subscription/expire" && method === "POST") {
+      try {
+        const body = await request.json();
+        const days = Number(body.days) || 0;
+        const subs = await getSubscriptions(env);
+        const sub = subs[body.id];
+        if (sub) {
+          const now = Date.now();
+          const currentExpire = sub.expire_at && Number(sub.expire_at) > now ? Number(sub.expire_at) : now;
+          const nextExpire = currentExpire + days * 24 * 60 * 60 * 1000;
+          sub.expire_at = nextExpire <= now ? now : nextExpire;
+          await saveSubscriptions(env, subs);
+        }
+        return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+
+    // Сброс всех устройств подписки
+    if (path === "/admin/api/subscription/reset-devices" && method === "POST") {
+      try {
+        const body = await request.json();
+        const subs = await getSubscriptions(env);
+        if (subs[body.id]) {
+          subs[body.id].devices = [];
+          await saveSubscriptions(env, subs);
+        }
+        return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+
+    // Переключение статуса конкретного устройства
+    if (path === "/admin/api/subscription/device/toggle" && method === "POST") {
+      try {
+        const { id, hwid } = await request.json();
+        const subs = await getSubscriptions(env);
+        if (subs[id] && Array.isArray(subs[id].devices)) {
+          subs[id].devices = subs[id].devices.map(d => {
+            const dev = typeof d === "string"
+              ? { hwid: d, label: "Устройство", enabled: true, ua: "—", last_seen: Date.now() }
+              : d;
+            return dev.hwid === hwid ? { ...dev, enabled: dev.enabled === false } : dev;
+          });
+          await saveSubscriptions(env, subs);
+        }
+        return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+
+    // Удаление конкретного устройства
     if (path === "/admin/api/subscription/device/delete" && method === "POST") {
-      const { id, hwid } = await request.json();
-      const subs = await getSubscriptions(env);
-      if (subs[id] && Array.isArray(subs[id].devices)) {
-        subs[id].devices = subs[id].devices.filter(d => (typeof d === "string" ? d : d.hwid) !== hwid);
-        await saveSubscriptions(env, subs);
+      try {
+        const { id, hwid } = await request.json();
+        const subs = await getSubscriptions(env);
+        if (subs[id] && Array.isArray(subs[id].devices)) {
+          subs[id].devices = subs[id].devices.filter(d => (typeof d === "string" ? d : d.hwid) !== hwid);
+          await saveSubscriptions(env, subs);
+        }
+        return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
       }
-      return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
-        headers: { "Content-Type": "application/json" }
-      });
     }
 
+    // Удаление подписки
     if (path === "/admin/api/subscription/delete" && method === "POST") {
-      const body = await request.json();
-      const subs = await getSubscriptions(env);
-      if (subs[body.id]) {
-        delete subs[body.id];
-        await saveSubscriptions(env, subs);
+      try {
+        const body = await request.json();
+        const subs = await getSubscriptions(env);
+        if (subs[body.id]) {
+          delete subs[body.id];
+          await saveSubscriptions(env, subs);
+        }
+        return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ success: false, error: e.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
       }
-      return new Response(JSON.stringify({ success: true, subscriptions: subs }), {
-        headers: { "Content-Type": "application/json" }
-      });
     }
 
     return new Response(JSON.stringify({ error: "Not found" }), {
@@ -256,6 +314,7 @@ function getAdminHtml(defaultSubId) {
 <body class="bg-slate-950 text-slate-100 font-sans min-h-screen">
   <div id="toast" class="fixed bottom-5 right-5 z-[100] hidden px-4 py-3 rounded-xl glass border border-indigo-500/40 text-sm text-white shadow-xl"></div>
 
+  <!-- Экран входа -->
   <div id="loginScreen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 backdrop-blur-md">
     <div class="glass p-8 rounded-2xl w-full max-w-md shadow-2xl border border-slate-800">
       <h1 class="text-2xl font-bold text-white text-center mb-4">Админ-панель WLVPN</h1>
@@ -267,6 +326,7 @@ function getAdminHtml(defaultSubId) {
     </div>
   </div>
 
+  <!-- Основная панель -->
   <div id="dashboard" class="hidden min-h-screen flex flex-col">
     <header class="glass border-b border-slate-800 sticky top-0 z-30">
       <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
@@ -284,6 +344,7 @@ function getAdminHtml(defaultSubId) {
           </div>
           <input type="checkbox" id="globalToggle" onchange="saveSettingsForm()" class="w-6 h-6 accent-emerald-500">
         </div>
+
         <div class="glass p-6 rounded-2xl">
           <h3 class="text-white font-bold text-base mb-2">Источники</h3>
           <textarea id="sourcesInput" rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white font-mono"></textarea>
@@ -327,6 +388,7 @@ function getAdminHtml(defaultSubId) {
     </main>
   </div>
 
+  <!-- Модальное окно создания подписки -->
   <div id="subModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 hidden">
     <div class="glass p-6 rounded-2xl w-full max-w-md space-y-4">
       <h3 class="text-lg font-bold text-white">Новая подписка</h3>
@@ -340,6 +402,7 @@ function getAdminHtml(defaultSubId) {
     </div>
   </div>
 
+  <!-- Модальное окно устройств -->
   <div id="devicesModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 hidden">
     <div class="glass p-6 rounded-2xl w-full max-w-2xl space-y-4">
       <div class="flex justify-between items-center">
@@ -354,11 +417,35 @@ function getAdminHtml(defaultSubId) {
     </div>
   </div>
 
+  <!-- Модальное окно изменения срока -->
+  <div id="expireModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 hidden">
+    <div class="glass p-6 rounded-2xl w-full max-w-md space-y-4">
+      <div class="flex justify-between items-center">
+        <h3 id="expireModalTitle" class="text-lg font-bold text-white">Изменить срок</h3>
+        <button onclick="closeExpireModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" onclick="setExpirePreset(3)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+3д</button>
+        <button type="button" onclick="setExpirePreset(7)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+7д</button>
+        <button type="button" onclick="setExpirePreset(30)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+30д</button>
+        <button type="button" onclick="setExpirePreset(90)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+90д</button>
+        <button type="button" onclick="setExpirePreset(180)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+180д</button>
+        <button type="button" onclick="setExpirePreset(365)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+365д</button>
+      </div>
+      <input type="number" id="expireDaysInput" placeholder="Количество дней (можно отрицательное)" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-sm font-mono">
+      <div class="flex justify-end gap-2">
+        <button onclick="closeExpireModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-xs">Отмена</button>
+        <button onclick="applyCustomExpire()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Применить</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const DEFAULT_SUB_ID = ${JSON.stringify(defaultSubId)};
     let authToken = localStorage.getItem('vpn_admin_token') || '';
     let currentSubs = {};
     let activeDevicesSubId = null;
+    let activeExpireSubId = null;
 
     function showToast(msg, err = false) {
       const t = document.getElementById('toast');
@@ -422,7 +509,10 @@ function getAdminHtml(defaultSubId) {
     }
 
     async function setTgWebhook() {
-      const res = await fetch('/admin/api/tg/set-webhook', { method: 'POST', headers: { Authorization: 'Bearer ' + authToken } });
+      const res = await fetch('/admin/api/tg/set-webhook', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + authToken }
+      });
       const data = await res.json();
       showToast(data.success ? 'Webhook подключён' : (data.error || 'Ошибка'), !data.success);
     }
@@ -475,7 +565,6 @@ function getAdminHtml(defaultSubId) {
     function openAddModal() { document.getElementById('subModal').classList.remove('hidden'); }
     function closeSubModal() { document.getElementById('subModal').classList.add('hidden'); }
 
-    let activeExpireSubId = null;
     function openExpireModal(subId) {
       activeExpireSubId = subId;
       const sub = currentSubs[subId];
@@ -514,19 +603,31 @@ function getAdminHtml(defaultSubId) {
     }
 
     async function toggleSub(id) {
-      const res = await fetch('/admin/api/subscription/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken }, body: JSON.stringify({ id }) });
+      const res = await fetch('/admin/api/subscription/toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken },
+        body: JSON.stringify({ id })
+      });
       const data = await res.json();
       if (data.success) renderSubsTable(data.subscriptions);
     }
 
     async function adjustExpire(id, days) {
-      const res = await fetch('/admin/api/subscription/expire', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken }, body: JSON.stringify({ id, days }) });
+      const res = await fetch('/admin/api/subscription/expire', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken },
+        body: JSON.stringify({ id, days })
+      });
       const data = await res.json();
       if (data.success) { renderSubsTable(data.subscriptions); showToast((days >= 0 ? '+' : '') + days + ' дн.'); }
     }
 
     async function deleteSub(id) {
-      const res = await fetch('/admin/api/subscription/delete', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken }, body: JSON.stringify({ id }) });
+      const res = await fetch('/admin/api/subscription/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken },
+        body: JSON.stringify({ id })
+      });
       const data = await res.json();
       if (data.success) renderSubsTable(data.subscriptions);
     }
@@ -552,6 +653,8 @@ function getAdminHtml(defaultSubId) {
         const d = typeof raw === 'string' ? { hwid: raw, label: 'Устройство', ua: '—', last_seen: null, enabled: true } : raw;
         const en = d.enabled !== false;
         const lastSeen = d.last_seen ? new Date(Number(d.last_seen)).toLocaleString('ru-RU') : '—';
+        // User-Agent отдаётся как есть в исходном виде
+        const rawUa = d.ua ?? '';
         return \`<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-slate-900 border border-slate-800">
           <div class="min-w-0">
             <div class="flex items-center gap-2">
@@ -559,7 +662,7 @@ function getAdminHtml(defaultSubId) {
               <span class="text-xs font-bold text-white truncate">\${esc(d.label || 'Устройство')}</span>
             </div>
             <div class="text-[11px] font-mono text-indigo-300 break-all mt-1">HWID: \${esc(d.hwid || '—')}</div>
-            <div class="text-[11px] font-mono text-slate-400 break-all mt-0.5">UA: \${esc(d.ua || '—')}</div>
+            <div class="text-[11px] font-mono text-slate-300 break-all mt-0.5 select-all">UA: \${esc(rawUa)}</div>
             <div class="text-[10px] text-slate-500 mt-0.5">Последняя активность: \${esc(lastSeen)}</div>
           </div>
           <div class="space-x-2 shrink-0">
@@ -571,19 +674,31 @@ function getAdminHtml(defaultSubId) {
     }
 
     async function toggleDev(id, hwid) {
-      const res = await fetch('/admin/api/subscription/device/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken }, body: JSON.stringify({ id, hwid }) });
+      const res = await fetch('/admin/api/subscription/device/toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken },
+        body: JSON.stringify({ id, hwid })
+      });
       const data = await res.json();
       if (data.success) renderSubsTable(data.subscriptions);
     }
 
     async function delDev(id, hwid) {
-      const res = await fetch('/admin/api/subscription/device/delete', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken }, body: JSON.stringify({ id, hwid }) });
+      const res = await fetch('/admin/api/subscription/device/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken },
+        body: JSON.stringify({ id, hwid })
+      });
       const data = await res.json();
       if (data.success) renderSubsTable(data.subscriptions);
     }
 
     async function resetDevices(id) {
-      const res = await fetch('/admin/api/subscription/reset-devices', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken }, body: JSON.stringify({ id }) });
+      const res = await fetch('/admin/api/subscription/reset-devices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken },
+        body: JSON.stringify({ id })
+      });
       const data = await res.json();
       if (data.success) renderSubsTable(data.subscriptions);
     }
@@ -592,28 +707,6 @@ function getAdminHtml(defaultSubId) {
       return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
   </script>
-
-  <div id="expireModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 hidden">
-    <div class="glass p-6 rounded-2xl w-full max-w-md space-y-4">
-      <div class="flex justify-between items-center">
-        <h3 id="expireModalTitle" class="text-lg font-bold text-white">Изменить срок</h3>
-        <button onclick="closeExpireModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
-      </div>
-      <div class="flex flex-wrap gap-2">
-        <button type="button" onclick="setExpirePreset(3)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+3д</button>
-        <button type="button" onclick="setExpirePreset(7)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+7д</button>
-        <button type="button" onclick="setExpirePreset(30)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+30д</button>
-        <button type="button" onclick="setExpirePreset(90)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+90д</button>
-        <button type="button" onclick="setExpirePreset(180)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+180д</button>
-        <button type="button" onclick="setExpirePreset(365)" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs">+365д</button>
-      </div>
-      <input type="number" id="expireDaysInput" placeholder="Количество дней (можно отрицательное)" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white text-sm font-mono">
-      <div class="flex justify-end gap-2">
-        <button onclick="closeExpireModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-xs">Отмена</button>
-        <button onclick="applyCustomExpire()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Применить</button>
-      </div>
-    </div>
-  </div>
 </body>
 </html>`;
 }
