@@ -655,7 +655,7 @@ function handleSub(mainRes, backupRes, sub = null) {
     headers: {
       "Content-Type": contentType,
       "Access-Control-Allow-Origin": "*",
-      "Profile-Title": "base64:" + toBase64Utf8("WLVPN 🎄❄️"),
+      "Profile-Title": "base64:" + toBase64Utf8("wlvpn ❄️"),
       "Subscription-Userinfo": userinfo
     }
   });
