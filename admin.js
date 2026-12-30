@@ -94,7 +94,7 @@ export async function handleAdmin(request, env, deps) {
             headers: { "Content-Type": "application/json" }
           });
         }
-        const webhookUrl = `${url.origin}/tg/webhook`;
+       const webhookUrl = url.origin + "/tg/webhook";
         const res = await tgApi(token, "setWebhook", { url: webhookUrl });
         return new Response(JSON.stringify({ success: Boolean(res?.ok), result: res, webhookUrl }), {
           headers: { "Content-Type": "application/json" }
