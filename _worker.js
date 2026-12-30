@@ -12,10 +12,15 @@ const DEFAULT_SOURCES = [
 const DEFAULT_HWID = "40574432-BF49-2F49-9D52-10BC9728BD5C";
 const DEFAULT_UA = "INCY/4.0.8/android";
 const CACHE_KEY = "sub_cache";
+const RAW_CACHE_KEY = "sub_raw_cache";
 const SETTINGS_KEY = "admin_settings";
 const SUBS_KEY = "subscriptions_db";
 const WEBHOOK_LOGS_KEY = "tg_webhook_logs";
 const DEFAULT_SUB_ID = "default_sub";
+
+const MINIAPP_PROMOS_KEY = "promo_codes_db";
+const MINIAPP_DAY_MS = 24 * 60 * 60 * 1000;
+const MINIAPP_TRIAL_DAYS = 3;
 
 export default {
   async fetch(request, env) {
@@ -32,6 +37,7 @@ export default {
           tgApi,
           refreshCache: refresh,
           cacheKey: CACHE_KEY,
+          rawCacheKey: RAW_CACHE_KEY,
           defaultSubId: DEFAULT_SUB_ID
         });
       }
@@ -133,15 +139,18 @@ export default {
         });
       }
 
+      sub.devices = devices;
       await saveSubscriptions(env, subs);
 
-      let data = await env.DB.get(CACHE_KEY, "json");
-      if (!data) data = await refresh(env, settings.sources);
+      let data = await env.DB.get(CACHE_KEY, "json").catch(() => null);
+      if (!data) {
+        data = await refresh(env, settings.sources);
+      }
       return handleSub(data.main, data.backup, sub);
     } catch (e) {
-      return new Response(JSON.stringify({ error: e.message }), {
+      return new Response(JSON.stringify({ error: e && e.message ? e.message : String(e) }), {
         status: 500,
-        headers: { "Content-Type": "application/json" }
+        headers: { "Content-Type": "application/json; charset=utf-8" }
       });
     }
   },
@@ -164,7 +173,7 @@ function simpleHash(str) {
 async function getSettings(env) {
   try {
     let s = await env.DB.get(SETTINGS_KEY, "json");
-    if (!s) {
+    if (!s || typeof s !== "object") {
       s = {
         global_enabled: true,
         sources: DEFAULT_SOURCES,
@@ -172,6 +181,12 @@ async function getSettings(env) {
         tg_bot_token: "9120158390:AAFgpqaFhoZ2oDyfvGOmjqSQWuX_B4uYcyA"
       };
       await env.DB.put(SETTINGS_KEY, JSON.stringify(s));
+    }
+    if (!Array.isArray(s.sources) || s.sources.length === 0) {
+      s.sources = DEFAULT_SOURCES;
+    }
+    if (typeof s.global_enabled !== "boolean") {
+      s.global_enabled = true;
     }
     return s;
   } catch {
@@ -191,7 +206,7 @@ async function saveSettings(env, settings) {
 async function getSubscriptions(env) {
   try {
     let subs = await env.DB.get(SUBS_KEY, "json");
-    if (!subs) subs = {};
+    if (!subs || typeof subs !== "object") subs = {};
     if (!subs[DEFAULT_SUB_ID]) {
       subs[DEFAULT_SUB_ID] = {
         id: DEFAULT_SUB_ID,
@@ -223,17 +238,59 @@ async function appendWebhookLog(env, entry) {
 }
 
 async function handleWebhookLogView(request, env) {
+  const esc = (str) => String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+  const url = new URL(request.url);
+  if (url.searchParams.get("clear") === "1") {
+    await env.DB.delete(WEBHOOK_LOGS_KEY);
+    return new Response(JSON.stringify({ cleared: true }), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
+  }
+
   const settings = await getSettings(env);
   const token = (settings.tg_bot_token || "").trim();
   const webhookInfo = token ? await tgApi(token, "getWebhookInfo", {}) : null;
+
   let logs = [];
   try {
     const raw = await env.DB.get(WEBHOOK_LOGS_KEY, "json");
     if (Array.isArray(raw)) logs = raw;
   } catch (_) {}
-  return new Response(JSON.stringify({ has_token: Boolean(token), webhook_info: webhookInfo?.result || null, logs }, null, 2), {
-    headers: { "Content-Type": "application/json; charset=utf-8" }
-  });
+
+  if (url.searchParams.get("format") === "json") {
+    return new Response(JSON.stringify({
+      has_token: Boolean(token),
+      webhook_info: webhookInfo?.result || webhookInfo || null,
+      logs
+    }, null, 2), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
+  }
+
+  const rows = logs.length
+    ? logs.map(item => {
+        const statusColor = item.ok === false ? "#f87171" : "#34d399";
+        return "<tr>" +
+          "<td style='padding:8px;border-bottom:1px solid #1e293b;white-space:nowrap;color:#94a3b8'>" + esc(item.ts || "") + "</td>" +
+          "<td style='padding:8px;border-bottom:1px solid #1e293b;color:" + statusColor + ";font-weight:600'>" + (item.ok === false ? "ERR" : "OK") + "</td>" +
+          "<td style='padding:8px;border-bottom:1px solid #1e293b;color:#e2e8f0'>" + esc(item.event || "") + "</td>" +
+          "<td style='padding:8px;border-bottom:1px solid #1e293b;color:#cbd5e1;font-family:monospace;font-size:12px;word-break:break-all'>" + esc(item.detail || "") + "</td>" +
+          "</tr>";
+      }).join("")
+    : "<tr><td colspan='4' style='padding:16px;text-align:center;color:#64748b'>Записей пока нет</td></tr>";
+
+  const html = "<!doctype html><html lang='ru'><head><meta charset='utf-8'><title>Webhook Log</title>" +
+    "<style>body{font-family:system-ui,-apple-system,sans-serif;background:#020617;color:#e2e8f0;margin:0;padding:24px}.card{background:#0f172a;border:1px solid #1e293b;border-radius:12px;padding:16px;margin-bottom:16px}pre{margin:0;white-space:pre-wrap;word-break:break-all;font-size:12px;color:#93c5fd}table{width:100%;border-collapse:collapse;font-size:13px}button{background:#334155;color:#fff;border:0;border-radius:8px;padding:8px 12px;cursor:pointer;margin-right:8px}</style></head><body>" +
+    "<div class='card'><div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:12px'><h2 style='margin:0;font-size:18px'>Telegram Webhook Log (/webhook)</h2><div><button onclick='location.reload()'>Обновить</button><button onclick=\"fetch('/webhook?clear=1').then(()=>location.reload())\">Очистить</button></div></div>" +
+    "<div>Token configured: <b>" + (token ? "YES" : "NO") + "</b></div><pre style='margin-top:8px'>" + esc(JSON.stringify(webhookInfo?.result || webhookInfo || {}, null, 2)) + "</pre></div>" +
+    "<div class='card'><table><thead><tr style='color:#94a3b8;text-align:left'><th style='padding:8px;border-bottom:1px solid #334155'>Время</th><th style='padding:8px;border-bottom:1px solid #334155'>Статус</th><th style='padding:8px;border-bottom:1px solid #334155'>Событие</th><th style='padding:8px;border-bottom:1px solid #334155'>Детали</th></tr></thead><tbody>" + rows + "</tbody></table></div></body></html>";
+
+  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
 function createMessageResponse(msg) {
@@ -248,10 +305,6 @@ function createMessageResponse(msg) {
     }
   });
 }
-
-const MINIAPP_PROMOS_KEY = "promo_codes_db";
-const MINIAPP_DAY_MS = 24 * 60 * 60 * 1000;
-const MINIAPP_TRIAL_DAYS = 3;
 
 function parseTgInitDataUser(initData) {
   try {
@@ -283,7 +336,16 @@ function findMiniAppSub(subs, user) {
 function serializeMiniAppState(origin, user, subs, trialUsed) {
   const found = findMiniAppSub(subs, user);
   if (!found) {
-    return { hasSub: false, enabled: false, expireAt: 0, trafficUsedBytes: 0, maxDevices: 5, devices: [], subUrl: "", trialUsed: Boolean(trialUsed) };
+    return {
+      hasSub: false,
+      enabled: false,
+      expireAt: 0,
+      trafficUsedBytes: 0,
+      maxDevices: 5,
+      devices: [],
+      subUrl: "",
+      trialUsed: Boolean(trialUsed)
+    };
   }
   const { id, sub } = found;
   const devices = normalizeSubDevices(sub).map(d => ({
@@ -457,8 +519,10 @@ async function fetchSrc(url) {
     });
 
     if (r.status >= 300 && r.status < 400) {
+      const locationHeader = r.headers.get("location");
+      const targetUrl = locationHeader ? new URL(locationHeader, u.toString()).toString() : u.toString();
       const cookie = (r.headers.get("set-cookie") || "").split(";")[0];
-      r = await fetch(u.toString(), {
+      r = await fetch(targetUrl, {
         headers: {
           "User-Agent": DEFAULT_UA,
           "Accept": "*/*",
@@ -484,8 +548,11 @@ async function fetchSrc(url) {
 async function refresh(env, sources) {
   const srcUrl = (Array.isArray(sources) && sources.find(s => typeof s === "string" && s.trim())) || DEFAULT_SOURCES[0];
   const main = await fetchSrc(srcUrl);
-  const data = { main, backup: { text: "", userinfo: null } };
-  if (main.text) await env.DB.put(CACHE_KEY, JSON.stringify(data));
+  const data = { main, backup: { text: "", userinfo: null }, updated_at: Date.now(), source: srcUrl };
+  if (main.text) {
+    await env.DB.put(CACHE_KEY, JSON.stringify(data));
+    await env.DB.put(RAW_CACHE_KEY, main.text);
+  }
   return data;
 }
 
@@ -530,7 +597,6 @@ function cleanSubscriptionOutput(rawText) {
   if (!rawText) return { output: toBase64Utf8(""), contentType: "text/plain; charset=utf-8" };
   const t = rawText.trim();
 
-  // Plain JSON
   if (t.startsWith("[") || t.startsWith("{")) {
     try {
       const parsed = JSON.parse(t);
@@ -541,7 +607,6 @@ function cleanSubscriptionOutput(rawText) {
     } catch {}
   }
 
-  // Base64-encoded JSON or URI list
   const compact = t.replace(/\s+/g, "");
   if (/^[A-Za-z0-9+/=]+$/.test(compact) && compact.length > 16) {
     try {
@@ -567,7 +632,6 @@ function cleanSubscriptionOutput(rawText) {
     } catch {}
   }
 
-  // Plain URI list
   if (/:\/\//.test(t)) {
     const cleaned = t
       .split(/\r?\n/)
@@ -591,7 +655,7 @@ function handleSub(mainRes, backupRes, sub = null) {
     headers: {
       "Content-Type": contentType,
       "Access-Control-Allow-Origin": "*",
-      "Profile-Title": "base64:" + toBase64Utf8("WLVPN 🎄❄️"),
+      "Profile-Title": "base64:" + toBase64Utf8("wlvpn ❄️"),
       "Subscription-Userinfo": userinfo
     }
   });
@@ -610,17 +674,17 @@ function getMiniAppHtml() {
     :root { --bg-top:#040b1c; --bg-mid:#0a1936; --bg-bot:#071229; --glass:rgba(12,28,62,.72); --glass-border:rgba(186,230,253,.22); }
     html,body{margin:0;padding:0;min-height:100dvh;font-family:Inter,system-ui,-apple-system,sans-serif;color:#f8fafc;background:radial-gradient(circle at 18% 8%,rgba(125,211,252,.24),transparent 44%),radial-gradient(circle at 86% 16%,rgba(224,242,254,.16),transparent 48%),linear-gradient(180deg,var(--bg-top) 0%,var(--bg-mid) 52%,var(--bg-bot) 100%);overflow-x:hidden;-webkit-tap-highlight-color:transparent}
     .glass{background:var(--glass);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--glass-border);box-shadow:0 14px 36px rgba(2,8,23,.45),inset 0 1px 0 rgba(255,255,255,.12)}
-    .tab-panel{transition:opacity .26s cubic-bezier(.22,1,.36,1),transform .26s cubic-bezier(.22,1,.36,1)}
-    .tab-enter{opacity:0;transform:translateY(10px) scale(.992)}
-    .tab-active{opacity:1;transform:translateY(0) scale(1)}
-    .nav-indicator{position:absolute;top:0;bottom:0;left:0;width:25%;border-radius:1rem;background:linear-gradient(180deg,#fff 0%,#e0f2fe 100%);box-shadow:0 6px 20px rgba(186,230,253,.45);transition:transform .34s cubic-bezier(.22,1,.36,1);pointer-events:none}
-    .garland{height:8px;background-image:radial-gradient(circle,#fff 2.4px,transparent 2.8px),radial-gradient(circle,#7dd3fc 2.4px,transparent 2.8px),radial-gradient(circle,#bae6fd 2.4px,transparent 2.8px);background-size:36px 8px;background-position:0 2px,12px 2px,24px 2px;background-repeat:repeat-x;opacity:.85}
+    .tab-panel{transition:opacity .22s ease,transform .22s ease}
+    .tab-enter{opacity:0;transform:translateY(8px)}
+    .tab-active{opacity:1;transform:translateY(0)}
+    .nav-indicator{position:absolute;top:0;bottom:0;left:0;width:25%;border-radius:1rem;background:linear-gradient(180deg,#fff 0%,#e0f2fe 100%);box-shadow:0 6px 20px rgba(186,230,253,.45);transition:transform .28s cubic-bezier(.22,1,.36,1);pointer-events:none}
+    .garland{height:8px;background-image:radial-gradient(circle,#fff 2.4px,transparent 2.8px),radial-gradient(circle,#7dd3fc 2.4px,transparent 2.8px),radial-gradient(circle,#bae6fd 2.4px,transparent 2.8px);background-size:36px 8px;background-position:0 2px,12px 2px,24px 2px;background-repeat:repeat-x;opacity:.85;pointer-events:none}
     .ring-track{stroke:rgba(186,230,253,.18)}
-    .ring-fill{stroke:#e0f2fe;stroke-linecap:round;transition:stroke-dashoffset .6s cubic-bezier(.22,1,.36,1)}
+    .ring-fill{stroke:#e0f2fe;stroke-linecap:round;transition:stroke-dashoffset .5s ease}
   </style>
 </head>
 <body class="pb-28">
-  <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 hidden max-w-[92vw] px-4 py-2.5 rounded-2xl glass border border-sky-200/40 text-xs sm:text-sm font-semibold text-white shadow-2xl"></div>
+  <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 hidden max-w-[92vw] px-4 py-2.5 rounded-2xl glass border border-sky-200/40 text-xs sm:text-sm font-semibold text-white shadow-2xl pointer-events-none"></div>
   <div class="max-w-xl mx-auto px-4 pt-4 space-y-4">
     <header class="glass rounded-3xl p-4 flex items-center justify-between gap-3">
       <div class="flex items-center gap-3 min-w-0">
@@ -628,12 +692,12 @@ function getMiniAppHtml() {
         <div class="min-w-0">
           <div class="flex items-center gap-2">
             <h1 class="font-extrabold text-base text-white truncate">WLVPN</h1>
-            <span id="statusBadge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-400/20 text-sky-100 border border-sky-200/30">Загрузка</span>
+            <span id="statusBadge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-400/20 text-sky-100 border border-sky-200/30">Готово</span>
           </div>
           <p id="userGreeting" class="text-xs text-sky-200/75 truncate">Telegram Mini App</p>
         </div>
       </div>
-      <button type="button" onclick="refreshState(true)" class="w-10 h-10 rounded-2xl bg-sky-950/70 border border-sky-200/25 text-sky-100 flex items-center justify-center text-base">↻</button>
+      <button type="button" data-action="refresh" class="w-10 h-10 rounded-2xl bg-sky-950/70 border border-sky-200/25 text-sky-100 flex items-center justify-center text-base">↻</button>
     </header>
 
     <section id="tab-home" class="tab-panel tab-active space-y-4">
@@ -662,7 +726,7 @@ function getMiniAppHtml() {
         <div id="subLinkBox" class="hidden mt-4 rounded-2xl bg-sky-950/80 border border-sky-200/20 p-3 space-y-2">
           <div class="flex items-center justify-between gap-2">
             <span class="text-[11px] text-sky-200/75">Ссылка подписки (Happ / Incy)</span>
-            <button type="button" onclick="copySubLink()" class="px-3 py-1 rounded-xl bg-white text-sky-950 text-xs font-bold">Копировать</button>
+            <button type="button" data-action="copy-sub" class="px-3 py-1 rounded-xl bg-white text-sky-950 text-xs font-bold">Копировать</button>
           </div>
           <p id="subLinkText" class="text-xs font-mono text-sky-100 break-all select-all"></p>
         </div>
@@ -671,15 +735,15 @@ function getMiniAppHtml() {
             <p class="text-sm font-bold text-white">❄️ Пробный период — 3 дня</p>
             <p class="text-xs text-sky-100/75 mt-0.5">Безлимит ∞ ГБ</p>
           </div>
-          <button type="button" onclick="claimTrial()" class="px-3.5 py-2 rounded-2xl bg-white text-sky-950 font-extrabold text-xs shrink-0">Активировать</button>
+          <button type="button" data-action="trial" class="px-3.5 py-2 rounded-2xl bg-white text-sky-950 font-extrabold text-xs shrink-0">Активировать</button>
         </div>
-        <button type="button" onclick="switchTab('plans')" class="mt-4 w-full py-3 rounded-2xl bg-white text-sky-950 font-extrabold text-sm">Выбрать тариф</button>
+        <button type="button" data-action="tab" data-tab="plans" class="mt-4 w-full py-3 rounded-2xl bg-white text-sky-950 font-extrabold text-sm">Выбрать тариф</button>
       </div>
 
       <div class="grid grid-cols-2 gap-3">
-        <button type="button" onclick="switchTab('plans')" class="glass rounded-3xl p-4 text-left"><div class="text-xl mb-1.5">💳</div><div class="font-bold text-sm text-white">Тарифы</div><div class="text-xs text-sky-200/70">Карта РФ, до −20%</div></button>
-        <button type="button" onclick="switchTab('bonuses')" class="glass rounded-3xl p-4 text-left"><div class="text-xl mb-1.5">🎟</div><div class="font-bold text-sm text-white">Бонусы</div><div class="text-xs text-sky-200/70">Коды и рефералы</div></button>
-        <button type="button" onclick="switchTab('profile')" class="glass rounded-3xl p-4 text-left"><div class="text-xl mb-1.5">📱</div><div class="font-bold text-sm text-white">Устройства</div><div id="homeDevicesCount" class="text-xs text-sky-200/70">0 / 5 активно</div></button>
+        <button type="button" data-action="tab" data-tab="plans" class="glass rounded-3xl p-4 text-left"><div class="text-xl mb-1.5">💳</div><div class="font-bold text-sm text-white">Тарифы</div><div class="text-xs text-sky-200/70">Карта РФ, до −20%</div></button>
+        <button type="button" data-action="tab" data-tab="bonuses" class="glass rounded-3xl p-4 text-left"><div class="text-xl mb-1.5">🎟</div><div class="font-bold text-sm text-white">Бонусы</div><div class="text-xs text-sky-200/70">Коды и рефералы</div></button>
+        <button type="button" data-action="tab" data-tab="profile" class="glass rounded-3xl p-4 text-left"><div class="text-xl mb-1.5">📱</div><div class="font-bold text-sm text-white">Устройства</div><div id="homeDevicesCount" class="text-xs text-sky-200/70">0 / 5 активно</div></button>
         <a href="https://t.me/snokyxyz" target="_blank" rel="noopener noreferrer" class="glass rounded-3xl p-4 text-left block"><div class="text-xl mb-1.5">💬</div><div class="font-bold text-sm text-white">Поддержка</div><div class="text-xs text-sky-200/70">@snokyxyz</div></a>
       </div>
     </section>
@@ -695,11 +759,11 @@ function getMiniAppHtml() {
         <div id="promoLockedBox" class="hidden rounded-2xl bg-sky-950/80 border border-sky-200/35 p-4 space-y-3">
           <p class="text-xs font-semibold text-sky-100">Сначала оформите пробный доступ или выберите тариф, чтобы не потратить промокод впустую.</p>
           <div class="flex flex-wrap gap-2">
-            <button type="button" onclick="claimTrial()" class="px-3.5 py-2 rounded-xl bg-white text-sky-950 text-xs font-bold">❄️ Пробный период (3 дн.)</button>
-            <button type="button" onclick="switchTab('plans')" class="px-3.5 py-2 rounded-xl bg-sky-400/20 border border-sky-200/35 text-white text-xs font-semibold">💳 К тарифам</button>
+            <button type="button" data-action="trial" class="px-3.5 py-2 rounded-xl bg-white text-sky-950 text-xs font-bold">❄️ Пробный период (3 дн.)</button>
+            <button type="button" data-action="tab" data-tab="plans" class="px-3.5 py-2 rounded-xl bg-sky-400/20 border border-sky-200/35 text-white text-xs font-semibold">💳 К тарифам</button>
           </div>
         </div>
-        <form id="promoForm" onsubmit="redeemPromo(event)" class="space-y-3">
+        <form id="promoForm" class="space-y-3">
           <input id="promoInput" type="text" required maxlength="32" placeholder="Введите промокод" class="w-full px-4 py-3 rounded-2xl bg-sky-950/80 border border-sky-200/25 text-sm uppercase font-mono text-white" />
           <button type="submit" class="w-full py-3 rounded-2xl bg-white text-sky-950 font-extrabold text-sm">Активировать промокод</button>
         </form>
@@ -707,7 +771,7 @@ function getMiniAppHtml() {
       <div class="glass rounded-3xl p-5 space-y-3">
         <div class="flex items-center justify-between gap-2">
           <div><h3 class="text-base font-extrabold text-white">👥 Реферальная ссылка</h3><p class="text-xs text-sky-200/75">+3 дня за приглашённого друга</p></div>
-          <button type="button" onclick="copyRefLink()" class="px-3 py-1.5 rounded-xl bg-white text-sky-950 text-xs font-bold">Копировать</button>
+          <button type="button" data-action="copy-ref" class="px-3 py-1.5 rounded-xl bg-white text-sky-950 text-xs font-bold">Копировать</button>
         </div>
         <p id="bonusRefLinkText" class="text-xs font-mono text-sky-100 break-all bg-sky-950/80 border border-sky-200/20 rounded-2xl p-3"></p>
       </div>
@@ -732,138 +796,226 @@ function getMiniAppHtml() {
     <div class="garland mx-6"></div>
     <div class="relative grid grid-cols-4 gap-1">
       <div id="navIndicator" class="nav-indicator" aria-hidden="true"></div>
-      <button data-nav="home" type="button" onclick="switchTab('home')" class="nav-btn relative z-10 py-2 rounded-2xl text-xs font-extrabold text-sky-950">Главная</button>
-      <button data-nav="plans" type="button" onclick="switchTab('plans')" class="nav-btn relative z-10 py-2 rounded-2xl text-xs font-semibold text-sky-100/80">Тарифы</button>
-      <button data-nav="bonuses" type="button" onclick="switchTab('bonuses')" class="nav-btn relative z-10 py-2 rounded-2xl text-xs font-semibold text-sky-100/80">Бонусы</button>
-      <button data-nav="profile" type="button" onclick="switchTab('profile')" class="nav-btn relative z-10 py-2 rounded-2xl text-xs font-semibold text-sky-100/80">Профиль</button>
+      <button data-action="tab" data-tab="home" data-nav="home" type="button" class="nav-btn relative z-10 py-2 rounded-2xl text-xs font-extrabold text-sky-950">Главная</button>
+      <button data-action="tab" data-tab="plans" data-nav="plans" type="button" class="nav-btn relative z-10 py-2 rounded-2xl text-xs font-semibold text-sky-100/80">Тарифы</button>
+      <button data-action="tab" data-tab="bonuses" data-nav="bonuses" type="button" class="nav-btn relative z-10 py-2 rounded-2xl text-xs font-semibold text-sky-100/80">Бонусы</button>
+      <button data-action="tab" data-tab="profile" data-nav="profile" type="button" class="nav-btn relative z-10 py-2 rounded-2xl text-xs font-semibold text-sky-100/80">Профиль</button>
     </div>
   </nav>
 
   <script>
-    const BOT_USERNAME = "vpnwlproxy_bot";
-    const SUPPORT_USERNAME = "snokyxyz";
-    const PLANS = [
-      { id: "1m", title: "1 месяц", period: "1 месяц", price: 120, discount: 0 },
-      { id: "3m", title: "3 месяца", period: "3 месяца", price: 342, discount: 5 },
-      { id: "6m", title: "6 месяцев", period: "6 месяцев", price: 648, discount: 10 },
-      { id: "9m", title: "9 месяцев", period: "9 месяцев", price: 918, discount: 15 },
-      { id: "12m", title: "12 месяцев", period: "12 месяцев", price: 1152, discount: 20 }
-    ];
-    const tg = window.Telegram?.WebApp || null;
-    if (tg) { tg.ready(); tg.expand(); }
-    const tgUser = tg?.initDataUnsafe?.user || null;
-    let activeTab = "home";
-    let state = { hasSub:false, enabled:false, expireAt:0, trafficUsedBytes:0, maxDevices:5, devices:[], subUrl:"", trialUsed:false };
-
-    function showToast(msg, isError=false){
-      const el = document.getElementById("toast");
-      el.textContent = msg;
-      el.className = "fixed top-4 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] px-4 py-2.5 rounded-2xl glass border text-xs sm:text-sm font-semibold shadow-2xl " + (isError ? "border-rose-300/60 text-rose-100" : "border-sky-200/50 text-white");
-      el.classList.remove("hidden");
-      clearTimeout(showToast._t);
-      showToast._t = setTimeout(() => el.classList.add("hidden"), 2800);
-    }
-    async function api(endpoint, payload={}){
-      const res = await fetch(endpoint, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({initData:tg?.initData||"",...payload}) });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Ошибка");
-      return data;
-    }
-    async function refreshState(notify=false){
-      if (!tg?.initData) { renderAll(); return; }
-      try { state = await api("/api/miniapp/state"); renderAll(); if (notify) showToast("Обновлено"); }
-      catch (e) { renderAll(); if (notify) showToast(e.message, true); }
-    }
-    function fmtDate(ts){
-      if (!ts) return "бессрочно";
-      const d = new Date(Number(ts));
-      return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString("ru-RU",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
-    }
-    function updateNavIndicator(tab){
-      const order = ["home","plans","bonuses","profile"];
-      const idx = Math.max(0, order.indexOf(tab));
-      const ind = document.getElementById("navIndicator");
-      if (ind) ind.style.transform = "translateX(" + (idx * 100) + "%)";
-    }
-    function switchTab(tab){
-      if (!["home","plans","bonuses","profile"].includes(tab)) tab = "home";
-      activeTab = tab;
-      for (const id of ["home","plans","bonuses","profile"]){
-        const el = document.getElementById("tab-" + id);
-        if (!el) continue;
-        if (id === tab){
-          el.classList.remove("hidden"); el.classList.add("tab-enter");
-          requestAnimationFrame(() => requestAnimationFrame(() => { el.classList.remove("tab-enter"); el.classList.add("tab-active"); }));
-        } else { el.classList.add("hidden"); el.classList.remove("tab-active"); }
+    (function () {
+      const BOT_USERNAME = "vpnwlproxy_bot";
+      const SUPPORT_USERNAME = "snokyxyz";
+      const PLANS = [
+        { id: "1m", title: "1 месяц", period: "1 месяц", price: 120, discount: 0 },
+        { id: "3m", title: "3 месяца", period: "3 месяца", price: 342, discount: 5 },
+        { id: "6m", title: "6 месяцев", period: "6 месяцев", price: 648, discount: 10 },
+        { id: "9m", title: "9 месяцев", period: "9 месяцев", price: 918, discount: 15 },
+        { id: "12m", title: "12 месяцев", period: "12 месяцев", price: 1152, discount: 20 }
+      ];
+      const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+      if (tg) {
+        try { tg.ready(); } catch (_) {}
+        try { tg.expand(); } catch (_) {}
       }
-      document.querySelectorAll(".nav-btn").forEach(btn => {
-        const isActive = btn.dataset.nav === tab;
-        btn.className = "nav-btn relative z-10 py-2 rounded-2xl text-xs transition-colors " + (isActive ? "font-extrabold text-sky-950" : "font-semibold text-sky-100/80");
+      const tgUser = tg && tg.initDataUnsafe && tg.initDataUnsafe.user ? tg.initDataUnsafe.user : null;
+      let activeTab = "home";
+      let state = { hasSub:false, enabled:false, expireAt:0, trafficUsedBytes:0, maxDevices:5, devices:[], subUrl:"", trialUsed:false };
+
+      function showToast(msg, isError){
+        const el = document.getElementById("toast");
+        if (!el) return;
+        el.textContent = msg;
+        el.className = "fixed top-4 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] px-4 py-2.5 rounded-2xl glass border text-xs sm:text-sm font-semibold shadow-2xl pointer-events-none " + (isError ? "border-rose-300/60 text-rose-100" : "border-sky-200/50 text-white");
+        el.classList.remove("hidden");
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.add("hidden"), 2800);
+      }
+
+      async function copyText(text, label){
+        if (!text) return;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+          } else {
+            throw new Error("no clipboard");
+          }
+        } catch (_) {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand("copy"); } catch (_) {}
+          document.body.removeChild(ta);
+        }
+        showToast(label || "Скопировано");
+      }
+
+      async function api(endpoint, payload){
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(Object.assign({ initData: (tg && tg.initData) || "" }, payload || {}))
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Ошибка");
+        return data;
+      }
+
+      function fmtDate(ts){
+        if (!ts) return "бессрочно";
+        const d = new Date(Number(ts));
+        return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString("ru-RU",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+      }
+
+      function updateNavIndicator(tab){
+        const order = ["home","plans","bonuses","profile"];
+        const idx = Math.max(0, order.indexOf(tab));
+        const ind = document.getElementById("navIndicator");
+        if (ind) ind.style.transform = "translateX(" + (idx * 100) + "%)";
+      }
+
+      function switchTab(tab){
+        if (!["home","plans","bonuses","profile"].includes(tab)) tab = "home";
+        activeTab = tab;
+        for (const id of ["home","plans","bonuses","profile"]){
+          const el = document.getElementById("tab-" + id);
+          if (!el) continue;
+          if (id === tab){
+            el.classList.remove("hidden");
+            el.classList.add("tab-active");
+          } else {
+            el.classList.add("hidden");
+            el.classList.remove("tab-active");
+          }
+        }
+        document.querySelectorAll(".nav-btn").forEach(btn => {
+          const isActive = btn.dataset.nav === tab;
+          btn.className = "nav-btn relative z-10 py-2 rounded-2xl text-xs transition-colors " + (isActive ? "font-extrabold text-sky-950" : "font-semibold text-sky-100/80");
+        });
+        updateNavIndicator(tab);
+      }
+
+      function renderAll(){
+        const uid = (tgUser && tgUser.id) || "guest";
+        const fullName = tgUser ? ([tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ") || "Пользователь") : "Пользователь";
+        const refUrl = "https://t.me/" + BOT_USERNAME + "?start=ref_" + uid;
+        document.getElementById("userGreeting").textContent = (tgUser && tgUser.first_name) ? (tgUser.first_name + (tgUser.username ? " (@" + tgUser.username + ")" : "")) : "Telegram Mini App";
+        document.getElementById("profileName").textContent = fullName;
+        document.getElementById("profileId").textContent = "ID: " + uid;
+        document.getElementById("bonusRefLinkText").textContent = refUrl;
+
+        const badge = document.getElementById("statusBadge");
+        const headline = document.getElementById("subHeadline");
+        const expireEl = document.getElementById("subExpireText");
+        const linkBox = document.getElementById("subLinkBox");
+        const ring = document.getElementById("daysRing");
+        const daysNum = document.getElementById("daysLeftNum");
+        const circumference = 251.2;
+
+        if (!state.hasSub){
+          badge.textContent = "Нет подписки";
+          headline.textContent = "Нет подписки";
+          expireEl.textContent = "Активируйте пробный период или тариф";
+          linkBox.classList.add("hidden");
+          daysNum.textContent = "0";
+          ring.style.strokeDashoffset = String(circumference);
+        } else {
+          const now = Date.now(), expMs = Number(state.expireAt || 0);
+          const isExpired = expMs > 0 && expMs <= now;
+          const daysLeft = expMs > now ? Math.max(1, Math.ceil((expMs - now) / 86400000)) : 0;
+          badge.textContent = !state.enabled ? "Выключена" : (isExpired ? "Истекла" : "Активна");
+          headline.textContent = !state.enabled ? "Подписка отключена" : (isExpired ? "Срок истёк" : "Подписка активна");
+          expireEl.textContent = "До: " + fmtDate(expMs);
+          linkBox.classList.remove("hidden");
+          document.getElementById("subLinkText").textContent = state.subUrl || (location.origin + "/tg_" + uid);
+          daysNum.textContent = String(daysLeft);
+          ring.style.strokeDashoffset = String(circumference * (1 - Math.min(1, daysLeft / 30)));
+        }
+
+        document.getElementById("trialBox").classList.toggle("hidden", Boolean(state.hasSub || state.trialUsed));
+        const locked = !state.hasSub;
+        document.getElementById("promoLockedBox").classList.toggle("hidden", !locked);
+        document.getElementById("promoForm").classList.toggle("opacity-50", locked);
+        document.getElementById("promoForm").classList.toggle("pointer-events-none", locked);
+
+        document.getElementById("plansList").innerHTML = PLANS.map(p => {
+          const msg = "Я хочу купить подписку на " + p.period + " за " + p.price + " рублей";
+          const url = "https://t.me/" + SUPPORT_USERNAME + "?text=" + encodeURIComponent(msg);
+          const disc = p.discount ? ' <span class="text-xs text-sky-200 font-semibold">−' + p.discount + "%</span>" : "";
+          return '<div class="glass rounded-3xl p-4 flex items-center justify-between gap-3"><div><div class="font-bold text-base text-white">' + p.title + disc + '</div><div class="text-xs text-sky-200/70">До 5 устройств • ∞ ГБ</div></div><a href="' + url + '" target="_blank" rel="noopener noreferrer" class="px-4 py-2.5 rounded-2xl bg-white text-sky-950 font-extrabold text-xs shrink-0">' + p.price + ' ₽</a></div>';
+        }).join("");
+
+        const devs = state.devices || [];
+        const active = devs.filter(d => d.enabled !== false).length;
+        const maxDev = state.maxDevices || 5;
+        document.getElementById("homeDevicesCount").textContent = active + " / " + maxDev + " активно";
+        document.getElementById("devicesLimitSubtitle").textContent = active + " / " + maxDev;
+        document.getElementById("devicesContainer").innerHTML = devs.length
+          ? devs.map((d,i)=>'<div class="rounded-2xl bg-sky-950/75 border border-sky-200/20 p-3.5 flex items-center justify-between gap-3"><div class="min-w-0"><div class="text-sm font-bold text-white truncate">' + (d.enabled===false?"⚪":"❄️") + ' ' + (d.label||"Устройство") + '</div><div class="text-[11px] text-sky-200/70">' + fmtDate(d.last_seen) + '</div></div><div class="flex gap-1.5 shrink-0"><button type="button" data-action="dev" data-index="' + i + '" data-dev-action="toggle" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-sky-900/90 border border-sky-200/25 text-white">' + (d.enabled===false?"Вкл":"Выкл") + '</button><button type="button" data-action="dev" data-index="' + i + '" data-dev-action="delete" class="px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/20 border border-rose-300/30 text-rose-100">🗑</button></div></div>').join("")
+          : '<div class="rounded-2xl bg-sky-950/60 border border-sky-200/15 p-5 text-center text-xs text-sky-200/70">Устройств пока нет</div>';
+      }
+
+      async function refreshState(notify){
+        renderAll();
+        if (!tg || !tg.initData) return;
+        try {
+          state = await api("/api/miniapp/state");
+          renderAll();
+          if (notify) showToast("Обновлено");
+        } catch (e) {
+          renderAll();
+          if (notify) showToast(e.message, true);
+        }
+      }
+
+      document.addEventListener("click", async function (ev) {
+        const btn = ev.target.closest("[data-action]");
+        if (!btn) return;
+        const action = btn.dataset.action;
+        if (action === "tab") {
+          switchTab(btn.dataset.tab || "home");
+        } else if (action === "refresh") {
+          await refreshState(true);
+        } else if (action === "trial") {
+          try {
+            const d = await api("/api/miniapp/trial");
+            state = d.state;
+            renderAll();
+            showToast("❄️ Пробный период активирован!");
+          } catch (e) { showToast(e.message, true); }
+        } else if (action === "copy-sub") {
+          await copyText(document.getElementById("subLinkText")?.textContent || "", "Ссылка скопирована");
+        } else if (action === "copy-ref") {
+          await copyText(document.getElementById("bonusRefLinkText")?.textContent || "", "Реферальная ссылка скопирована");
+        } else if (action === "dev") {
+          try {
+            const d = await api("/api/miniapp/device", { index: Number(btn.dataset.index), action: btn.dataset.devAction });
+            state = d.state;
+            renderAll();
+            showToast("Обновлено");
+          } catch (e) { showToast(e.message, true); }
+        }
       });
-      updateNavIndicator(tab);
-    }
-    function renderAll(){
-      const uid = tgUser?.id || "guest";
-      const fullName = tgUser ? [tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ") || "Пользователь" : "Пользователь";
-      const refUrl = "https://t.me/" + BOT_USERNAME + "?start=ref_" + uid;
-      document.getElementById("userGreeting").textContent = tgUser?.first_name ? (tgUser.first_name + (tgUser.username ? " (@" + tgUser.username + ")" : "")) : "Откройте через Telegram";
-      document.getElementById("profileName").textContent = fullName;
-      document.getElementById("profileId").textContent = "ID: " + uid;
-      document.getElementById("bonusRefLinkText").textContent = refUrl;
 
-      const badge = document.getElementById("statusBadge");
-      const headline = document.getElementById("subHeadline");
-      const expireEl = document.getElementById("subExpireText");
-      const linkBox = document.getElementById("subLinkBox");
-      const ring = document.getElementById("daysRing");
-      const daysNum = document.getElementById("daysLeftNum");
-      const circumference = 251.2;
+      document.getElementById("promoForm")?.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        const input = document.getElementById("promoInput");
+        try {
+          const d = await api("/api/miniapp/promo", { code: input.value.trim() });
+          state = d.state;
+          input.value = "";
+          renderAll();
+          showToast("🎟 Активировано (+" + d.days + " дн.)");
+        } catch (err) { showToast(err.message, true); }
+      });
 
-      if (!state.hasSub){
-        badge.textContent = "Нет подписки"; headline.textContent = "Нет подписки"; expireEl.textContent = "Активируйте пробный период или тариф";
-        linkBox.classList.add("hidden"); daysNum.textContent = "0"; ring.style.strokeDashoffset = String(circumference);
-      } else {
-        const now = Date.now(), expMs = Number(state.expireAt || 0);
-        const isExpired = expMs > 0 && expMs <= now;
-        const daysLeft = expMs > now ? Math.max(1, Math.ceil((expMs - now) / 86400000)) : 0;
-        badge.textContent = !state.enabled ? "Выключена" : (isExpired ? "Истекла" : "Активна");
-        headline.textContent = !state.enabled ? "Подписка отключена" : (isExpired ? "Срок истёк" : "Подписка активна");
-        expireEl.textContent = "До: " + fmtDate(expMs);
-        linkBox.classList.remove("hidden");
-        document.getElementById("subLinkText").textContent = state.subUrl || (location.origin + "/tg_" + uid);
-        daysNum.textContent = String(daysLeft);
-        ring.style.strokeDashoffset = String(circumference * (1 - Math.min(1, daysLeft / 30)));
-      }
-
-      document.getElementById("trialBox").classList.toggle("hidden", Boolean(state.hasSub || state.trialUsed));
-      const locked = !state.hasSub;
-      document.getElementById("promoLockedBox").classList.toggle("hidden", !locked);
-      document.getElementById("promoForm").classList.toggle("opacity-50", locked);
-      document.getElementById("promoForm").classList.toggle("pointer-events-none", locked);
-
-      document.getElementById("plansList").innerHTML = PLANS.map(p => {
-        const msg = "Я хочу купить подписку на " + p.period + " за " + p.price + " рублей";
-        const url = "https://t.me/" + SUPPORT_USERNAME + "?text=" + encodeURIComponent(msg);
-        const disc = p.discount ? ' <span class="text-xs text-sky-200 font-semibold">−' + p.discount + "%</span>" : "";
-        return '<div class="glass rounded-3xl p-4 flex items-center justify-between gap-3"><div><div class="font-bold text-base text-white">' + p.title + disc + '</div><div class="text-xs text-sky-200/70">До 5 устройств • ∞ ГБ</div></div><a href="' + url + '" target="_blank" rel="noopener noreferrer" class="px-4 py-2.5 rounded-2xl bg-white text-sky-950 font-extrabold text-xs shrink-0">' + p.price + ' ₽</a></div>';
-      }).join("");
-
-      const devs = state.devices || [];
-      const active = devs.filter(d => d.enabled !== false).length;
-      const maxDev = state.maxDevices || 5;
-      document.getElementById("homeDevicesCount").textContent = active + " / " + maxDev + " активно";
-      document.getElementById("devicesLimitSubtitle").textContent = active + " / " + maxDev;
-      document.getElementById("devicesContainer").innerHTML = devs.length
-        ? devs.map((d,i)=>'<div class="rounded-2xl bg-sky-950/75 border border-sky-200/20 p-3.5 flex items-center justify-between gap-3"><div class="min-w-0"><div class="text-sm font-bold text-white truncate">' + (d.enabled===false?"⚪":"❄️") + ' ' + (d.label||"Устройство") + '</div><div class="text-[11px] text-sky-200/70">' + fmtDate(d.last_seen) + '</div></div><div class="flex gap-1.5 shrink-0"><button type="button" onclick="devAction(' + i + ',\'toggle\')" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-sky-900/90 border border-sky-200/25 text-white">' + (d.enabled===false?"Вкл":"Выкл") + '</button><button type="button" onclick="devAction(' + i + ',\'delete\')" class="px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/20 border border-rose-300/30 text-rose-100">🗑</button></div></div>').join("")
-        : '<div class="rounded-2xl bg-sky-950/60 border border-sky-200/15 p-5 text-center text-xs text-sky-200/70">Устройств пока нет</div>';
-    }
-    async function claimTrial(){ try{ const d=await api("/api/miniapp/trial"); state=d.state; renderAll(); showToast("❄️ Пробный период активирован!"); }catch(e){ showToast(e.message,true); } }
-    async function redeemPromo(e){ e.preventDefault(); const input=document.getElementById("promoInput"); try{ const d=await api("/api/miniapp/promo",{code:input.value.trim()}); state=d.state; input.value=""; renderAll(); showToast("🎟 Активировано (+" + d.days + " дн.)"); }catch(err){ showToast(err.message,true); } }
-    async function devAction(index,action){ try{ const d=await api("/api/miniapp/device",{index,action}); state=d.state; renderAll(); showToast("Обновлено"); }catch(e){ showToast(e.message,true); } }
-    function copySubLink(){ const t=document.getElementById("subLinkText")?.textContent||""; if(t) navigator.clipboard?.writeText(t); showToast("Ссылка скопирована"); }
-    function copyRefLink(){ const t=document.getElementById("bonusRefLinkText")?.textContent||""; if(t) navigator.clipboard?.writeText(t); showToast("Реферальная ссылка скопирована"); }
-    updateNavIndicator(activeTab);
-    refreshState(false);
+      updateNavIndicator(activeTab);
+      refreshState(false);
+    })();
   </script>
 </body>
 </html>`;
