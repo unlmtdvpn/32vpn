@@ -1,4 +1,3 @@
-```javascript
 // ====== Админ-панель и API (WLVPN, без пароля) ======
 const PROMOS_KEY = "promo_codes_db";
 
@@ -11,8 +10,7 @@ export async function handleAdmin(request, env, deps) {
     tgApi,
     refreshCache,
     cacheKey,
-    defaultSubId,
-    supportBot
+    defaultSubId
   } = deps;
 
   const url = new URL(request.url);
@@ -22,40 +20,24 @@ export async function handleAdmin(request, env, deps) {
   if (path.startsWith("/admin/api/")) {
     const settings = await getSettings(env);
 
-    // Авторизация отключена — мгновенный вход
     if (path === "/admin/api/login" && method === "POST") {
       return new Response(JSON.stringify({ success: true, password_disabled: true }), {
         headers: { "Content-Type": "application/json; charset=utf-8" }
       });
     }
 
-    // Получение настроек, подписок, промокодов, тикетов и сырого кэша
     if (path === "/admin/api/data" && method === "GET") {
       const subs = await getSubscriptions(env);
       const cached = await env.DB.get(cacheKey, "json").catch(() => null);
       const promos = (await env.DB.get(PROMOS_KEY, "json").catch(() => null)) || {};
-      const tickets = supportBot && typeof supportBot.getTickets === "function"
-        ? await supportBot.getTickets()
-        : {};
-      const supportToken = supportBot && typeof supportBot.getToken === "function"
-        ? await supportBot.getToken(settings)
-        : (settings.support_bot_token || "");
       const rawSub = cached && cached.main && typeof cached.main.text === "string"
         ? cached.main.text
         : "";
-      return new Response(JSON.stringify({
-        settings: { ...settings, support_bot_token: supportToken },
-        subscriptions: subs,
-        promos,
-        tickets,
-        host: url.host,
-        rawSub
-      }), {
+      return new Response(JSON.stringify({ settings, subscriptions: subs, promos, host: url.host, rawSub }), {
         headers: { "Content-Type": "application/json; charset=utf-8" }
       });
     }
 
-    // Сохранение настроек и сброс кэша
     if (path === "/admin/api/settings" && method === "POST") {
       try {
         const body = await request.json();
@@ -65,12 +47,6 @@ export async function handleAdmin(request, env, deps) {
         }
         if (typeof body.tg_bot_token === "string") {
           settings.tg_bot_token = body.tg_bot_token.trim();
-        }
-        if (typeof body.support_bot_token === "string") {
-          settings.support_bot_token = body.support_bot_token.trim();
-          if (supportBot && typeof supportBot.saveToken === "function") {
-            await supportBot.saveToken(settings.support_bot_token);
-          }
         }
         await saveSettings(env, settings);
         await env.DB.delete(cacheKey);
@@ -85,108 +61,6 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
-    // Регистрация Webhook второго бота техподдержки
-    if (path === "/admin/api/support/set-webhook" && method === "POST") {
-      try {
-        const token = supportBot && typeof supportBot.getToken === "function"
-          ? await supportBot.getToken(settings)
-          : (settings.support_bot_token || "");
-        if (!token) {
-          return new Response(JSON.stringify({ success: false, error: "Укажите токен бота поддержки" }), {
-            status: 400,
-            headers: { "Content-Type": "application/json; charset=utf-8" }
-          });
-        }
-        const webhookUrl = url.origin + "/support/webhook";
-        const res = await tgApi(token, "setWebhook", { url: webhookUrl });
-        return new Response(JSON.stringify({ success: Boolean(res && res.ok), result: res, webhookUrl }), {
-          headers: { "Content-Type": "application/json; charset=utf-8" }
-        });
-      } catch (e) {
-        return new Response(JSON.stringify({ success: false, error: e.message }), {
-          status: 400,
-          headers: { "Content-Type": "application/json; charset=utf-8" }
-        });
-      }
-    }
-
-    // Ответ на тикет из админки
-    if (path === "/admin/api/support/reply" && method === "POST") {
-      try {
-        const body = await request.json();
-        const ticketId = String(body.ticketId || "").trim();
-        const text = String(body.text || "").trim();
-        if (!ticketId || !text) {
-          return new Response(JSON.stringify({ success: false, error: "Введите текст ответа" }), {
-            status: 400,
-            headers: { "Content-Type": "application/json; charset=utf-8" }
-          });
-        }
-        const tickets = supportBot ? await supportBot.getTickets() : {};
-        const ticket = tickets[ticketId];
-        if (!ticket) {
-          return new Response(JSON.stringify({ success: false, error: "Тикет не найден" }), {
-            status: 404,
-            headers: { "Content-Type": "application/json; charset=utf-8" }
-          });
-        }
-        const token = supportBot ? await supportBot.getToken(settings) : (settings.support_bot_token || "");
-        const now = Date.now();
-        ticket.messages = Array.isArray(ticket.messages) ? ticket.messages : [];
-        ticket.messages.push({ from: "admin", text, ts: now });
-        ticket.status = "open";
-        ticket.updated_at = now;
-        if (supportBot) await supportBot.saveTickets(env, tickets);
-
-        let delivered = false;
-        if (token && ticket.user_id) {
-          const r = await tgApi(token, "sendMessage", {
-            chat_id: ticket.user_id,
-            text: "💬 *Ответ по тикету #" + ticket.id + ":*\n\n" + text,
-            parse_mode: "Markdown"
-          });
-          delivered = Boolean(r && r.ok);
-        }
-        return new Response(JSON.stringify({ success: true, delivered, tickets }), {
-          headers: { "Content-Type": "application/json; charset=utf-8" }
-        });
-      } catch (e) {
-        return new Response(JSON.stringify({ success: false, error: e.message }), {
-          status: 400,
-          headers: { "Content-Type": "application/json; charset=utf-8" }
-        });
-      }
-    }
-
-    // Закрытие / открытие тикета из админки
-    if (path === "/admin/api/support/status" && method === "POST") {
-      try {
-        const body = await request.json();
-        const ticketId = String(body.ticketId || "").trim();
-        const status = body.status === "closed" ? "closed" : "open";
-        const tickets = supportBot ? await supportBot.getTickets() : {};
-        const ticket = tickets[ticketId];
-        if (!ticket) {
-          return new Response(JSON.stringify({ success: false, error: "Тикет не найден" }), {
-            status: 404,
-            headers: { "Content-Type": "application/json; charset=utf-8" }
-          });
-        }
-        ticket.status = status;
-        ticket.updated_at = Date.now();
-        if (supportBot) await supportBot.saveTickets(env, tickets);
-        return new Response(JSON.stringify({ success: true, tickets }), {
-          headers: { "Content-Type": "application/json; charset=utf-8" }
-        });
-      } catch (e) {
-        return new Response(JSON.stringify({ success: false, error: e.message }), {
-          status: 400,
-          headers: { "Content-Type": "application/json; charset=utf-8" }
-        });
-      }
-    }
-
-    // Регистрация Telegram Webhook
     if (path === "/admin/api/tg/set-webhook" && method === "POST") {
       try {
         const token = (settings.tg_bot_token || "").trim();
@@ -209,7 +83,6 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
-    // Рассылка в Telegram-бота по всем пользователям с tg_id
     if (path === "/admin/api/tg/broadcast" && method === "POST") {
       try {
         const token = (settings.tg_bot_token || "").trim();
@@ -251,7 +124,6 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
-    // Принудительное обновление кэша подписки на сервере
     if (path === "/admin/api/refresh-cache" && method === "POST") {
       try {
         const data = typeof refreshCache === "function"
@@ -277,7 +149,6 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
-    // Создание или обновление подписки
     if (path === "/admin/api/subscription" && method === "POST") {
       try {
         const body = await request.json();
@@ -309,7 +180,6 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
-    // Включение / выключение подписки
     if (path === "/admin/api/subscription/toggle" && method === "POST") {
       try {
         const body = await request.json();
@@ -329,7 +199,6 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
-    // Изменение срока действия подписки (в днях)
     if (path === "/admin/api/subscription/expire" && method === "POST") {
       try {
         const body = await request.json();
@@ -354,7 +223,6 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
-    // Сброс всех устройств подписки
     if (path === "/admin/api/subscription/reset-devices" && method === "POST") {
       try {
         const body = await request.json();
@@ -374,7 +242,6 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
-    // Изменение лимита устройств подписки
     if (path === "/admin/api/subscription/max-devices" && method === "POST") {
       try {
         const body = await request.json();
@@ -399,7 +266,6 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
-    // Переключение статуса конкретного устройства
     if (path === "/admin/api/subscription/device/toggle" && method === "POST") {
       try {
         const { id, hwid } = await request.json();
@@ -424,7 +290,6 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
-    // Удаление конкретного устройства
     if (path === "/admin/api/subscription/device/delete" && method === "POST") {
       try {
         const { id, hwid } = await request.json();
@@ -444,7 +309,6 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
-    // Удаление подписки
     if (path === "/admin/api/subscription/delete" && method === "POST") {
       try {
         const body = await request.json();
@@ -470,7 +334,6 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
-    // Создание / обновление промокода
     if (path === "/admin/api/promo/save" && method === "POST") {
       try {
         const body = await request.json();
@@ -502,7 +365,6 @@ export async function handleAdmin(request, env, deps) {
       }
     }
 
-    // Удаление промокода
     if (path === "/admin/api/promo/delete" && method === "POST") {
       try {
         const body = await request.json();
@@ -549,7 +411,6 @@ function getAdminHtml(defaultSubId) {
     "</head>",
     "<body class=\"bg-slate-950 text-slate-100 font-sans min-h-screen\">",
     "  <div id=\"toast\" class=\"fixed bottom-5 right-5 z-[100] hidden px-4 py-3 rounded-xl glass border border-indigo-500/40 text-sm text-white shadow-xl\"></div>",
-    "",
     "  <div id=\"dashboard\" class=\"min-h-screen flex flex-col\">",
     "    <header class=\"glass border-b border-slate-800 sticky top-0 z-30\">",
     "      <div class=\"max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-3\">",
@@ -560,7 +421,6 @@ function getAdminHtml(defaultSubId) {
     "        <button type=\"button\" onclick=\"loadDashboard()\" class=\"px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 text-xs hover:bg-slate-800\">Обновить</button>",
     "      </div>",
     "    </header>",
-    "",
     "    <main class=\"max-w-7xl mx-auto px-4 py-8 w-full space-y-8\">",
     "      <div class=\"grid grid-cols-2 lg:grid-cols-4 gap-4\">",
     "        <div class=\"glass p-4 rounded-2xl\"><div class=\"text-xs text-slate-400\">Всего подписок</div><div id=\"statTotalSubs\" class=\"text-2xl font-bold text-white mt-1\">0</div></div>",
@@ -568,28 +428,20 @@ function getAdminHtml(defaultSubId) {
     "        <div class=\"glass p-4 rounded-2xl\"><div class=\"text-xs text-slate-400\">Устройств</div><div id=\"statDevices\" class=\"text-2xl font-bold text-indigo-300 mt-1\">0</div></div>",
     "        <div class=\"glass p-4 rounded-2xl\"><div class=\"text-xs text-slate-400\">Промокодов</div><div id=\"statPromos\" class=\"text-2xl font-bold text-amber-300 mt-1\">0</div></div>",
     "      </div>",
-    "",
     "      <div class=\"grid grid-cols-1 md:grid-cols-2 gap-6\">",
     "        <div class=\"glass p-6 rounded-2xl flex items-center justify-between\">",
-    "          <div>",
-    "            <h3 class=\"text-white font-bold text-base\">Главный рубильник</h3>",
-    "            <p class=\"text-slate-400 text-xs mt-1\">Отключает выдачу всех подписок</p>",
-    "          </div>",
+    "          <div><h3 class=\"text-white font-bold text-base\">Главный рубильник</h3><p class=\"text-slate-400 text-xs mt-1\">Отключает выдачу всех подписок</p></div>",
     "          <input type=\"checkbox\" id=\"globalToggle\" onchange=\"saveSettingsForm()\" class=\"w-6 h-6 accent-emerald-500\">",
     "        </div>",
-    "",
     "        <div class=\"glass p-6 rounded-2xl\">",
     "          <h3 class=\"text-white font-bold text-base mb-2\">Источники</h3>",
     "          <textarea id=\"sourcesInput\" rows=\"2\" class=\"w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white font-mono\"></textarea>",
     "          <div class=\"mt-3 flex flex-wrap gap-2\">",
     "            <button type=\"button\" onclick=\"saveSettingsForm()\" class=\"px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold\">Сохранить источники</button>",
-    "            <button type=\"button\" onclick=\"refreshServerSub()\" id=\"refreshSubBtn\" class=\"px-4 py-2 rounded-xl bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-xs font-semibold hover:bg-emerald-600/30 transition-all\">",
-    "              <i class=\"fa-solid fa-rotate mr-1.5\"></i>Обновить подписку на сервере",
-    "            </button>",
+    "            <button type=\"button\" onclick=\"refreshServerSub()\" id=\"refreshSubBtn\" class=\"px-4 py-2 rounded-xl bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-xs font-semibold hover:bg-emerald-600/30 transition-all\"><i class=\"fa-solid fa-rotate mr-1.5\"></i>Обновить подписку на сервере</button>",
     "          </div>",
     "        </div>",
     "      </div>",
-    "",
     "      <div class=\"glass p-6 rounded-2xl\">",
     "        <div class=\"flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4\">",
     "          <h3 class=\"text-white font-bold text-lg\">Подписки</h3>",
@@ -600,31 +452,22 @@ function getAdminHtml(defaultSubId) {
     "        </div>",
     "        <div class=\"overflow-x-auto\">",
     "          <table class=\"w-full text-left border-collapse\">",
-    "            <thead>",
-    "              <tr class=\"border-b border-slate-800 text-slate-400 text-xs\">",
-    "                <th class=\"py-3 px-4\">Имя</th>",
-    "                <th class=\"py-3 px-4\">Устройства</th>",
-    "                <th class=\"py-3 px-4\">Статус</th>",
-    "                <th class=\"py-3 px-4 text-right\">Действия</th>",
-    "              </tr>",
-    "            </thead>",
+    "            <thead><tr class=\"border-b border-slate-800 text-slate-400 text-xs\"><th class=\"py-3 px-4\">Имя</th><th class=\"py-3 px-4\">Устройства</th><th class=\"py-3 px-4\">Статус</th><th class=\"py-3 px-4 text-right\">Действия</th></tr></thead>",
     "            <tbody id=\"subsTableBody\" class=\"divide-y divide-slate-800/60 text-sm\"></tbody>",
     "          </table>",
     "        </div>",
     "      </div>",
-    "",
     "      <div class=\"glass p-6 rounded-2xl space-y-4\">",
     "        <div class=\"flex flex-col sm:flex-row sm:items-center justify-between gap-3\">",
-    "          <h3 class=\"text-white font-bold text-lg\">Тикеты техподдержки</h3>",
-    "          <div class=\"flex flex-wrap gap-2 items-center\">",
-    "            <input type=\"text\" id=\"supportTokenInput\" placeholder=\"Support Bot Token\" class=\"px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white font-mono w-64\">",
-    "            <button type=\"button\" onclick=\"saveSettingsForm()\" class=\"px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold\">Сохранить токен</button>",
-    "            <button type=\"button\" onclick=\"setSupportWebhook()\" class=\"px-3 py-2 rounded-xl bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-xs font-semibold\">Webhook поддержки</button>",
+    "          <h3 class=\"text-white font-bold text-lg\">Промокоды</h3>",
+    "          <div class=\"flex flex-wrap gap-2\">",
+    "            <input type=\"text\" id=\"promoCodeInput\" placeholder=\"КОД (напр. WINTER30)\" class=\"px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white font-mono uppercase\">",
+    "            <input type=\"number\" id=\"promoDaysInput\" value=\"7\" min=\"1\" max=\"3650\" class=\"w-24 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white font-mono\">",
+    "            <button type=\"button\" onclick=\"savePromo()\" class=\"px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold\">Сохранить</button>",
     "          </div>",
     "        </div>",
-    "        <div id=\"ticketsList\" class=\"space-y-3\"></div>",
+    "        <div id=\"promosList\" class=\"grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3\"></div>",
     "      </div>",
-    "",
     "      <div class=\"grid grid-cols-1 lg:grid-cols-3 gap-6\">",
     "        <div class=\"glass p-6 rounded-2xl space-y-3\">",
     "          <h3 class=\"text-white font-bold text-base\">Telegram-бот</h3>",
@@ -634,7 +477,6 @@ function getAdminHtml(defaultSubId) {
     "            <button type=\"button\" onclick=\"setTgWebhook()\" class=\"px-4 py-2 rounded-xl bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-xs font-semibold\">Подключить Webhook</button>",
     "          </div>",
     "        </div>",
-    "",
     "        <div class=\"glass p-6 rounded-2xl space-y-3\">",
     "          <h3 class=\"text-white font-bold text-base\">Рассылка в бота</h3>",
     "          <textarea id=\"broadcastText\" rows=\"3\" placeholder=\"Текст сообщения всем пользователям с tg_id...\" class=\"w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white\"></textarea>",
@@ -643,7 +485,6 @@ function getAdminHtml(defaultSubId) {
     "            <span id=\"broadcastResult\" class=\"text-xs text-slate-400\"></span>",
     "          </div>",
     "        </div>",
-    "",
     "        <div class=\"glass p-6 rounded-2xl space-y-3\">",
     "          <div class=\"flex items-center justify-between\">",
     "            <h3 class=\"text-white font-bold text-base\">Сырой кэш подписки (RAW)</h3>",
@@ -654,7 +495,6 @@ function getAdminHtml(defaultSubId) {
     "      </div>",
     "    </main>",
     "  </div>",
-    "",
     "  <div id=\"subModal\" class=\"fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 hidden\">",
     "    <div class=\"glass p-6 rounded-2xl w-full max-w-md space-y-4\">",
     "      <h3 class=\"text-lg font-bold text-white\">Новая подписка</h3>",
@@ -667,7 +507,6 @@ function getAdminHtml(defaultSubId) {
     "      </div>",
     "    </div>",
     "  </div>",
-    "",
     "  <div id=\"devicesModal\" class=\"fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 hidden\">",
     "    <div class=\"glass p-6 rounded-2xl w-full max-w-2xl space-y-4\">",
     "      <div class=\"flex justify-between items-center\">",
@@ -693,7 +532,6 @@ function getAdminHtml(defaultSubId) {
     "      </div>",
     "    </div>",
     "  </div>",
-    "",
     "  <div id=\"expireModal\" class=\"fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 hidden\">",
     "    <div class=\"glass p-6 rounded-2xl w-full max-w-md space-y-4\">",
     "      <div class=\"flex justify-between items-center\">",
@@ -715,15 +553,12 @@ function getAdminHtml(defaultSubId) {
     "      </div>",
     "    </div>",
     "  </div>",
-    "",
     "  <script>",
     "    const DEFAULT_SUB_ID = " + safeDefaultSubId + ";",
     "    let currentSubs = {};",
     "    let currentPromos = {};",
-    "    let currentTickets = {};",
     "    let activeDevicesSubId = null;",
     "    let activeExpireSubId = null;",
-    "",
     "    function showToast(msg, err) {",
     "      const t = document.getElementById(\"toast\");",
     "      t.textContent = msg;",
@@ -731,7 +566,6 @@ function getAdminHtml(defaultSubId) {
     "      t.classList.remove(\"hidden\");",
     "      setTimeout(function () { t.classList.add(\"hidden\"); }, 2800);",
     "    }",
-    "",
     "    async function loadDashboard() {",
     "      try {",
     "        const res = await fetch(\"/admin/api/data\");",
@@ -740,16 +574,13 @@ function getAdminHtml(defaultSubId) {
     "        document.getElementById(\"globalToggle\").checked = Boolean(data.settings && data.settings.global_enabled);",
     "        document.getElementById(\"sourcesInput\").value = ((data.settings && data.settings.sources) || []).join(\"\\n\");",
     "        document.getElementById(\"tgTokenInput\").value = (data.settings && data.settings.tg_bot_token) || \"\";",
-    "        document.getElementById(\"supportTokenInput\").value = (data.settings && data.settings.support_bot_token) || \"\";",
     "        document.getElementById(\"rawSubBox\").textContent = data.rawSub || \"\";",
     "        renderPromos(data.promos || {});",
-    "        renderTickets(data.tickets || {});",
     "        renderSubsTable(data.subscriptions || {});",
     "      } catch (e) {",
     "        showToast(e.message || \"Ошибка загрузки\", true);",
     "      }",
     "    }",
-    "",
     "    async function saveSettingsForm() {",
     "      const sources = document.getElementById(\"sourcesInput\").value.split(/\\r?\\n/).map(function (s) { return s.trim(); }).filter(Boolean);",
     "      const res = await fetch(\"/admin/api/settings\", {",
@@ -758,84 +589,34 @@ function getAdminHtml(defaultSubId) {
     "        body: JSON.stringify({",
     "          global_enabled: document.getElementById(\"globalToggle\").checked,",
     "          sources: sources,",
-    "          tg_bot_token: document.getElementById(\"tgTokenInput\").value.trim(),",
-    "          support_bot_token: document.getElementById(\"supportTokenInput\").value.trim()",
+    "          tg_bot_token: document.getElementById(\"tgTokenInput\").value.trim()",
     "        })",
     "      });",
     "      const data = await res.json();",
     "      if (data.success) showToast(\"Сохранено\");",
     "      else showToast(data.error || \"Ошибка\", true);",
     "    }",
-    "",
     "    async function setTgWebhook() {",
     "      const res = await fetch(\"/admin/api/tg/set-webhook\", { method: \"POST\" });",
     "      const data = await res.json();",
     "      showToast(data.success ? \"Webhook подключён\" : (data.error || \"Ошибка\"), !data.success);",
     "    }",
-    "",
-    "    async function setSupportWebhook() {",
-    "      const res = await fetch(\"/admin/api/support/set-webhook\", { method: \"POST\" });",
-    "      const data = await res.json();",
-    "      showToast(data.success ? \"Webhook поддержки подключён\" : (data.error || \"Ошибка\"), !data.success);",
-    "    }",
-    "",
-    "    function renderTickets(tickets) {",
-    "      currentTickets = tickets || {};",
-    "      const box = document.getElementById(\"ticketsList\");",
-    "      const list = Object.values(currentTickets).sort(function (a, b) { return Number(b.updated_at || 0) - Number(a.updated_at || 0); });",
-    "      if (!list.length) {",
-    "        box.innerHTML = \"<div class=\\\"text-xs text-slate-500\\\">Тикетов пока нет</div>\";",
-    "        return;",
-    "      }",
-    "      box.innerHTML = list.map(function (t) {",
-    "        const isClosed = t.status === \"closed\";",
-    "        const msgs = Array.isArray(t.messages) ? t.messages : [];",
-    "        const history = msgs.slice(-4).map(function (m) {",
-    "          return \"<div class=\\\"text-xs \\\" + (m.from === \"admin\" ? \"text-emerald-300\" : \"text-slate-200\") + \"\\\"><b>\" + (m.from === \"admin\" ? \"Админ\" : \"Клиент\") + \":</b> \" + esc(m.text) + \"</div>\";",
-    "        }).join(\"\");",
-    "        return \"<div class=\\\"p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2\\\">\" +",
-    "          \"<div class=\\\"flex items-center justify-between gap-2\\\">\" +",
-    "            \"<div class=\\\"text-sm font-bold text-white\\\">#\" + esc(t.id) + \" • \" + esc(t.username ? \"@\" + t.username : (t.name || t.user_id)) + \" <span class=\\\"text-xs \" + (isClosed ? \"text-slate-400\" : \"text-emerald-400\") + \"\\\">(\" + (isClosed ? \"Закрыт\" : \"Открыт\") + \")</span></div>\" +",
-    "            \"<button type=\\\"button\\\" onclick=\\\"toggleTicketStatus(\" + JSON.stringify(t.id) + \", \" + JSON.stringify(isClosed ? \"open\" : \"closed\") + \")\\\" class=\\\"px-2.5 py-1 rounded-lg bg-slate-800 text-xs\\\">\" + (isClosed ? \"Открыть\" : \"Закрыть\") + \"</button>\" +",
-    "          \"</div>\" +",
-    "          \"<div class=\\\"space-y-1 bg-slate-950/60 p-2.5 rounded-lg\\\">\" + history + \"</div>\" +",
-    "          \"<div class=\\\"flex gap-2\\\">\" +",
-    "            \"<input id=\\\"replyInput_\" + esc(t.id) + \"\\\" type=\\\"text\\\" placeholder=\\\"Ответ пользователю...\\\" class=\\\"flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white\\\">\" +",
-    "            \"<button type=\\\"button\\\" onclick=\\\"replyTicket(\" + JSON.stringify(t.id) + \")\\\" class=\\\"px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold\\\">Ответить</button>\" +",
-    "          \"</div>\" +",
-    "        \"</div>\";",
-    "      }).join(\"\");",
-    "    }",
-    "",
-    "    async function replyTicket(ticketId) {",
-    "      const input = document.getElementById(\"replyInput_\" + ticketId);",
-    "      const text = input ? input.value.trim() : \"\";",
-    "      if (!text) return showToast(\"Введите текст ответа\", true);",
-    "      const res = await fetch(\"/admin/api/support/reply\", {",
+    "    async function sendBroadcast() {",
+    "      const text = document.getElementById(\"broadcastText\").value.trim();",
+    "      if (!text) return showToast(\"Введите текст рассылки\", true);",
+    "      const res = await fetch(\"/admin/api/tg/broadcast\", {",
     "        method: \"POST\",",
     "        headers: { \"Content-Type\": \"application/json\" },",
-    "        body: JSON.stringify({ ticketId: ticketId, text: text })",
+    "        body: JSON.stringify({ text: text })",
     "      });",
     "      const data = await res.json();",
     "      if (data.success) {",
-    "        if (input) input.value = \"\";",
-    "        renderTickets(data.tickets || {});",
-    "        showToast(data.delivered ? \"Ответ отправлен\" : \"Сохранено (доставка в TG не подтверждена)\");",
+    "        document.getElementById(\"broadcastResult\").textContent = \"Отправлено: \" + data.sent + \" / \" + data.total + (data.failed ? \" (ошибок: \" + data.failed + \")\" : \"\");",
+    "        showToast(\"Рассылка завершена\");",
     "      } else {",
-    "        showToast(data.error || \"Ошибка\", true);",
+    "        showToast(data.error || \"Ошибка рассылки\", true);",
     "      }",
     "    }",
-    "",
-    "    async function toggleTicketStatus(ticketId, status) {",
-    "      const res = await fetch(\"/admin/api/support/status\", {",
-    "        method: \"POST\",",
-    "        headers: { \"Content-Type\": \"application/json\" },",
-    "        body: JSON.stringify({ ticketId: ticketId, status: status })",
-    "      });",
-    "      const data = await res.json();",
-    "      if (data.success) { renderTickets(data.tickets || {}); showToast(\"Статус обновлён\"); }",
-    "    }",
-    "",
     "    async function refreshServerSub() {",
     "      const btn = document.getElementById(\"refreshSubBtn\");",
     "      const prev = btn.innerHTML;",
@@ -853,20 +634,17 @@ function getAdminHtml(defaultSubId) {
     "        btn.innerHTML = prev;",
     "      }",
     "    }",
-    "",
     "    async function copyRawSub() {",
     "      const text = document.getElementById(\"rawSubBox\").textContent || \"\";",
     "      if (!text) return;",
     "      await navigator.clipboard?.writeText(text);",
     "      showToast(\"RAW скопирован\");",
     "    }",
-    "",
     "    function copySubLink(subId) {",
     "      const link = location.origin + \"/\" + encodeURIComponent(subId);",
     "      navigator.clipboard?.writeText(link);",
     "      showToast(\"Ссылка скопирована\");",
     "    }",
-    "",
     "    function updateStats() {",
     "      const list = Object.values(currentSubs || {});",
     "      const now = Date.now();",
@@ -877,7 +655,6 @@ function getAdminHtml(defaultSubId) {
     "      document.getElementById(\"statDevices\").textContent = String(devs);",
     "      document.getElementById(\"statPromos\").textContent = String(Object.keys(currentPromos || {}).length);",
     "    }",
-    "",
     "    function renderSubsTable(subs) {",
     "      currentSubs = subs || {};",
     "      updateStats();",
@@ -915,16 +692,12 @@ function getAdminHtml(defaultSubId) {
     "      });",
     "      if (activeDevicesSubId && currentSubs[activeDevicesSubId]) renderDevicesList(activeDevicesSubId);",
     "    }",
-    "",
     "    function renderPromos(promos) {",
     "      currentPromos = promos || {};",
     "      updateStats();",
     "      const box = document.getElementById(\"promosList\");",
     "      const list = Object.values(currentPromos);",
-    "      if (!list.length) {",
-    "        box.innerHTML = \"<div class=\\\"text-xs text-slate-500\\\">Промокодов пока нет</div>\";",
-    "        return;",
-    "      }",
+    "      if (!list.length) { box.innerHTML = \"<div class=\\\"text-xs text-slate-500\\\">Промокодов пока нет</div>\"; return; }",
     "      box.innerHTML = list.map(function (p) {",
     "        const used = Array.isArray(p.used_by) ? p.used_by.length : 0;",
     "        return \"<div class=\\\"p-3 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-2\\\">\" +",
@@ -933,38 +706,20 @@ function getAdminHtml(defaultSubId) {
     "        \"</div>\";",
     "      }).join(\"\");",
     "    }",
-    "",
     "    async function savePromo() {",
     "      const code = document.getElementById(\"promoCodeInput\").value.trim();",
     "      const days = document.getElementById(\"promoDaysInput\").value;",
-    "      const res = await fetch(\"/admin/api/promo/save\", {",
-    "        method: \"POST\",",
-    "        headers: { \"Content-Type\": \"application/json\" },",
-    "        body: JSON.stringify({ code: code, days: days })",
-    "      });",
+    "      const res = await fetch(\"/admin/api/promo/save\", { method: \"POST\", headers: { \"Content-Type\": \"application/json\" }, body: JSON.stringify({ code: code, days: days }) });",
     "      const data = await res.json();",
-    "      if (data.success) {",
-    "        document.getElementById(\"promoCodeInput\").value = \"\";",
-    "        renderPromos(data.promos);",
-    "        showToast(\"Промокод сохранён\");",
-    "      } else {",
-    "        showToast(data.error || \"Ошибка\", true);",
-    "      }",
+    "      if (data.success) { document.getElementById(\"promoCodeInput\").value = \"\"; renderPromos(data.promos); showToast(\"Промокод сохранён\"); } else { showToast(data.error || \"Ошибка\", true); }",
     "    }",
-    "",
     "    async function deletePromo(code) {",
-    "      const res = await fetch(\"/admin/api/promo/delete\", {",
-    "        method: \"POST\",",
-    "        headers: { \"Content-Type\": \"application/json\" },",
-    "        body: JSON.stringify({ code: code })",
-    "      });",
+    "      const res = await fetch(\"/admin/api/promo/delete\", { method: \"POST\", headers: { \"Content-Type\": \"application/json\" }, body: JSON.stringify({ code: code }) });",
     "      const data = await res.json();",
     "      if (data.success) { renderPromos(data.promos); showToast(\"Удалено\"); }",
     "    }",
-    "",
     "    function openAddModal() { document.getElementById(\"subModal\").classList.remove(\"hidden\"); }",
     "    function closeSubModal() { document.getElementById(\"subModal\").classList.add(\"hidden\"); }",
-    "",
     "    function openExpireModal(subId) {",
     "      activeExpireSubId = subId;",
     "      const sub = currentSubs[subId];",
@@ -981,40 +736,29 @@ function getAdminHtml(defaultSubId) {
     "      await adjustExpire(activeExpireSubId, days);",
     "      closeExpireModal();",
     "    }",
-    "",
     "    async function saveSubscription() {",
     "      const res = await fetch(\"/admin/api/subscription\", {",
-    "        method: \"POST\",",
-    "        headers: { \"Content-Type\": \"application/json\" },",
-    "        body: JSON.stringify({",
-    "          name: document.getElementById(\"subName\").value,",
-    "          id: document.getElementById(\"subId\").value,",
-    "          max_devices: document.getElementById(\"subMaxDevices\").value,",
-    "          enabled: true",
-    "        })",
+    "        method: \"POST\", headers: { \"Content-Type\": \"application/json\" },",
+    "        body: JSON.stringify({ name: document.getElementById(\"subName\").value, id: document.getElementById(\"subId\").value, max_devices: document.getElementById(\"subMaxDevices\").value, enabled: true })",
     "      });",
     "      const data = await res.json();",
     "      if (data.success) { closeSubModal(); renderSubsTable(data.subscriptions); showToast(\"Создано\"); }",
     "    }",
-    "",
     "    async function toggleSub(id) {",
     "      const res = await fetch(\"/admin/api/subscription/toggle\", { method: \"POST\", headers: { \"Content-Type\": \"application/json\" }, body: JSON.stringify({ id: id }) });",
     "      const data = await res.json();",
     "      if (data.success) renderSubsTable(data.subscriptions);",
     "    }",
-    "",
     "    async function adjustExpire(id, days) {",
     "      const res = await fetch(\"/admin/api/subscription/expire\", { method: \"POST\", headers: { \"Content-Type\": \"application/json\" }, body: JSON.stringify({ id: id, days: days }) });",
     "      const data = await res.json();",
     "      if (data.success) { renderSubsTable(data.subscriptions); showToast((days >= 0 ? \"+\" : \"\") + days + \" дн.\"); }",
     "    }",
-    "",
     "    async function deleteSub(id) {",
     "      const res = await fetch(\"/admin/api/subscription/delete\", { method: \"POST\", headers: { \"Content-Type\": \"application/json\" }, body: JSON.stringify({ id: id }) });",
     "      const data = await res.json();",
     "      if (data.success) renderSubsTable(data.subscriptions); else showToast(data.error || \"Ошибка\", true);",
     "    }",
-    "",
     "    function openDevicesModal(subId) {",
     "      activeDevicesSubId = subId;",
     "      const sub = currentSubs[subId];",
@@ -1025,31 +769,16 @@ function getAdminHtml(defaultSubId) {
     "      document.getElementById(\"devicesModal\").classList.remove(\"hidden\");",
     "    }",
     "    function closeDevicesModal() { activeDevicesSubId = null; document.getElementById(\"devicesModal\").classList.add(\"hidden\"); }",
-    "",
-    "    function setQuickMaxDevices(n) {",
-    "      const input = document.getElementById(\"modalMaxDevicesInput\");",
-    "      if (input) input.value = String(n);",
-    "    }",
-    "",
+    "    function setQuickMaxDevices(n) { const input = document.getElementById(\"modalMaxDevicesInput\"); if (input) input.value = String(n); }",
     "    async function saveMaxDevices() {",
     "      if (!activeDevicesSubId) return;",
     "      const input = document.getElementById(\"modalMaxDevicesInput\");",
     "      const val = parseInt(input ? input.value : \"5\", 10);",
     "      if (!Number.isFinite(val) || val < 1 || val > 100) return showToast(\"Введите число от 1 до 100\", true);",
-    "      const res = await fetch(\"/admin/api/subscription/max-devices\", {",
-    "        method: \"POST\",",
-    "        headers: { \"Content-Type\": \"application/json\" },",
-    "        body: JSON.stringify({ id: activeDevicesSubId, max_devices: val })",
-    "      });",
+    "      const res = await fetch(\"/admin/api/subscription/max-devices\", { method: \"POST\", headers: { \"Content-Type\": \"application/json\" }, body: JSON.stringify({ id: activeDevicesSubId, max_devices: val }) });",
     "      const data = await res.json();",
-    "      if (data.success) {",
-    "        renderSubsTable(data.subscriptions);",
-    "        showToast(\"Лимит устройств обновлён: \" + val);",
-    "      } else {",
-    "        showToast(data.error || \"Ошибка\", true);",
-    "      }",
+    "      if (data.success) { renderSubsTable(data.subscriptions); showToast(\"Лимит устройств обновлён: \" + val); } else { showToast(data.error || \"Ошибка\", true); }",
     "    }",
-    "",
     "    function renderDevicesList(subId) {",
     "      const sub = currentSubs[subId];",
     "      if (!sub) return;",
@@ -1074,7 +803,6 @@ function getAdminHtml(defaultSubId) {
     "        \"</div>\";",
     "      }).join(\"\") : \"<div class=\\\"text-xs text-slate-500 py-4 text-center\\\">Пусто</div>\";",
     "    }",
-    "",
     "    async function toggleDev(id, hwid) {",
     "      const res = await fetch(\"/admin/api/subscription/device/toggle\", { method: \"POST\", headers: { \"Content-Type\": \"application/json\" }, body: JSON.stringify({ id: id, hwid: hwid }) });",
     "      const data = await res.json();",
@@ -1090,7 +818,6 @@ function getAdminHtml(defaultSubId) {
     "      const data = await res.json();",
     "      if (data.success) renderSubsTable(data.subscriptions);",
     "    }",
-    "",
     "    function esc(s) { return String(s || \"\").replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\").replace(/\"/g, \"&quot;\"); }",
     "    loadDashboard();",
     "  </script>",
@@ -1099,4 +826,3 @@ function getAdminHtml(defaultSubId) {
   ];
   return lines.join("\n");
 }
-```
