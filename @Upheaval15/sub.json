@@ -1,0 +1,3674 @@
+[
+  {
+    "dns": {
+      "tag": "dns-internal",
+      "servers": [
+        {
+          "address": "77.88.8.8",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "skipFallback": true
+        },
+        "https://1.1.1.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "routing": {
+      "rules": [
+        {
+          "ip": [
+            "77.88.8.8"
+          ],
+          "type": "field",
+          "inboundTag": [
+            "dns-internal"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "100.64.0.0/10"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "53",
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "dns-out"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "balancerTag": "Super_Balancer"
+        }
+      ],
+      "balancers": [
+        {
+          "tag": "Super_Balancer",
+          "selector": [
+            "proxy"
+          ],
+          "strategy": {
+            "type": "leastPing"
+          },
+          "fallbackTag": "proxy"
+        }
+      ],
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": false,
+          "destOverride": [
+            "http",
+            "tls"
+          ]
+        }
+      },
+      {
+        "tag": "http",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "settings": {
+          "allowTransparent": false
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": false,
+          "destOverride": [
+            "http",
+            "tls"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "5249cex.fi19.garnetvale.icu",
+              "port": 443,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/073926038ab7"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "5249cex.fi19.garnetvale.icu",
+            "publicKey": "bG83tVLSMisyAxJL48yVgWllvXepc66ctV7LaGsYMXY",
+            "shortId": "53823a7a07f20c4d",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "proxy-2",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "153.80.254.18",
+              "port": 50340,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/073926038ab7"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "5249cex.fi19.garnetvale.icu",
+            "publicKey": "bG83tVLSMisyAxJL48yVgWllvXepc66ctV7LaGsYMXY",
+            "shortId": "53823a7a07f20c4d",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "proxy-3",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "b3a336x.nl4.garnetvale.icu",
+              "port": 443,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/5c4bd96fa141"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "b3a336x.nl4.garnetvale.icu",
+            "publicKey": "qLzQx2zhP1U9XQrdwRIRoy23PneTWO_w0-JNgjoAvQI",
+            "shortId": "5ff8b8c83268a92e",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "proxy-4",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "195.209.221.209",
+              "port": 48738,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/5c4bd96fa141"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "b3a336x.nl4.garnetvale.icu",
+            "publicKey": "qLzQx2zhP1U9XQrdwRIRoy23PneTWO_w0-JNgjoAvQI",
+            "shortId": "5ff8b8c83268a92e",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "proxy-5",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "e1efc1x.de1.safetunn.shop",
+              "port": 443,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/57a72367c7ef"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "e1efc1x.de1.safetunn.shop",
+            "publicKey": "7AXVB8IKiy258VkFOAGmFzN0cUQ69ndM4MRATrNcDSc",
+            "shortId": "8335dd4034be5e1b",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "proxy-6",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "153.80.254.28",
+              "port": 20924,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/57a72367c7ef"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "e1efc1x.de1.safetunn.shop",
+            "publicKey": "7AXVB8IKiy258VkFOAGmFzN0cUQ69ndM4MRATrNcDSc",
+            "shortId": "8335dd4034be5e1b",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "proxy-7",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "5197e7x.us6.brisbyne.shop",
+              "port": 443,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/b4438a8120df"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "5197e7x.us6.brisbyne.shop",
+            "publicKey": "xmdwu_AdGd990fcmHNAMcvbw-chgY2HagJc79a5Xs0U",
+            "shortId": "ecfb0a248d1ce4bf",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "proxy-8",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "153.80.254.7",
+              "port": 51333,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/b4438a8120df"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "5197e7x.us6.brisbyne.shop",
+            "publicKey": "xmdwu_AdGd990fcmHNAMcvbw-chgY2HagJc79a5Xs0U",
+            "shortId": "ecfb0a248d1ce4bf",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "proxy-9",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "7cda73x.pl14.hopnode.icu",
+              "port": 443,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/a56a303affaf"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "7cda73x.pl14.hopnode.icu",
+            "publicKey": "eh9acFkkfYy01WbQ9MS2ngudKJBFLUADJ9ROz8kqjTA",
+            "shortId": "f5be5d6f5080b2ac",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "proxy-10",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "195.209.221.209",
+              "port": 49834,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/a56a303affaf"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "7cda73x.pl14.hopnode.icu",
+            "publicKey": "eh9acFkkfYy01WbQ9MS2ngudKJBFLUADJ9ROz8kqjTA",
+            "shortId": "f5be5d6f5080b2ac",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "proxy-11",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "7c5fbcx.es4.garnetvale.icu",
+              "port": 443,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/3fb3ab236a99"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "7c5fbcx.es4.garnetvale.icu",
+            "publicKey": "GgWIw40f09X6sufCjZ79WDuRfY4UVR-eLCnM8uHu5Rg",
+            "shortId": "b6b1eb2ef4d4d067",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "proxy-12",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "153.80.254.28",
+              "port": 53099,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/3fb3ab236a99"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "7c5fbcx.es4.garnetvale.icu",
+            "publicKey": "GgWIw40f09X6sufCjZ79WDuRfY4UVR-eLCnM8uHu5Rg",
+            "shortId": "b6b1eb2ef4d4d067",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIPv4"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      },
+      {
+        "tag": "dns-out",
+        "protocol": "dns"
+      }
+    ],
+    "burstObservatory": {
+      "pingConfig": {
+        "timeout": "3s",
+        "interval": "15s",
+        "sampling": 4,
+        "destination": "https://connectivitycheck.gstatic.com/generate_204"
+      },
+      "subjectSelector": [
+        "proxy"
+      ]
+    },
+    "remarks": "🔁 Авто - выбор",
+    "meta": {
+      "serverDescription": "Рекомендуем выбрать именно его"
+    }
+  },
+  {
+    "dns": {
+      "tag": "dns-internal",
+      "servers": [
+        {
+          "address": "77.88.8.8",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "skipFallback": true
+        },
+        "https://1.1.1.1/dns-query",
+        "https://1.0.0.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "routing": {
+      "rules": [
+        {
+          "ip": [
+            "77.88.8.8"
+          ],
+          "type": "field",
+          "inboundTag": [
+            "dns-internal"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "100.64.0.0/10"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "53",
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "dns-out"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "proxy"
+        }
+      ],
+      "domainMatcher": "hybrid",
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "settings": {
+          "allowTransparent": false
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "5249cex.fi19.garnetvale.icu",
+              "port": 443,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/073926038ab7"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "5249cex.fi19.garnetvale.icu",
+            "publicKey": "bG83tVLSMisyAxJL48yVgWllvXepc66ctV7LaGsYMXY",
+            "shortId": "53823a7a07f20c4d",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      },
+      {
+        "tag": "dns-out",
+        "protocol": "dns"
+      }
+    ],
+    "remarks": "🇫🇮 Финляндия, Хельсинки #1"
+  },
+  {
+    "dns": {
+      "tag": "dns-internal",
+      "servers": [
+        {
+          "address": "77.88.8.8",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "skipFallback": true
+        },
+        "https://1.1.1.1/dns-query",
+        "https://1.0.0.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "routing": {
+      "rules": [
+        {
+          "ip": [
+            "77.88.8.8"
+          ],
+          "type": "field",
+          "inboundTag": [
+            "dns-internal"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "100.64.0.0/10"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "53",
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "dns-out"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "proxy"
+        }
+      ],
+      "domainMatcher": "hybrid",
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "settings": {
+          "allowTransparent": false
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "153.80.254.18",
+              "port": 50340,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/073926038ab7"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "5249cex.fi19.garnetvale.icu",
+            "publicKey": "bG83tVLSMisyAxJL48yVgWllvXepc66ctV7LaGsYMXY",
+            "shortId": "53823a7a07f20c4d",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      },
+      {
+        "tag": "dns-out",
+        "protocol": "dns"
+      }
+    ],
+    "remarks": "🇫🇮 Финляндия, Хельсинки #2"
+  },
+  {
+    "dns": {
+      "tag": "dns-internal",
+      "servers": [
+        {
+          "address": "77.88.8.8",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "skipFallback": true
+        },
+        "https://1.1.1.1/dns-query",
+        "https://1.0.0.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "routing": {
+      "rules": [
+        {
+          "ip": [
+            "77.88.8.8"
+          ],
+          "type": "field",
+          "inboundTag": [
+            "dns-internal"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "100.64.0.0/10"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "53",
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "dns-out"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "proxy"
+        }
+      ],
+      "domainMatcher": "hybrid",
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "settings": {
+          "allowTransparent": false
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "b3a336x.nl4.garnetvale.icu",
+              "port": 443,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/5c4bd96fa141"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "b3a336x.nl4.garnetvale.icu",
+            "publicKey": "qLzQx2zhP1U9XQrdwRIRoy23PneTWO_w0-JNgjoAvQI",
+            "shortId": "5ff8b8c83268a92e",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      },
+      {
+        "tag": "dns-out",
+        "protocol": "dns"
+      }
+    ],
+    "remarks": "🇳🇱 Нидерланды, Амстердам #1"
+  },
+  {
+    "dns": {
+      "tag": "dns-internal",
+      "servers": [
+        {
+          "address": "77.88.8.8",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "skipFallback": true
+        },
+        "https://1.1.1.1/dns-query",
+        "https://1.0.0.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "routing": {
+      "rules": [
+        {
+          "ip": [
+            "77.88.8.8"
+          ],
+          "type": "field",
+          "inboundTag": [
+            "dns-internal"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "100.64.0.0/10"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "53",
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "dns-out"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "proxy"
+        }
+      ],
+      "domainMatcher": "hybrid",
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "settings": {
+          "allowTransparent": false
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "195.209.221.209",
+              "port": 48738,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/5c4bd96fa141"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "b3a336x.nl4.garnetvale.icu",
+            "publicKey": "qLzQx2zhP1U9XQrdwRIRoy23PneTWO_w0-JNgjoAvQI",
+            "shortId": "5ff8b8c83268a92e",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      },
+      {
+        "tag": "dns-out",
+        "protocol": "dns"
+      }
+    ],
+    "remarks": "🇳🇱 Нидерланды, Амстердам #2"
+  },
+  {
+    "dns": {
+      "tag": "dns-internal",
+      "servers": [
+        {
+          "address": "77.88.8.8",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "skipFallback": true
+        },
+        "https://1.1.1.1/dns-query",
+        "https://1.0.0.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "routing": {
+      "rules": [
+        {
+          "ip": [
+            "77.88.8.8"
+          ],
+          "type": "field",
+          "inboundTag": [
+            "dns-internal"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "100.64.0.0/10"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "53",
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "dns-out"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "proxy"
+        }
+      ],
+      "domainMatcher": "hybrid",
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "settings": {
+          "allowTransparent": false
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "e1efc1x.de1.safetunn.shop",
+              "port": 443,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/57a72367c7ef"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "e1efc1x.de1.safetunn.shop",
+            "publicKey": "7AXVB8IKiy258VkFOAGmFzN0cUQ69ndM4MRATrNcDSc",
+            "shortId": "8335dd4034be5e1b",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      },
+      {
+        "tag": "dns-out",
+        "protocol": "dns"
+      }
+    ],
+    "remarks": "🇩🇪 Германия, Франкфурт #1"
+  },
+  {
+    "dns": {
+      "tag": "dns-internal",
+      "servers": [
+        {
+          "address": "77.88.8.8",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "skipFallback": true
+        },
+        "https://1.1.1.1/dns-query",
+        "https://1.0.0.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "routing": {
+      "rules": [
+        {
+          "ip": [
+            "77.88.8.8"
+          ],
+          "type": "field",
+          "inboundTag": [
+            "dns-internal"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "100.64.0.0/10"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "53",
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "dns-out"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "proxy"
+        }
+      ],
+      "domainMatcher": "hybrid",
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "settings": {
+          "allowTransparent": false
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "153.80.254.28",
+              "port": 20924,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/57a72367c7ef"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "e1efc1x.de1.safetunn.shop",
+            "publicKey": "7AXVB8IKiy258VkFOAGmFzN0cUQ69ndM4MRATrNcDSc",
+            "shortId": "8335dd4034be5e1b",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      },
+      {
+        "tag": "dns-out",
+        "protocol": "dns"
+      }
+    ],
+    "remarks": "🇩🇪 Германия, Франкфурт #2"
+  },
+  {
+    "dns": {
+      "tag": "dns-internal",
+      "servers": [
+        {
+          "address": "77.88.8.8",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "skipFallback": true
+        },
+        "https://1.1.1.1/dns-query",
+        "https://1.0.0.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "routing": {
+      "rules": [
+        {
+          "ip": [
+            "77.88.8.8"
+          ],
+          "type": "field",
+          "inboundTag": [
+            "dns-internal"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "100.64.0.0/10"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "53",
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "dns-out"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "proxy"
+        }
+      ],
+      "domainMatcher": "hybrid",
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "settings": {
+          "allowTransparent": false
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "5197e7x.us6.brisbyne.shop",
+              "port": 443,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/b4438a8120df"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "5197e7x.us6.brisbyne.shop",
+            "publicKey": "xmdwu_AdGd990fcmHNAMcvbw-chgY2HagJc79a5Xs0U",
+            "shortId": "ecfb0a248d1ce4bf",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      },
+      {
+        "tag": "dns-out",
+        "protocol": "dns"
+      }
+    ],
+    "remarks": "🇺🇸 США, Нью-Йорк #1"
+  },
+  {
+    "dns": {
+      "tag": "dns-internal",
+      "servers": [
+        {
+          "address": "77.88.8.8",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "skipFallback": true
+        },
+        "https://1.1.1.1/dns-query",
+        "https://1.0.0.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "routing": {
+      "rules": [
+        {
+          "ip": [
+            "77.88.8.8"
+          ],
+          "type": "field",
+          "inboundTag": [
+            "dns-internal"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "100.64.0.0/10"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "53",
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "dns-out"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "proxy"
+        }
+      ],
+      "domainMatcher": "hybrid",
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "settings": {
+          "allowTransparent": false
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "153.80.254.7",
+              "port": 51333,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/b4438a8120df"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "5197e7x.us6.brisbyne.shop",
+            "publicKey": "xmdwu_AdGd990fcmHNAMcvbw-chgY2HagJc79a5Xs0U",
+            "shortId": "ecfb0a248d1ce4bf",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      },
+      {
+        "tag": "dns-out",
+        "protocol": "dns"
+      }
+    ],
+    "remarks": "🇺🇸 США, Нью-Йорк #2"
+  },
+  {
+    "dns": {
+      "tag": "dns-internal",
+      "servers": [
+        {
+          "address": "77.88.8.8",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "skipFallback": true
+        },
+        "https://1.1.1.1/dns-query",
+        "https://1.0.0.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "routing": {
+      "rules": [
+        {
+          "ip": [
+            "77.88.8.8"
+          ],
+          "type": "field",
+          "inboundTag": [
+            "dns-internal"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "100.64.0.0/10"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "53",
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "dns-out"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "proxy"
+        }
+      ],
+      "domainMatcher": "hybrid",
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "settings": {
+          "allowTransparent": false
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "7cda73x.pl14.hopnode.icu",
+              "port": 443,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/a56a303affaf"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "7cda73x.pl14.hopnode.icu",
+            "publicKey": "eh9acFkkfYy01WbQ9MS2ngudKJBFLUADJ9ROz8kqjTA",
+            "shortId": "f5be5d6f5080b2ac",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      },
+      {
+        "tag": "dns-out",
+        "protocol": "dns"
+      }
+    ],
+    "remarks": "🇵🇱 Польша, Варшава #1"
+  },
+  {
+    "dns": {
+      "tag": "dns-internal",
+      "servers": [
+        {
+          "address": "77.88.8.8",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "skipFallback": true
+        },
+        "https://1.1.1.1/dns-query",
+        "https://1.0.0.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "routing": {
+      "rules": [
+        {
+          "ip": [
+            "77.88.8.8"
+          ],
+          "type": "field",
+          "inboundTag": [
+            "dns-internal"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "100.64.0.0/10"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "53",
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "dns-out"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "proxy"
+        }
+      ],
+      "domainMatcher": "hybrid",
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "settings": {
+          "allowTransparent": false
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "195.209.221.209",
+              "port": 49834,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/a56a303affaf"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "7cda73x.pl14.hopnode.icu",
+            "publicKey": "eh9acFkkfYy01WbQ9MS2ngudKJBFLUADJ9ROz8kqjTA",
+            "shortId": "f5be5d6f5080b2ac",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      },
+      {
+        "tag": "dns-out",
+        "protocol": "dns"
+      }
+    ],
+    "remarks": "🇵🇱 Польша, Варшава #2"
+  },
+  {
+    "dns": {
+      "tag": "dns-internal",
+      "servers": [
+        {
+          "address": "77.88.8.8",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "skipFallback": true
+        },
+        "https://1.1.1.1/dns-query",
+        "https://1.0.0.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "routing": {
+      "rules": [
+        {
+          "ip": [
+            "77.88.8.8"
+          ],
+          "type": "field",
+          "inboundTag": [
+            "dns-internal"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "100.64.0.0/10"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "53",
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "dns-out"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "proxy"
+        }
+      ],
+      "domainMatcher": "hybrid",
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "settings": {
+          "allowTransparent": false
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "7c5fbcx.es4.garnetvale.icu",
+              "port": 443,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/3fb3ab236a99"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "7c5fbcx.es4.garnetvale.icu",
+            "publicKey": "GgWIw40f09X6sufCjZ79WDuRfY4UVR-eLCnM8uHu5Rg",
+            "shortId": "b6b1eb2ef4d4d067",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      },
+      {
+        "tag": "dns-out",
+        "protocol": "dns"
+      }
+    ],
+    "remarks": "🇪🇸 Испания, Мадрид #1"
+  },
+  {
+    "dns": {
+      "tag": "dns-internal",
+      "servers": [
+        {
+          "address": "77.88.8.8",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "skipFallback": true
+        },
+        "https://1.1.1.1/dns-query",
+        "https://1.0.0.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "routing": {
+      "rules": [
+        {
+          "ip": [
+            "77.88.8.8"
+          ],
+          "type": "field",
+          "inboundTag": [
+            "dns-internal"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "100.64.0.0/10"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "53",
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "dns-out"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "proxy"
+        }
+      ],
+      "domainMatcher": "hybrid",
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "settings": {
+          "allowTransparent": false
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "153.80.254.28",
+              "port": 53099,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/3fb3ab236a99"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "7c5fbcx.es4.garnetvale.icu",
+            "publicKey": "GgWIw40f09X6sufCjZ79WDuRfY4UVR-eLCnM8uHu5Rg",
+            "shortId": "b6b1eb2ef4d4d067",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      },
+      {
+        "tag": "dns-out",
+        "protocol": "dns"
+      }
+    ],
+    "remarks": "🇪🇸 Испания, Мадрид #2"
+  },
+  {
+    "dns": {
+      "tag": "dns-internal",
+      "servers": [
+        {
+          "address": "77.88.8.8",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "skipFallback": true
+        },
+        "https://1.1.1.1/dns-query",
+        "https://1.0.0.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "routing": {
+      "rules": [
+        {
+          "ip": [
+            "77.88.8.8"
+          ],
+          "type": "field",
+          "inboundTag": [
+            "dns-internal"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "100.64.0.0/10"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "53",
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "dns-out"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:yandex.net",
+            "domain:yandex.com",
+            "domain:yastatic.net",
+            "domain:vk.com",
+            "domain:vk.me",
+            "domain:userapi.com",
+            "domain:vkuser.net",
+            "domain:vkuseraudio.net",
+            "domain:vkuservideo.net",
+            "domain:mycdn.me",
+            "domain:avito.st",
+            "domain:ozonusercontent.com",
+            "domain:ozonru.me",
+            "domain:wbstatic.net",
+            "geosite:steam",
+            "domain:steamcontent.com",
+            "domain:steamstatic.com",
+            "domain:steamserver.net",
+            "domain:steampipe.akamaized.net",
+            "geosite:epicgames",
+            "geosite:blizzard",
+            "geosite:ea",
+            "geosite:ubisoft",
+            "geosite:gog",
+            "geosite:riot",
+            "domain:delivery.mp.microsoft.com",
+            "domain:windowsupdate.com",
+            "domain:playstation.net",
+            "domain:nintendo.net"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "ip": [
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "proxy"
+        }
+      ],
+      "domainMatcher": "hybrid",
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "settings": {
+          "allowTransparent": false
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "153.80.254.24",
+              "port": 50340,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/073926038ab7"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "5249cex.fi19.garnetvale.icu",
+            "publicKey": "bG83tVLSMisyAxJL48yVgWllvXepc66ctV7LaGsYMXY",
+            "shortId": "53823a7a07f20c4d",
+            "fingerprint": "firefox"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      },
+      {
+        "tag": "dns-out",
+        "protocol": "dns"
+      }
+    ],
+    "remarks": "🇫🇮 Финляндия, Хельсинки #1 · вход МСК"
+  }
+]
