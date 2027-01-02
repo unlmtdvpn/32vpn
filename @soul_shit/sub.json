@@ -624,7 +624,444 @@
         "proxy"
       ]
     },
-    "remarks": "🔁 Авто - выбор",
+    "remarks": "🔁 Авто - выбор | Wi-Fi",
+    "meta": {
+      "serverDescription": "Рекомендуем выбрать именно его"
+    }
+  },
+  {
+    "dns": {
+      "servers": [
+        {
+          "address": "localhost",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:whitenw.net",
+            "domain:xrent.cloud"
+          ]
+        },
+        "https://1.1.1.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "log": {
+      "loglevel": "warning"
+    },
+    "remarks": "📡 Авто - выбор | Мобильный",
+    "routing": {
+      "rules": [
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ads-all"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:whitenw.net",
+            "domain:xrent.cloud"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "balancerTag": "lte-balancer"
+        }
+      ],
+      "balancers": [
+        {
+          "tag": "lte-balancer",
+          "selector": [
+            "lte-"
+          ],
+          "strategy": {
+            "type": "leastLoad",
+            "settings": {
+              "baselines": [
+                "400ms",
+                "1s"
+              ],
+              "tolerance": 0.3
+            }
+          },
+          "fallbackTag": "lte-5-bridge"
+        }
+      ],
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks-in",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http-in",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "example.com",
+              "port": 25255,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/073926038ab7"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "5249cex.fi19.garnetvale.icu",
+            "publicKey": "bG83tVLSMisyAxJL48yVgWllvXepc66ctV7LaGsYMXY",
+            "shortId": "53823a7a07f20c4d",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "lte-1-whitenw",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "port": 20004,
+              "users": [
+                {
+                  "id": "f3b0693d-d6e1-4063-881d-4811c5d45d5f",
+                  "encryption": "none"
+                }
+              ],
+              "address": "sub-edge-07-1g.whitenw.net"
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "sockopt": {
+            "tcpNoDelay": true,
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          },
+          "security": "reality",
+          "xhttpSettings": {
+            "mode": "auto",
+            "path": "/"
+          },
+          "realitySettings": {
+            "shortId": "ab465f2860d26fa9",
+            "spiderX": "",
+            "publicKey": "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs",
+            "serverName": "ads.x5.ru",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "lte-2-xrent",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "port": 10488,
+              "users": [
+                {
+                  "id": "f3b0693d-d6e1-4063-881d-4811c5d45d5f",
+                  "encryption": "none"
+                }
+              ],
+              "address": "sub-edge-08-1g.xrent.cloud"
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "sockopt": {
+            "tcpNoDelay": true,
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          },
+          "security": "reality",
+          "xhttpSettings": {
+            "mode": "auto",
+            "path": "/"
+          },
+          "realitySettings": {
+            "shortId": "ab465f2860d26fa9",
+            "spiderX": "",
+            "publicKey": "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs",
+            "serverName": "ads.x5.ru",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "lte-3-xrent-frag",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "port": 10488,
+              "users": [
+                {
+                  "id": "f3b0693d-d6e1-4063-881d-4811c5d45d5f",
+                  "encryption": "none"
+                }
+              ],
+              "address": "sub-edge-08-1g.xrent.cloud"
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "sockopt": {
+            "tcpNoDelay": true,
+            "dialerProxy": "frag",
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          },
+          "security": "reality",
+          "xhttpSettings": {
+            "mode": "auto",
+            "path": "/"
+          },
+          "realitySettings": {
+            "shortId": "ab465f2860d26fa9",
+            "spiderX": "",
+            "publicKey": "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs",
+            "serverName": "ads.x5.ru",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "lte-4-whitenw-frag",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "port": 20004,
+              "users": [
+                {
+                  "id": "f3b0693d-d6e1-4063-881d-4811c5d45d5f",
+                  "encryption": "none"
+                }
+              ],
+              "address": "sub-edge-07-1g.whitenw.net"
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "sockopt": {
+            "tcpNoDelay": true,
+            "dialerProxy": "frag",
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          },
+          "security": "reality",
+          "xhttpSettings": {
+            "mode": "auto",
+            "path": "/"
+          },
+          "realitySettings": {
+            "shortId": "ab465f2860d26fa9",
+            "spiderX": "",
+            "publicKey": "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs",
+            "serverName": "ads.x5.ru",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "lte-5-bridge",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "port": 12443,
+              "users": [
+                {
+                  "id": "f3b0693d-d6e1-4063-881d-4811c5d45d5f",
+                  "encryption": "none"
+                }
+              ],
+              "address": "85.193.80.19"
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "sockopt": {
+            "tcpNoDelay": true,
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          },
+          "security": "reality",
+          "xhttpSettings": {
+            "mode": "auto",
+            "path": "/"
+          },
+          "realitySettings": {
+            "shortId": "f28145401b4f633a",
+            "spiderX": "",
+            "publicKey": "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10",
+            "serverName": "ligastavok.ru",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "lte-6-144",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "port": 17443,
+              "users": [
+                {
+                  "id": "f3b0693d-d6e1-4063-881d-4811c5d45d5f",
+                  "encryption": "none"
+                }
+              ],
+              "address": "144.31.173.195"
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "sockopt": {
+            "tcpNoDelay": true,
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          },
+          "security": "reality",
+          "xhttpSettings": {
+            "mode": "auto",
+            "path": "/"
+          },
+          "realitySettings": {
+            "shortId": "f28145401b4f633a",
+            "spiderX": "",
+            "publicKey": "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10",
+            "serverName": "ligastavok.ru",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "frag",
+        "protocol": "freedom",
+        "settings": {
+          "fragment": {
+            "length": "10-20",
+            "packets": "tlshello",
+            "interval": "0-5"
+          }
+        },
+        "streamSettings": {
+          "sockopt": {
+            "tcpNoDelay": true,
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIPv4"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      }
+    ],
+    "burstObservatory": {
+      "pingConfig": {
+        "timeout": "5s",
+        "interval": "2m",
+        "sampling": 3,
+        "destination": "https://www.gstatic.com/generate_204"
+      },
+      "subjectSelector": [
+        "lte-"
+      ]
+    },
     "meta": {
       "serverDescription": "Рекомендуем выбрать именно его"
     }
@@ -3670,5 +4107,1225 @@
       }
     ],
     "remarks": "🇫🇮 Финляндия, Хельсинки #1 · вход МСК"
+  },
+  {
+    "dns": {
+      "servers": [
+        {
+          "address": "localhost",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:whitenw.net",
+            "domain:xrent.cloud"
+          ]
+        },
+        "https://1.1.1.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "log": {
+      "loglevel": "warning"
+    },
+    "remarks": "🇷🇺 Мобильный интернет #1",
+    "routing": {
+      "rules": [
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ads-all"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:whitenw.net",
+            "domain:xrent.cloud"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "lte-1-whitenw"
+        }
+      ],
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks-in",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http-in",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "example.com",
+              "port": 25006,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": "xtls-rprx-vision"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "tcpSettings": {
+            "header": {
+              "type": "none"
+            }
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "a5a065da.de1.safetunn.shop",
+            "publicKey": "VyK1L_1XcrwLv62novRm6iskn2TwsMCV9hNk-VfeQwU",
+            "shortId": "011900d7dc619f3e",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "lte-1-whitenw",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "port": 20004,
+              "users": [
+                {
+                  "id": "f3b0693d-d6e1-4063-881d-4811c5d45d5f",
+                  "encryption": "none"
+                }
+              ],
+              "address": "sub-edge-07-1g.whitenw.net"
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "sockopt": {
+            "tcpNoDelay": true,
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          },
+          "security": "reality",
+          "xhttpSettings": {
+            "mode": "auto",
+            "path": "/"
+          },
+          "realitySettings": {
+            "shortId": "ab465f2860d26fa9",
+            "spiderX": "",
+            "publicKey": "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs",
+            "serverName": "ads.x5.ru",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIPv4"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      }
+    ],
+    "meta": {
+      "serverDescription": "Обход белых списков • LTE/4G"
+    }
+  },
+  {
+    "dns": {
+      "servers": [
+        {
+          "address": "localhost",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:whitenw.net",
+            "domain:xrent.cloud"
+          ]
+        },
+        "https://1.1.1.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "log": {
+      "loglevel": "warning"
+    },
+    "remarks": "🇷🇺 Мобильный интернет #2",
+    "routing": {
+      "rules": [
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ads-all"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:whitenw.net",
+            "domain:xrent.cloud"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "lte-2-xrent"
+        }
+      ],
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks-in",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http-in",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "example.com",
+              "port": 25021,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": "xtls-rprx-vision"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "tcpSettings": {
+            "header": {
+              "type": "none"
+            }
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "02bfe13e.nl4.garnetvale.icu",
+            "publicKey": "s6WH_gLHLB9k1eTMeDyiyUwLbb5KDllIUROsvZ_xSgU",
+            "shortId": "e2cd02a543472a87",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "lte-2-xrent",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "port": 10488,
+              "users": [
+                {
+                  "id": "f3b0693d-d6e1-4063-881d-4811c5d45d5f",
+                  "encryption": "none"
+                }
+              ],
+              "address": "sub-edge-08-1g.xrent.cloud"
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "sockopt": {
+            "tcpNoDelay": true,
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          },
+          "security": "reality",
+          "xhttpSettings": {
+            "mode": "auto",
+            "path": "/"
+          },
+          "realitySettings": {
+            "shortId": "ab465f2860d26fa9",
+            "spiderX": "",
+            "publicKey": "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs",
+            "serverName": "ads.x5.ru",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIPv4"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      }
+    ],
+    "meta": {
+      "serverDescription": "Обход белых списков • LTE/4G"
+    }
+  },
+  {
+    "dns": {
+      "servers": [
+        {
+          "address": "localhost",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:whitenw.net",
+            "domain:xrent.cloud"
+          ]
+        },
+        "https://1.1.1.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "log": {
+      "loglevel": "warning"
+    },
+    "remarks": "🇷🇺 Мобильный интернет #3",
+    "routing": {
+      "rules": [
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ads-all"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:whitenw.net",
+            "domain:xrent.cloud"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "lte-3-xrent-frag"
+        }
+      ],
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks-in",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http-in",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "example.com",
+              "port": 25012,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": "xtls-rprx-vision"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "tcpSettings": {
+            "header": {
+              "type": "none"
+            }
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "17ca453a.pl14.hopnode.icu",
+            "publicKey": "cQ0rVwka8PeEUDEmVJjYx2p3i_bT9wLM7mH0U16AxxM",
+            "shortId": "35319713fe67e0e0",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "lte-3-xrent-frag",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "port": 10488,
+              "users": [
+                {
+                  "id": "f3b0693d-d6e1-4063-881d-4811c5d45d5f",
+                  "encryption": "none"
+                }
+              ],
+              "address": "sub-edge-08-1g.xrent.cloud"
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "sockopt": {
+            "tcpNoDelay": true,
+            "dialerProxy": "frag",
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          },
+          "security": "reality",
+          "xhttpSettings": {
+            "mode": "auto",
+            "path": "/"
+          },
+          "realitySettings": {
+            "shortId": "ab465f2860d26fa9",
+            "spiderX": "",
+            "publicKey": "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs",
+            "serverName": "ads.x5.ru",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "frag",
+        "protocol": "freedom",
+        "settings": {
+          "fragment": {
+            "length": "10-20",
+            "packets": "tlshello",
+            "interval": "0-5"
+          }
+        },
+        "streamSettings": {
+          "sockopt": {
+            "tcpNoDelay": true,
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIPv4"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      }
+    ],
+    "meta": {
+      "serverDescription": "Обход белых списков • LTE/4G"
+    }
+  },
+  {
+    "dns": {
+      "servers": [
+        {
+          "address": "localhost",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:whitenw.net",
+            "domain:xrent.cloud"
+          ]
+        },
+        "https://1.1.1.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "log": {
+      "loglevel": "warning"
+    },
+    "remarks": "🇷🇺 Мобильный интернет #4",
+    "routing": {
+      "rules": [
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ads-all"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:whitenw.net",
+            "domain:xrent.cloud"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "lte-4-whitenw-frag"
+        }
+      ],
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks-in",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http-in",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "example.com",
+              "port": 25636,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "xhttpSettings": {
+            "mode": "auto",
+            "host": "",
+            "path": "/3fb3ab236a99"
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "7c5fbcx.es4.garnetvale.icu",
+            "publicKey": "GgWIw40f09X6sufCjZ79WDuRfY4UVR-eLCnM8uHu5Rg",
+            "shortId": "b6b1eb2ef4d4d067",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "lte-4-whitenw-frag",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "port": 20004,
+              "users": [
+                {
+                  "id": "f3b0693d-d6e1-4063-881d-4811c5d45d5f",
+                  "encryption": "none"
+                }
+              ],
+              "address": "sub-edge-07-1g.whitenw.net"
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "sockopt": {
+            "tcpNoDelay": true,
+            "dialerProxy": "frag",
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          },
+          "security": "reality",
+          "xhttpSettings": {
+            "mode": "auto",
+            "path": "/"
+          },
+          "realitySettings": {
+            "shortId": "ab465f2860d26fa9",
+            "spiderX": "",
+            "publicKey": "nF9ItO4OJ6i2jJ3rEWpsrQokMAp7rCaO5pGqLCS_bFs",
+            "serverName": "ads.x5.ru",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "frag",
+        "protocol": "freedom",
+        "settings": {
+          "fragment": {
+            "length": "10-20",
+            "packets": "tlshello",
+            "interval": "0-5"
+          }
+        },
+        "streamSettings": {
+          "sockopt": {
+            "tcpNoDelay": true,
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIPv4"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      }
+    ],
+    "meta": {
+      "serverDescription": "Обход белых списков • LTE/4G"
+    }
+  },
+  {
+    "dns": {
+      "servers": [
+        {
+          "address": "localhost",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:whitenw.net",
+            "domain:xrent.cloud"
+          ]
+        },
+        "https://1.1.1.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "log": {
+      "loglevel": "warning"
+    },
+    "remarks": "🇷🇺 Мобильный интернет #5",
+    "routing": {
+      "rules": [
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ads-all"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:whitenw.net",
+            "domain:xrent.cloud"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "lte-5-bridge"
+        }
+      ],
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks-in",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http-in",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "example.com",
+              "port": 25021,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": "xtls-rprx-vision"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "tcpSettings": {
+            "header": {
+              "type": "none"
+            }
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "02bfe13e.nl4.garnetvale.icu",
+            "publicKey": "s6WH_gLHLB9k1eTMeDyiyUwLbb5KDllIUROsvZ_xSgU",
+            "shortId": "e2cd02a543472a87",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "lte-5-bridge",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "port": 12443,
+              "users": [
+                {
+                  "id": "f3b0693d-d6e1-4063-881d-4811c5d45d5f",
+                  "encryption": "none"
+                }
+              ],
+              "address": "85.193.80.19"
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "sockopt": {
+            "tcpNoDelay": true,
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          },
+          "security": "reality",
+          "xhttpSettings": {
+            "mode": "auto",
+            "path": "/"
+          },
+          "realitySettings": {
+            "shortId": "f28145401b4f633a",
+            "spiderX": "",
+            "publicKey": "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10",
+            "serverName": "ligastavok.ru",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIPv4"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      }
+    ],
+    "meta": {
+      "serverDescription": "Обход белых списков • LTE/4G"
+    }
+  },
+  {
+    "dns": {
+      "servers": [
+        {
+          "address": "localhost",
+          "domains": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:whitenw.net",
+            "domain:xrent.cloud"
+          ]
+        },
+        "https://1.1.1.1/dns-query"
+      ],
+      "queryStrategy": "UseIPv4"
+    },
+    "log": {
+      "loglevel": "warning"
+    },
+    "remarks": "🇳🇱 Мобильный интернет #6",
+    "routing": {
+      "rules": [
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ads-all"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "protocol": [
+            "bittorrent"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "port": "443",
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "block"
+        },
+        {
+          "ip": [
+            "geoip:private",
+            "geoip:ru"
+          ],
+          "type": "field",
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai",
+            "domain:whitenw.net",
+            "domain:xrent.cloud"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "lte-6-144"
+        }
+      ],
+      "domainStrategy": "IPIfNonMatch"
+    },
+    "inbounds": [
+      {
+        "tag": "socks-in",
+        "port": 10808,
+        "listen": "127.0.0.1",
+        "protocol": "socks",
+        "settings": {
+          "udp": true,
+          "auth": "noauth"
+        },
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      },
+      {
+        "tag": "http-in",
+        "port": 10809,
+        "listen": "127.0.0.1",
+        "protocol": "http",
+        "sniffing": {
+          "enabled": true,
+          "routeOnly": true,
+          "destOverride": [
+            "http",
+            "tls",
+            "quic"
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "example.com",
+              "port": 25012,
+              "users": [
+                {
+                  "id": "c4fd581a-373b-47fa-966a-8514993a4ba3",
+                  "encryption": "none",
+                  "flow": "xtls-rprx-vision"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "tcpSettings": {
+            "header": {
+              "type": "none"
+            }
+          },
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "17ca453a.pl14.hopnode.icu",
+            "publicKey": "cQ0rVwka8PeEUDEmVJjYx2p3i_bT9wLM7mH0U16AxxM",
+            "shortId": "35319713fe67e0e0",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "lte-6-144",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "port": 17443,
+              "users": [
+                {
+                  "id": "f3b0693d-d6e1-4063-881d-4811c5d45d5f",
+                  "encryption": "none"
+                }
+              ],
+              "address": "144.31.173.195"
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "sockopt": {
+            "tcpNoDelay": true,
+            "domainStrategy": "UseIPv4",
+            "tcpKeepAliveInterval": 15
+          },
+          "security": "reality",
+          "xhttpSettings": {
+            "mode": "auto",
+            "path": "/"
+          },
+          "realitySettings": {
+            "shortId": "f28145401b4f633a",
+            "spiderX": "",
+            "publicKey": "kDEc42JBZxig3BrLD3V1ofs3oJZk15-ANWN-rM0JW10",
+            "serverName": "ligastavok.ru",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIPv4"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole"
+      }
+    ],
+    "meta": {
+      "serverDescription": "Обход белых списков • LTE/4G"
+    }
   }
 ]
